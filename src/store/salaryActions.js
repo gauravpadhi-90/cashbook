@@ -3,7 +3,7 @@
 import { NOW, DEL } from './now.js';
 import { todayIST } from '../lib/dates.js';
 import { entrySummary } from '../lib/history.js';
-import { cardDay, workersInDay, buildCardDays, cardIds, dayChanges, periodLabel } from '../lib/salary.js';
+import { cardDay, workersInDay, buildCardDays, cardIds, masterId, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
 
 const UNIT = 'jacquard';
 
@@ -73,7 +73,8 @@ export function makeSalaryStore(backend) {
     },
 
     // worker: { id?, name, kind, active }; pay: { amount, pin }; old: previous worker + pay (when editing)
-    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by }) {
+    // office: { id, others } when a master PIN is set: the office list is rewritten with this worker in it.
+    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by, office }) {
       const id = worker.id || backend.newId();
       const { cardId, payId } = await cardIds(pay.pin);
       const writes = [
@@ -85,7 +86,7 @@ export function makeSalaryStore(backend) {
         // Job card moves to the new PIN: rebuilt from the day sheets and the pays.
         const periods = {};
         for (const p of pays || []) {
-          if (p.workerId === id) periods[p.period] = { meters: p.meters || 0, incMeters: p.incMeters || 0, gross: p.gross, paidOn: p.paidOn, mode: p.mode, kind: p.kind };
+          if (p.workerId === id) periods[p.period] = { meters: p.meters || 0, gross: p.gross, paidOn: p.paidOn, mode: p.mode, kind: p.kind };
         }
         writes.push({ path: S('cards', cardId), mode: 'set', data: { name: worker.name, kind: worker.kind, days: buildCardDays(days || {}, id, machineNames || {}) } });
         writes.push({ path: S('cardPay', payId), mode: 'set', data: { name: worker.name, periods } });
@@ -94,6 +95,11 @@ export function makeSalaryStore(backend) {
       } else {
         writes.push({ path: S('cards', cardId), mode: 'merge', data: { name: worker.name, kind: worker.kind } });
         writes.push({ path: S('cardPay', payId), mode: 'merge', data: { name: worker.name } });
+      }
+      if (office && office.id) {
+        const me = { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId, payId };
+        const list = sortByName((office.others || []).filter((x) => x.cardId !== cardId).concat(me));
+        writes.push({ path: S('cards', office.id), mode: 'set', data: { office: true, workers: list } });
       }
       writes.push(log({ action: old ? 'worker-edit' : 'worker-add', name: worker.name, kind: worker.kind, by }));
       await backend.commit(writes);
@@ -145,7 +151,7 @@ export function makeSalaryStore(backend) {
         const worker = workers[w];
         if (!worker || !worker.cardId) continue;
         const c = cardDay(after, w, machineNames);
-        writes.push({ path: S('cards', worker.cardId), mode: 'merge', data: { days: { [date]: c || DEL } } });
+        writes.push({ path: S('cards', worker.cardId), mode: 'merge', data: { days: { [date]: c ? { ...c, inc: DEL } : DEL } } });
       }
       writes.push(log({ action: 'day', date, changes, by }));
       return backend.commit(writes).then(() => true);
@@ -171,7 +177,7 @@ export function makeSalaryStore(backend) {
           const now = cardDay(after, w, machineNames);
           if (JSON.stringify(was) === JSON.stringify(now)) continue;
           cards[worker.cardId] = cards[worker.cardId] || {};
-          cards[worker.cardId][date] = now || DEL;
+          cards[worker.cardId][date] = now ? { ...now, inc: DEL } : DEL; // incentive is not on the card
         }
         writes.push(log({ action: 'day', date, changes, by }));
       }
@@ -194,6 +200,27 @@ export function makeSalaryStore(backend) {
       const designNames = {};
       for (const d of designList) designNames[d.id] = { name: d.name, active: d.active !== false };
       return backend.commit([{ path: S(), mode: 'merge', data: { designNames } }]);
+    },
+
+    // The office's master PIN: kept with the pay settings (owner only); the list of every worker's
+    // card is stored where only that PIN finds it. The PIN itself never goes into the history.
+    async setMasterPin({ pin, old, index }, by) {
+      const id = await masterId(pin);
+      const writes = [
+        { path: S('workerPay', '_master'), mode: 'set', data: { pin, listId: id } },
+        { path: S('cards', id), mode: 'set', data: { office: true, workers: index || [] } },
+      ];
+      if (old && old.listId && old.listId !== id) writes.push({ path: S('cards', old.listId), mode: 'delete' });
+      writes.push(log({ action: old ? 'master-change' : 'master-set', by }));
+      await backend.commit(writes);
+      return id;
+    },
+
+    removeMasterPin(old, by) {
+      const writes = [{ path: S('workerPay', '_master'), mode: 'delete' }];
+      if (old && old.listId) writes.push({ path: S('cards', old.listId), mode: 'delete' });
+      writes.push(log({ action: 'master-remove', by }));
+      return backend.commit(writes);
     },
 
     // Finalises one worker's pay for a period. Cash pays also go into the jacquard cashbook.
@@ -231,7 +258,7 @@ export function makeSalaryStore(backend) {
         writes.push({
           path: S('cardPay', payInfo.payId),
           mode: 'merge',
-          data: { name: worker.name, periods: { [period]: { meters: calc.meters, incMeters: calc.incMeters, gross: calc.gross, paidOn: today, mode, kind: worker.kind } } },
+          data: { name: worker.name, periods: { [period]: { meters: calc.meters, gross: calc.gross, paidOn: today, mode, kind: worker.kind } } },
         });
       }
       writes.push(log({ action: 'pay', period, name: worker.name, gross: calc.gross, advanceCut, net, mode, by }));
@@ -323,6 +350,12 @@ export function describeSalaryLog(it) {
       return who + ' changed machine ' + it.name;
     case 'machine-design':
       return who + ' put design ' + it.design + ' on ' + it.name + ' from ' + it.from;
+    case 'master-set':
+      return who + ' set the office master PIN';
+    case 'master-change':
+      return who + ' changed the office master PIN';
+    case 'master-remove':
+      return who + ' removed the office master PIN';
     case 'machine-design-remove':
       return who + ' removed the design change on ' + it.name + ' from ' + it.from;
     case 'supervisor-add':

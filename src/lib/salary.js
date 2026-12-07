@@ -392,25 +392,20 @@ export function dayTitle(ymd) {
 
 // ---- Job cards (what a worker sees with his PIN) ----
 
-// One day of a worker's job card, or null when he has nothing that day. Firebase stores no list
-// inside a list, so each machine is a small map:
-// { m: [{ n: machine name, v: meters, t?: "18+6" }], inc: { n, v, r } | null, att: 'P'|'H'|'A'|null }
+// One day of a worker's job card, or null when he has nothing that day. Only what he wove, as
+// totals: meters per machine (a box typed 18+6 shows as 24), and attendance for fixed-pay staff.
+// Incentive meters are left off the card. Firebase stores no list inside a list, so each machine
+// is a small map: { m: [{ n: machine name, v: meters }], att: 'P'|'H'|'A'|null }
 export function cardDay(day, workerId, machineNames) {
   const m = [];
   for (const [machineId, cells] of Object.entries((day && day.meters) || {})) {
-    const raw = (cells || {})[workerId];
-    const v = num(raw);
-    if (!v) continue;
-    const line = { n: machineNames[machineId] || '?', v };
-    if (typeof raw === 'string' && raw.includes('+')) line.t = raw; // typed as 18+6: keep the parts
-    m.push(line);
+    const v = num((cells || {})[workerId]);
+    if (v) m.push({ n: machineNames[machineId] || '?', v });
   }
   m.sort((a, b) => String(a.n).localeCompare(String(b.n), 'en', { numeric: true }));
-  const raw = ((day && day.incentive) || {})[workerId];
-  const inc = raw && num(raw.meters) ? { n: machineNames[raw.machineId] || '?', v: num(raw.meters), r: raw.reason || '' } : null;
   const att = ((day && day.attendance) || {})[workerId] || null;
-  if (!m.length && !inc && !att) return null;
-  return { m, inc, att };
+  if (!m.length && !att) return null;
+  return { m, att };
 }
 
 // A job card day's machine lines and incentive, read the same way whatever shape they were saved in.
@@ -458,6 +453,33 @@ export function cardTotals(cardDays, from, to) {
   return { meters: Math.round(meters * 100) / 100, inc: Math.round(inc * 100) / 100, present, half, absent };
 }
 
+// A job card's 15 days laid out as a grid: dates down (up to today), his machines across, a total
+// for each day and each machine. Production only: incentive meters are not on the card.
+export function cardGrid(cardDays, from, to, today) {
+  const dates = datesIn(from, to < today ? to : today);
+  const cols = new Set();
+  const rows = dates.map((date) => {
+    const per = {};
+    let total = 0;
+    for (const x of cardLines((cardDays || {})[date]).m) {
+      const v = Number(x.v) || 0;
+      if (!v) continue;
+      cols.add(x.n);
+      per[x.n] = r2((per[x.n] || 0) + v);
+      total += v;
+    }
+    return { date, per, total: r2(total), att: ((cardDays || {})[date] || {}).att || null };
+  });
+  const machines = [...cols].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }));
+  const totals = {};
+  let grand = 0;
+  for (const r of rows) {
+    for (const [n, v] of Object.entries(r.per)) totals[n] = r2((totals[n] || 0) + v);
+    grand += r.total;
+  }
+  return { machines, rows, totals, grand: r2(grand) };
+}
+
 async function sha256hex(text) {
   const bytes = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest('SHA-256', bytes);
@@ -467,6 +489,36 @@ async function sha256hex(text) {
 // Where a worker's job card lives: worked out from his PIN, so the PIN itself is never stored there.
 export async function cardIds(pin) {
   return { cardId: await sha256hex('cashbook-card:' + pin), payId: await sha256hex('cashbook-pay:' + pin) };
+}
+
+// The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where
+// only that PIN finds it, like a worker's card.
+export async function masterId(pin) {
+  return sha256hex('cashbook-master:' + pin);
+}
+
+const WEAK6 = new Set(['000000', '111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '999999', '123456', '654321', '121212', '112233']);
+export function validMasterPin(pin) {
+  return /^\d{6}$/.test(String(pin || '')) && !WEAK6.has(String(pin));
+}
+
+export function newMasterPin() {
+  for (let i = 0; i < 100; i++) {
+    const p = String(Math.floor(Math.random() * 1000000)).padStart(6, '0');
+    if (validMasterPin(p)) return p;
+  }
+  return '';
+}
+
+// The office list: every worker with a job card, by name. workerPay holds each worker's payId.
+export function cardIndex(workerList, workerPayMap) {
+  return sortByName(workerList.filter((w) => w.cardId && workerPayMap[w.id] && workerPayMap[w.id].payId)).map((w) => ({
+    name: w.name,
+    kind: w.kind,
+    active: w.active !== false,
+    cardId: w.cardId,
+    payId: workerPayMap[w.id].payId,
+  }));
 }
 
 export function validPin(pin) {

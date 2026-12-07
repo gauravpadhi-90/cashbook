@@ -4,6 +4,7 @@ import {
   periodOf, periodRange, shiftPeriod, periodLabel, designOn, workerPay, advanceBalance, productionMonth, machineMonth,
   lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
+  cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
 } from '../src/lib/salary.js';
 import { after } from 'node:test';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -100,8 +101,8 @@ test('day changes for the history', () => {
 
 test('job card days and totals', () => {
   const names = { m1: 'M1', m2: 'M2', m3: 'M3' };
-  assert.deepEqual(cardDay(days['2026-12-09'], 'w1', names), { m: [{ n: 'M1', v: 10 }, { n: 'M2', v: 12.5 }], inc: null, att: null });
-  assert.deepEqual(cardDay(days['2026-12-10'], 'w2', names), { m: [], inc: { n: 'M2', v: 6, r: 'M5 stopped' }, att: null });
+  assert.deepEqual(cardDay(days['2026-12-09'], 'w1', names), { m: [{ n: 'M1', v: 10 }, { n: 'M2', v: 12.5 }], att: null });
+  assert.equal(cardDay(days['2026-12-10'], 'w2', names), null); // incentive meters are not on the job card
   assert.equal(cardDay(days['2026-12-16'], 'w2', names), null);
   const card = buildCardDays(days, 'w1', names);
   assert.deepEqual(Object.keys(card).sort(), ['2026-12-09', '2026-12-10', '2026-12-16']);
@@ -140,7 +141,7 @@ test('salary actions: day sheet updates job cards; pay in cash goes into the cas
   const after = { meters: { m1: { [id]: 13 } } };
   await s.saveDay({ date: today, before: {}, after, workers: { [id]: w }, machineNames: { m1: 'M1' }, workerNames: { [id]: 'Shanker' }, by: 'Supervisor' });
   let card = col.cards.find((c) => c.id === ids.cardId);
-  assert.deepEqual(card.days[today], { m: [{ n: 'M1', v: 13 }], inc: null, att: null });
+  assert.deepEqual(card.days[today], { m: [{ n: 'M1', v: 13 }], att: null });
   await s.saveDay({ date: today, before: after, after: { meters: {} }, workers: { [id]: w }, machineNames: { m1: 'M1' }, workerNames: { [id]: 'Shanker' }, by: 'Supervisor' });
   card = col.cards.find((c) => c.id === ids.cardId);
   assert.equal(card.days[today], undefined); // removed from his card
@@ -198,7 +199,7 @@ test('18+6 is paid, counted in production and shown on the job card as 24 meters
   assert.equal(r.gross, 6000); // 24 m × ₹2.50
   assert.equal(productionMonth(d, '2026-12', '2026-12-31', ['m1']).totals.m1, 45);
   assert.equal(machineMonth(d, 'm1', '2026-12', '2026-12-31').totals.w1, 24);
-  assert.deepEqual(cardDay(d['2026-12-01'], 'w1', { m1: 'M1' }).m, [{ n: 'M1', v: 24, t: '18+6' }]);
+  assert.deepEqual(cardDay(d['2026-12-01'], 'w1', { m1: 'M1' }).m, [{ n: 'M1', v: 24 }]); // the card shows the total only
   assert.deepEqual(cardDay(d['2026-12-01'], 'w2', { m1: 'M1' }).m, [{ n: 'M1', v: 21 }]);
 });
 
@@ -258,7 +259,7 @@ test('sheet boxes: only the changed box is written, job cards follow, emptying a
   const a = cellChange(null, { kind: 'm', machineId: 'm5', workerId: id1 }, '18+6');
   assert.equal(await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: null, ...a }] }), 1);
   assert.equal(day().meters.m5[id1], '18+6');
-  assert.deepEqual((await card('5521')).days['2026-12-01'].m, [{ n: 'M5', v: 24, t: '18+6' }]);
+  assert.deepEqual((await card('5521')).days['2026-12-01'].m, [{ n: 'M5', v: 24 }]);
 
   // A second phone fills Aman's box from an older copy of the day: Mitu's box stays.
   const b = cellChange(null, { kind: 'm', machineId: 'm5', workerId: id2 }, 21);
@@ -269,7 +270,7 @@ test('sheet boxes: only the changed box is written, job cards follow, emptying a
   const c = cellChange(day(), { kind: 'inc', machineId: 'm5', workerId: id2, reason: ' beam change ' }, 6);
   assert.deepEqual(c.patch, { incentive: { [id2]: { machineId: 'm5', meters: 6, reason: 'beam change' } } });
   await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: day(), ...c }] });
-  assert.deepEqual((await card('6632')).days['2026-12-01'].inc, { n: 'M5', v: 6, r: 'beam change' });
+  assert.deepEqual((await card('6632')).days['2026-12-01'], { m: [{ n: 'M5', v: 21 }], att: null }); // no incentive on the card
   const att = cellChange(day(), { kind: 'att', workerId: 'h1' }, 'P');
   assert.deepEqual(att.after.attendance, { h1: 'P' });
 
@@ -341,4 +342,84 @@ test('Firebase refuses a list inside a list: the old job card shape fails, the n
   const local = createLocalBackend();
   local._reset();
   return assert.rejects(local.commit([{ path: at, mode: 'set', data: { m: [['M1', 1]] } }]), /Nested arrays/);
+});
+
+test('job card grid: dates down, machines across, production totals only', () => {
+  const cardDays = {
+    '2026-12-01': { m: [{ n: 'M1', v: 24 }, { n: 'M2', v: 20 }], att: null },
+    '2026-12-02': { m: [{ n: 'M2', v: 21 }, { n: 'M10', v: 19 }], att: null },
+    // saved in the earlier shape: the 18+6 parts and the incentive are left off the grid
+    '2026-12-03': { m: [['M1', 18, '12+6']], inc: ['M5', 6, 'beam change'], att: null },
+    '2026-12-20': { m: [{ n: 'M1', v: 30 }], att: null },
+  };
+  const g = cardGrid(cardDays, '2026-12-01', '2026-12-15', '2026-12-04');
+  assert.deepEqual(g.machines, ['M1', 'M2', 'M10']);
+  assert.deepEqual(g.rows.map((r) => r.date), ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']); // up to today
+  assert.deepEqual(g.rows[0], { date: '2026-12-01', per: { M1: 24, M2: 20 }, total: 44, att: null });
+  assert.deepEqual(g.rows[2].per, { M1: 18 });
+  assert.deepEqual(g.totals, { M1: 42, M2: 41, M10: 19 });
+  assert.equal(g.grand, 102);
+  const staff = cardGrid({ '2026-12-02': { m: [], att: 'A' } }, '2026-12-01', '2026-12-15', '2026-12-02');
+  assert.deepEqual(staff.rows.map((r) => r.att), [null, 'A']);
+});
+
+test('office master PIN: 6 digits, its own place, a list of every card', async () => {
+  assert.equal(validMasterPin('482915'), true);
+  assert.equal(validMasterPin('123456'), false);
+  assert.equal(validMasterPin('4829'), false);
+  assert.ok(validMasterPin(newMasterPin()));
+  const id = await masterId('482915');
+  assert.equal(id.length, 64);
+  assert.notEqual(id, (await cardIds('4829')).cardId);
+  const workers = [
+    { id: 'b', name: 'Ravi', kind: 'meter', cardId: 'c-b' },
+    { id: 'a', name: 'Aman', kind: 'monthly', cardId: 'c-a', active: false },
+    { id: 'x', name: 'No PIN yet', kind: 'meter' },
+  ];
+  assert.deepEqual(cardIndex(workers, { a: { payId: 'p-a' }, b: { payId: 'p-b' }, _master: { pin: '482915' } }), [
+    { name: 'Aman', kind: 'monthly', active: false, cardId: 'c-a', payId: 'p-a' },
+    { name: 'Ravi', kind: 'meter', active: true, cardId: 'c-b', payId: 'p-b' },
+  ]);
+});
+
+test('master PIN in the store: set, change, new workers join the list, remove', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  const col = {};
+  for (const c of ['workers', 'workerPay', 'cards', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  const pinsOf = () => {
+    const o = {};
+    for (const p of col.workerPay) o[p.id] = p;
+    return o;
+  };
+  await s.saveWorker({ worker: { name: 'Mitu', kind: 'meter' }, pay: { amount: 0, pin: '5521' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const id1 = await s.setMasterPin({ pin: '482915', old: null, index: cardIndex(col.workers, pinsOf()) }, 'Gaurav');
+  const master = pinsOf()._master;
+  assert.deepEqual({ pin: master.pin, listId: master.listId }, { pin: '482915', listId: id1 });
+  let list = col.cards.find((c) => c.id === id1);
+  assert.deepEqual(list.workers.map((w) => w.name), ['Mitu']);
+  assert.equal(list.office, true);
+
+  // A new worker joins the office list
+  await s.saveWorker({
+    worker: { name: 'Aman', kind: 'meter' }, pay: { amount: 0, pin: '6632' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [],
+    office: { id: master.listId, others: cardIndex(col.workers, pinsOf()) },
+  });
+  list = col.cards.find((c) => c.id === id1);
+  assert.deepEqual(list.workers.map((w) => w.name), ['Aman', 'Mitu']);
+  const aman = list.workers.find((w) => w.name === 'Aman');
+  assert.equal(aman.cardId, (await cardIds('6632')).cardId);
+  assert.equal(aman.payId, (await cardIds('6632')).payId);
+
+  // A new master PIN moves the list; the old one is gone
+  const id2 = await s.setMasterPin({ pin: '730264', old: pinsOf()._master, index: cardIndex(col.workers, pinsOf()) }, 'Gaurav');
+  assert.ok(col.cards.some((c) => c.id === id2 && c.workers.length === 2));
+  assert.ok(!col.cards.some((c) => c.id === id1));
+  await s.removeMasterPin(pinsOf()._master, 'Gaurav');
+  assert.ok(!col.cards.some((c) => c.id === id2));
+  assert.equal(pinsOf()._master, undefined);
+  const words = col.log.map(describeSalaryLog).join(' | ');
+  assert.ok(words.includes('set the office master PIN') && words.includes('changed the office master PIN') && words.includes('removed the office master PIN'));
+  assert.ok(!words.includes('482915') && !words.includes('730264')); // the PIN never goes into the history
 });

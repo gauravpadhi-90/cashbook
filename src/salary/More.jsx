@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sal } from './store.js';
-import { KINDS, sortByName, designOn, newPin, validPin } from '../lib/salary.js';
+import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { shortDate, stampIST } from '../lib/dates.js';
@@ -10,7 +10,7 @@ function WorkerForm({ ctx, worker, onClose }) {
   const { data, toast, name } = ctx;
   const old = worker || null;
   const oldPay = old ? data.workerPay[old.id] || null : null;
-  const usedPins = Object.entries(data.workerPay).filter(([id]) => !old || id !== old.id).map(([, p]) => p.pin);
+  const usedPins = Object.entries(data.workerPay).filter(([id]) => id !== '_master' && (!old || id !== old.id)).map(([, p]) => p.pin);
   const [wname, setWname] = useState(old ? old.name : '');
   const [kind, setKind] = useState(old ? old.kind : 'meter');
   const [amount, setAmount] = useState(oldPay && oldPay.amount ? String(oldPay.amount) : '');
@@ -37,6 +37,9 @@ function WorkerForm({ ctx, worker, onClose }) {
         machineNames: mnames,
         pays: data.pays,
         by: name,
+        office: data.workerPay._master
+          ? { id: data.workerPay._master.listId, others: cardIndex(data.workerList.filter((w) => !old || w.id !== old.id), data.workerPay) }
+          : null,
       });
       toast(old ? 'Saved.' : 'Worker added.');
       onClose();
@@ -79,12 +82,69 @@ function WorkerForm({ ctx, worker, onClose }) {
   );
 }
 
+// The office's master PIN: opens every worker's job card on the job card page.
+function MasterPinCard({ ctx }) {
+  const { data, toast, name } = ctx;
+  const master = data.workerPay._master || null;
+  const [edit, setEdit] = useState(false);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+
+  async function save() {
+    if (!validMasterPin(pin)) return toast('Use 6 digits that are not easy to guess.');
+    if (master && master.pin === pin) return setEdit(false);
+    setBusy(true);
+    try {
+      await sal.setMasterPin({ pin, old: master, index: cardIndex(data.workerList, data.workerPay) }, name);
+      toast('Master PIN saved.');
+      setEdit(false);
+    } catch (e) {
+      toast(errorText(e));
+    }
+    setBusy(false);
+  }
+  function remove() {
+    if (!sure) return setSure(true);
+    setSure(false);
+    run(sal.removeMasterPin(master, name), toast, 'Master PIN removed.');
+  }
+
+  return (
+    <div class="card">
+      <div class="row">
+        <b class="grow">Office master PIN</b>
+        {master ? <b class="masterpin">{master.pin}</b> : <span class="small muted">Not set</span>}
+      </div>
+      <p class="small muted" style="margin:6px 0 10px">Opens every worker's job card and his total pay. On the job card page tap Office and type it. Keep it to yourself.</p>
+      {!edit ? (
+        <div class="row" style="gap:8px">
+          <button class="btn small alt" onClick={() => { setPin(newMasterPin()); setEdit(true); setSure(false); }}>{master ? 'Change' : 'Set master PIN'}</button>
+          {master && <button class="btn small alt" onClick={remove}>{sure ? 'Tap again to remove' : 'Remove'}</button>}
+        </div>
+      ) : (
+        <div>
+          <div class="row" style="gap:8px">
+            <input class="plain grow" inputMode="numeric" maxLength={6} value={pin} aria-label="Master PIN" onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+            <button class="btn small alt" onClick={() => setPin(newMasterPin())}>New PIN</button>
+          </div>
+          <div class="row" style="gap:8px;margin-top:8px">
+            <button class="btn small" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+            <button class="btn small alt" onClick={() => setEdit(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WorkersSheet({ ctx, onClose }) {
   const { data } = ctx;
   const [form, setForm] = useState(null);
   const list = sortByName(data.workerList);
   return (
     <Sheet title="Workers" onClose={onClose}>
+      <MasterPinCard ctx={ctx} />
       <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add worker</button>
       <div class="card">
         {!list.length && <div class="empty">No workers yet.</div>}

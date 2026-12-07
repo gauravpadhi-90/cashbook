@@ -34,9 +34,6 @@ table.grid tr.totrow td { font-weight: 800; border-top: 2px solid var(--ink); bo
 .pinpad button:active { background: var(--soft); }
 .cardpay { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .cardpay b { font-size: 20px; color: var(--primary); }
-.jrow { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.jrow:last-child { border-bottom: 0; }
-.jdate { width: 44px; color: var(--muted); font-weight: 700; padding-top: 4px; }
 
 /* Sheet: one page per machine, like the folding register. It fills the screen between the
    menu bar and the tabs (or the number pad while a box is open) and scrolls inside. */
@@ -122,3 +119,18 @@ table.sgrid td.up::after { content: ''; position: absolute; top: 5px; right: 5px
 .sync.offline { color: #9a6200; }
 .sync.saved { color: var(--good); }
 .sync.error { color: var(--bad); }
+
+/* Job card: the 15 days as a grid (production totals only) */
+.jcard { padding: 6px; }
+.jgridwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.jgrid { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; }
+table.jgrid th { padding: 8px 6px; background: var(--bg); color: var(--primary); font-size: 13px; font-weight: 800; border-bottom: 2px solid var(--primary); text-align: center; white-space: nowrap; }
+table.jgrid td { padding: 9px 6px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+table.jgrid .dcol { width: 44px; text-align: left; color: var(--muted); font-weight: 700; }
+table.jgrid td.rtot { font-weight: 800; }
+table.jgrid tr.today td { background: var(--soft); }
+table.jgrid tr.tot td { background: var(--soft); font-weight: 800; color: var(--ink); border-top: 2px solid var(--ink); border-bottom: 0; }
+table.jgrid td.atP { color: var(--good); font-weight: 800; }
+table.jgrid td.atH { color: var(--warn); font-weight: 800; }
+table.jgrid td.atA { color: var(--bad); font-weight: 800; }
+.masterpin { font-size: 18px; letter-spacing: 2px; color: var(--primary); }
