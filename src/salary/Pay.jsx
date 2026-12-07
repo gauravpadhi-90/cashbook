@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'preact/hooks';
+import { sal } from './store.js';
+import { workerPay, advanceBalance, periodOf, periodLabel, shiftPeriod, sortByName, KINDS } from '../lib/salary.js';
+import { rupees, toPaise } from '../lib/ledger.js';
+import { ddmm, ddmmyyyy, shortDate } from '../lib/dates.js';
+import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
+import { shareOrDownload } from '../lib/share.js';
+import { Menu, MenuItem, run } from '../app/ui.jsx';
+
+const r100 = (p) => Math.round(p) / 100;
+
+export function PayView({ ctx }) {
+  const { data, today, toast, name } = ctx;
+  const [period, setPeriod] = useState(periodOf(today));
+  const [cuts, setCuts] = useState({});
+  const [noCut, setNoCut] = useState({});
+  const [armed, setArmed] = useState('');
+  const [open, setOpen] = useState('');
+  const [openId, setOpenId] = useState('');
+  const menus = { openId, setOpenId };
+  const mnames = {};
+  for (const m of data.machineList) mnames[m.id] = m.name;
+
+  const rows = useMemo(
+    () =>
+      sortByName(data.workerList)
+        .map((w) => {
+          const info = data.workerPay[w.id] || {};
+          const calc = workerPay({ worker: w, amount: info.amount || 0, days: data.days, machines: data.machines, designs: data.designs, period, cutAbsent: !noCut[w.id] });
+          const paid = data.pays.find((p) => p.period === period && p.workerId === w.id) || null;
+          const balance = advanceBalance(data.advances, data.pays, w.id);
+          return { w, info, calc, paid, balance };
+        })
+        .filter((r) => r.w.active !== false || r.paid || r.calc.gross > 0),
+    [data, period, noCut]
+  );
+
+  const cutFor = (r) => {
+    const max = Math.max(0, Math.min(r.calc.gross, r.balance));
+    if (cuts[r.w.id] === undefined) return max;
+    return Math.max(0, Math.min(toPaise(cuts[r.w.id]), r.calc.gross));
+  };
+
+  let toPay = 0;
+  let paidSum = 0;
+  let paidCount = 0;
+  for (const r of rows) {
+    if (r.paid) {
+      paidSum += r.paid.net;
+      paidCount += 1;
+    } else toPay += Math.max(0, r.calc.gross - cutFor(r));
+  }
+
+  function pay(r, mode) {
+    const key = r.w.id + ':' + mode;
+    if (armed !== key) return setArmed(key);
+    setArmed('');
+    run(sal.payWorker({ period, worker: r.w, payInfo: r.info, calc: r.calc, advanceCut: cutFor(r), mode, by: name }), toast, 'Paid ' + r.w.name + '.');
+  }
+
+  function undo(r) {
+    const key = r.w.id + ':undo';
+    if (armed !== key) return setArmed(key);
+    setArmed('');
+    run(sal.undoPay(r.paid, r.info, name), toast, 'Pay undone.');
+  }
+
+  function download() {
+    try {
+      const head = ['Worker', 'Type', 'Meters', 'Meter pay', 'Incentive meters', 'Incentive pay', 'Fixed / daily pay', 'Absent cut', 'Earned', 'Upad cut', 'Net', 'Paid'];
+      const body = rows.map((r) => {
+        const c = r.paid || r.calc;
+        const cut = r.paid ? r.paid.advanceCut : cutFor(r);
+        return [
+          r.w.name,
+          KINDS[r.w.kind] || r.w.kind,
+          c.meters || null,
+          c.meterPay ? r100(c.meterPay) : null,
+          c.incMeters || null,
+          c.incPay ? r100(c.incPay) : null,
+          c.base ? r100(c.base) : null,
+          c.absentCut ? r100(c.absentCut) : null,
+          r100(c.gross),
+          cut ? r100(cut) : null,
+          r100(Math.max(0, c.gross - cut)),
+          r.paid ? (r.paid.mode === 'cash' ? 'Cash ' : 'Bank ') + ddmmyyyy(r.paid.paidOn) : '',
+        ];
+      });
+      const sheet = { name: 'Pay', widths: [18, 13, 9, 12, 10, 12, 12, 11, 12, 11, 12, 16], money: [3, 5, 6, 7, 8, 9, 10], rows: [head, ...body] };
+      shareOrDownload(buildXlsx([sheet]), 'Salary ' + periodLabel(period).replace('–', ' to ') + '.xlsx', XLSX_MIME);
+    } catch (e) {
+      toast('Could not make the Excel file.');
+    }
+  }
+
+  return (
+    <div class="page">
+      <div class="menubar">
+        <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
+        <div class="menu-date">{periodLabel(period)}</div>
+        <button class="menu-btn" disabled={period >= periodOf(today)} onClick={() => setPeriod(shiftPeriod(period, 1))} aria-label="Next 15 days">›</button>
+        <Menu id="more" {...menus} icon="⋯" align="right" ariaLabel="More">
+          <MenuItem onSelect={download}>⬇️ Download Excel</MenuItem>
+        </Menu>
+      </div>
+
+      <div class="card">
+        <div class="grid2">
+          <div><div class="k">Still to pay</div><div class="v">{rupees(toPay)}</div></div>
+          <div><div class="k">Paid ({paidCount})</div><div class="v in">{rupees(paidSum)}</div></div>
+        </div>
+      </div>
+
+      {!rows.length && <div class="card empty">No workers yet. Add them in More › Workers.</div>}
+
+      {rows.map((r) => {
+        const { w, calc, paid } = r;
+        const cut = cutFor(r);
+        const net = Math.max(0, calc.gross - cut);
+        const changed = paid && paid.gross !== calc.gross;
+        return (
+          <div class={'card paycard' + (paid ? ' paid' : '')} key={w.id}>
+            <div class="row">
+              <div class="grow">
+                <b>{w.name}</b>
+                <div class="small muted">{KINDS[w.kind]}{w.active === false ? ' · inactive' : ''}</div>
+              </div>
+              <div class="right">
+                <div class="small muted">{paid ? 'Paid' : 'Net'}</div>
+                <div class="netamt">{rupees(paid ? paid.net : net)}</div>
+              </div>
+            </div>
+
+            <div class="paylines">
+              {w.kind === 'meter' && (
+                <>
+                  <div class="pl"><span>Meters {calc.meters}</span><b>{rupees(calc.meterPay)}</b></div>
+                  {calc.incMeters > 0 && <div class="pl"><span>Incentive {calc.incMeters} m</span><b>{rupees(calc.incPay)}</b></div>}
+                </>
+              )}
+              {w.kind === 'daily' && (
+                <div class="pl"><span>{calc.present + calc.half / 2} day{calc.present + calc.half / 2 === 1 ? '' : 's'} × {rupees(toPaise(r.info.amount || 0))}</span><b>{rupees(calc.base)}</b></div>
+              )}
+              {w.kind === 'monthly' && (
+                <>
+                  <div class="pl"><span>Half month of {rupees(toPaise(r.info.amount || 0))}</span><b>{rupees(calc.base)}</b></div>
+                  {(calc.absent > 0 || calc.half > 0) && (
+                    <label class="pl cutline">
+                      <span>
+                        <input type="checkbox" checked={!noCut[w.id]} disabled={!!paid} onChange={(e) => setNoCut({ ...noCut, [w.id]: !e.target.checked })} />{' '}
+                        Cut {calc.absent + calc.half / 2} absent day{calc.absent + calc.half / 2 === 1 ? '' : 's'}
+                      </span>
+                      <b class="out">{calc.absentCut ? '−' + rupees(calc.absentCut) : rupees(0)}</b>
+                    </label>
+                  )}
+                </>
+              )}
+              {!paid && r.balance > 0 && (
+                <div class="pl">
+                  <span>Upad due {rupees(r.balance)} · cut</span>
+                  <input class="cutin" type="number" inputMode="decimal" min="0" step="1" value={cuts[w.id] === undefined ? r100(cut) : cuts[w.id]} onInput={(e) => setCuts({ ...cuts, [w.id]: e.target.value })} aria-label={'Upad cut for ' + w.name} />
+                </div>
+              )}
+              {paid && paid.advanceCut > 0 && <div class="pl"><span>Upad cut</span><b class="out">−{rupees(paid.advanceCut)}</b></div>}
+            </div>
+
+            {calc.missing.length > 0 && (
+              <div class="warn" style="margin:8px 0 0">
+                ⚠️ {calc.missing.map((x) => x.meters + ' m on ' + (mnames[x.machineId] || '?') + ' (' + shortDate(x.date) + ')').join(', ')} have no design rate. Set the design in More › Machines.
+              </div>
+            )}
+
+            {calc.lines.length > 0 && (
+              <button class="linkbtn" onClick={() => setOpen(open === w.id ? '' : w.id)}>{open === w.id ? 'Hide details' : 'Details'}</button>
+            )}
+            {open === w.id && (
+              <div class="details">
+                {calc.lines.map((l, i) => (
+                  <div class="pl small" key={i}>
+                    <span>{ddmm(l.date)} · {mnames[l.machineId] || '?'}{l.incentive ? ' · incentive' : ''} · {l.meters} m × ₹{l.rate}</span>
+                    <b>{rupees(l.pay)}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {paid ? (
+              <div class="paidline">
+                <span>✓ Paid {paid.mode === 'cash' ? 'in cash' : 'by bank'} on {shortDate(paid.paidOn)}{paid.paidBy ? ' by ' + paid.paidBy : ''}</span>
+                <button class="btn small alt" onClick={() => undo(r)}>{armed === w.id + ':undo' ? 'Tap again to undo' : 'Undo'}</button>
+              </div>
+            ) : (
+              <div class="row" style="gap:8px;margin-top:10px">
+                <button class="btn" disabled={calc.gross <= 0} onClick={() => pay(r, 'cash')}>{armed === w.id + ':cash' ? 'Tap again: ' + rupees(net) + ' cash' : 'Pay in cash'}</button>
+                <button class="btn alt" disabled={calc.gross <= 0} onClick={() => pay(r, 'bank')}>{armed === w.id + ':bank' ? 'Tap again: bank' : 'Pay by bank'}</button>
+              </div>
+            )}
+            {changed && <p class="small out" style="margin:8px 0 0">Meters or rates changed after paying (now {rupees(calc.gross)} earned). Undo and pay again to correct it.</p>}
+          </div>
+        );
+      })}
+      <p class="small muted">Cash pays go into the jacquard cashbook as a Wages (or Salary) entry.</p>
+    </div>
+  );
+}

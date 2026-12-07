@@ -1,0 +1,485 @@
+// Salary maths for the jacquard unit. Money is kept in paise while calculating.
+// Pay periods are half months: "YYYY-MM-1" is the 1st to the 15th, "YYYY-MM-2" the 16th to the month's end.
+import { addDays, lastDayOfMonth, monthDays, shortDate } from './dates.js';
+import { toPaise } from './ledger.js';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = (n) => (n < 10 ? '0' : '') + n;
+
+export const KINDS = {
+  meter: 'Per meter',
+  monthly: 'Fixed monthly',
+  daily: 'Daily wage',
+};
+
+export function periodOf(ymd) {
+  return ymd.slice(0, 7) + (Number(ymd.slice(8, 10)) <= 15 ? '-1' : '-2');
+}
+
+export function periodRange(key) {
+  const month = key.slice(0, 7);
+  return key.endsWith('-1') ? { from: month + '-01', to: month + '-15' } : { from: month + '-16', to: lastDayOfMonth(month) };
+}
+
+export function shiftPeriod(key, n) {
+  const y = Number(key.slice(0, 4));
+  const m = Number(key.slice(5, 7));
+  const half = Number(key.slice(8));
+  let i = (y * 12 + (m - 1)) * 2 + (half - 1) + n;
+  const h = (i % 2) + 1;
+  i = Math.floor(i / 2);
+  return Math.floor(i / 12) + '-' + pad((i % 12) + 1) + '-' + h;
+}
+
+// "1–15 Dec 2026"
+export function periodLabel(key) {
+  const r = periodRange(key);
+  const m = Number(key.slice(5, 7));
+  return Number(r.from.slice(8)) + '–' + Number(r.to.slice(8)) + ' ' + MONTHS[m - 1] + ' ' + key.slice(0, 4);
+}
+
+export function datesIn(from, to) {
+  const out = [];
+  let month = from.slice(0, 7);
+  while (month <= to.slice(0, 7)) {
+    for (const d of monthDays(month)) if (d >= from && d <= to) out.push(d);
+    const y = Number(month.slice(0, 4));
+    const mm = Number(month.slice(5, 7));
+    month = mm === 12 ? y + 1 + '-01' : y + '-' + pad(mm + 1);
+  }
+  return out;
+}
+
+// The design running on a machine on a date: the latest change on or before that date.
+export function designOn(machine, date) {
+  let found = null;
+  for (const d of (machine && machine.designs) || []) {
+    if (d.from <= date && (!found || d.from >= found.from)) found = d;
+  }
+  return found ? found.designId : null;
+}
+
+// Rate in rupees per meter, or null when the machine had no design (or the design has no rate).
+export function rateOn(machines, designs, machineId, date) {
+  const id = designOn(machines[machineId], date);
+  const d = id && designs[id];
+  return d && typeof d.rate === 'number' ? d.rate : null;
+}
+
+const pay = (meters, rate) => Math.round(Number(meters) * Number(rate) * 100);
+const r2 = (n) => Math.round(n * 100) / 100;
+
+// Meters as written in the folding book: 18, 18.5, or 18+6 when a taka was cut during the shift.
+// Saved as a number, or as the text "18+6"; this gives the meters to count (24).
+export function meterValue(v) {
+  if (typeof v === 'number') return isFinite(v) && v > 0 ? r2(v) : 0;
+  if (typeof v !== 'string' || !v) return 0;
+  let sum = 0;
+  for (const part of v.split('+')) {
+    const n = Number(part);
+    if (part !== '' && isFinite(n) && n > 0) sum += n;
+  }
+  return r2(sum);
+}
+
+// What was typed on the pad, ready to save: null (empty box), a number, or "18+6".
+export function parseMeters(text) {
+  const s = String(text == null ? '' : text).replace(/\s+/g, '').replace(/[+.]+$/, '');
+  if (!s) return { ok: true, value: null, total: 0 };
+  if (!/^\d+(\.\d{1,2})?(\+\d+(\.\d{1,2})?)*$/.test(s)) return { ok: false };
+  const parts = s.split('+').map(Number).filter((n) => n > 0).map((n) => String(r2(n)));
+  if (!parts.length) return { ok: true, value: null, total: 0 };
+  const value = parts.length === 1 ? Number(parts[0]) : parts.join('+');
+  return { ok: true, value, total: meterValue(value) };
+}
+
+// How a saved box shows on the sheet: "24", "18+6", or "".
+export function meterText(v) {
+  if (typeof v === 'number') return v > 0 ? String(r2(v)) : '';
+  return typeof v === 'string' ? v : '';
+}
+
+const num = meterValue;
+
+// One worker's pay for a period.
+// worker: { id, kind }, amount: monthly salary or daily wage in rupees (fixed-pay staff)
+// days: { date: { meters: { machineId: { workerId: m } }, incentive: { workerId: { machineId, meters, reason } }, attendance: { workerId: 'P'|'H'|'A' } } }
+export function workerPay({ worker, amount = 0, days, machines, designs, period, cutAbsent = true }) {
+  const { from, to } = periodRange(period);
+  const r = {
+    meters: 0,
+    meterPay: 0,
+    incMeters: 0,
+    incPay: 0,
+    lines: [],
+    missing: [],
+    present: 0,
+    half: 0,
+    absent: 0,
+    base: 0,
+    absentCut: 0,
+    gross: 0,
+  };
+  for (const date of datesIn(from, to)) {
+    const day = days[date];
+    if (!day) continue;
+    if (worker.kind === 'meter') {
+      for (const [machineId, cells] of Object.entries(day.meters || {})) {
+        const m = num((cells || {})[worker.id]);
+        if (!m) continue;
+        const rate = rateOn(machines, designs, machineId, date);
+        r.meters += m;
+        if (rate === null) r.missing.push({ date, machineId, meters: m });
+        else {
+          const p = pay(m, rate);
+          r.meterPay += p;
+          r.lines.push({ date, machineId, meters: m, rate, pay: p });
+        }
+      }
+      const inc = (day.incentive || {})[worker.id];
+      if (inc && num(inc.meters)) {
+        const m = num(inc.meters);
+        const rate = rateOn(machines, designs, inc.machineId, date);
+        r.incMeters += m;
+        if (rate === null) r.missing.push({ date, machineId: inc.machineId, meters: m, incentive: true });
+        else {
+          const p = pay(m, rate);
+          r.incPay += p;
+          r.lines.push({ date, machineId: inc.machineId, meters: m, rate, pay: p, incentive: true, reason: inc.reason || '' });
+        }
+      }
+    } else {
+      const a = (day.attendance || {})[worker.id];
+      if (a === 'P') r.present += 1;
+      else if (a === 'H') r.half += 1;
+      else if (a === 'A') r.absent += 1;
+    }
+  }
+  r.meters = Math.round(r.meters * 100) / 100;
+  r.incMeters = Math.round(r.incMeters * 100) / 100;
+  if (worker.kind === 'meter') {
+    r.gross = r.meterPay + r.incPay;
+  } else if (worker.kind === 'daily') {
+    r.base = Math.round(toPaise(amount) * (r.present + r.half / 2));
+    r.gross = r.base;
+  } else {
+    r.base = Math.round(toPaise(amount) / 2);
+    const absentDays = r.absent + r.half / 2;
+    r.absentCut = cutAbsent ? Math.min(r.base, Math.round((toPaise(amount) / 30) * absentDays)) : 0;
+    r.gross = r.base - r.absentCut;
+  }
+  return r;
+}
+
+// Advance (upad) still to be recovered from a worker: all advances minus what pays have cut.
+export function advanceBalance(advances, pays, workerId) {
+  let given = 0;
+  let cut = 0;
+  for (const a of advances) if (a.workerId === workerId && !a.deleted) given += toPaise(a.amount);
+  for (const p of pays) if (p.workerId === workerId) cut += p.advanceCut || 0;
+  return given - cut;
+}
+
+// Meters per machine for each date of a month, without incentive meters (the factory's production).
+export function productionMonth(days, monthKeyStr, today, machineIds) {
+  const dates = monthDays(monthKeyStr).filter((d) => d <= today);
+  const totals = {};
+  let grand = 0;
+  const rows = dates.map((date) => {
+    const per = {};
+    let total = 0;
+    const meters = (days[date] && days[date].meters) || {};
+    for (const id of machineIds) {
+      let m = 0;
+      for (const v of Object.values(meters[id] || {})) m += num(v);
+      m = Math.round(m * 100) / 100;
+      per[id] = m;
+      total += m;
+      totals[id] = Math.round(((totals[id] || 0) + m) * 100) / 100;
+    }
+    total = Math.round(total * 100) / 100;
+    grand += total;
+    return { date, per, total };
+  });
+  return { rows, totals, grand: Math.round(grand * 100) / 100 };
+}
+
+// One machine's month, laid out like the folding book: workers across, dates down.
+export function machineMonth(days, machineId, monthKeyStr, today) {
+  const dates = monthDays(monthKeyStr).filter((d) => d <= today);
+  const workers = [];
+  const totals = {};
+  let grand = 0;
+  const rows = dates.map((date) => {
+    const cells = ((days[date] && days[date].meters) || {})[machineId] || {};
+    let total = 0;
+    const out = {};
+    for (const [w, v] of Object.entries(cells)) {
+      const m = num(v);
+      if (!m) continue;
+      if (!workers.includes(w)) workers.push(w);
+      out[w] = m;
+      total += m;
+      totals[w] = Math.round(((totals[w] || 0) + m) * 100) / 100;
+    }
+    total = Math.round(total * 100) / 100;
+    grand += total;
+    return { date, cells: out, total };
+  });
+  return { workers, rows, totals, grand: Math.round(grand * 100) / 100 };
+}
+
+// ---- The sheet: one page per machine, like the folding register ----
+
+// The columns of one machine's page for a month: the workers who ran it this month, and the regular
+// workers carried over from before (3 or more days on it in the 31 days before the month, or else
+// whoever ran it last). Ordered by the first day each one ran it, so the regular workers come first
+// and badli after. incentive: workers with incentive meters for this machine this month.
+export function sheetColumns(days, machineId, monthKeyStr, names = {}) {
+  const from = monthKeyStr + '-01';
+  const to = lastDayOfMonth(monthKeyStr);
+  const winFrom = addDays(from, -31);
+  const first = {};
+  const before = {};
+  const inMonth = new Set();
+  const incFirst = {};
+  const incReason = {};
+  let lastBefore = null;
+  for (const date of Object.keys(days).filter((d) => d >= winFrom && d <= to).sort()) {
+    const day = days[date] || {};
+    const ran = [];
+    for (const [w, v] of Object.entries((day.meters || {})[machineId] || {})) {
+      if (!num(v)) continue;
+      ran.push(w);
+      if (!(w in first)) first[w] = date;
+      if (date < from) before[w] = (before[w] || 0) + 1;
+      else inMonth.add(w);
+    }
+    if (date < from && ran.length) lastBefore = ran;
+    if (date >= from) {
+      for (const [w, inc] of Object.entries(day.incentive || {})) {
+        if (!inc || inc.machineId !== machineId || !num(inc.meters)) continue;
+        if (!(w in incFirst)) incFirst[w] = date;
+        incReason[w] = inc.reason || '';
+      }
+    }
+  }
+  let regular = Object.keys(before).filter((w) => before[w] >= 3);
+  if (!regular.length && lastBefore) regular = lastBefore;
+  const byFirst = (dates) => (a, b) => {
+    if (dates[a] !== dates[b]) return dates[a] < dates[b] ? -1 : 1;
+    return String(names[a] || a).localeCompare(String(names[b] || b), 'en', { numeric: true });
+  };
+  const workers = [...new Set([...regular, ...inMonth])].sort(byFirst(first));
+  const incentive = Object.keys(incFirst).sort(byFirst(incFirst)).map((id) => ({ id, reason: incReason[id] }));
+  return { workers, incentive };
+}
+
+// Each column's meters for 1–15 (h1, inc1) and for the 16th to the month's end (h2, inc2).
+export function sheetTotals(days, machineId, monthKeyStr) {
+  const t = { h1: {}, h2: {}, inc1: {}, inc2: {} };
+  const add = (o, k, v) => {
+    if (v) o[k] = r2((o[k] || 0) + v);
+  };
+  for (const date of monthDays(monthKeyStr)) {
+    const day = days[date];
+    if (!day) continue;
+    const h = Number(date.slice(8)) <= 15 ? 1 : 2;
+    for (const [w, v] of Object.entries((day.meters || {})[machineId] || {})) add(t['h' + h], w, num(v));
+    for (const [w, inc] of Object.entries(day.incentive || {})) {
+      if (inc && inc.machineId === machineId) add(t['inc' + h], w, num(inc.meters));
+    }
+  }
+  return t;
+}
+
+// Staff attendance counts for 1–15 (h1) and the 16th to the month's end (h2): { workerId: { P, H, A } }
+export function attendanceTotals(days, monthKeyStr) {
+  const t = { h1: {}, h2: {} };
+  for (const date of monthDays(monthKeyStr)) {
+    const day = days[date];
+    if (!day) continue;
+    const h = Number(date.slice(8)) <= 15 ? 'h1' : 'h2';
+    for (const [w, a] of Object.entries(day.attendance || {})) {
+      if (a !== 'P' && a !== 'H' && a !== 'A') continue;
+      t[h][w] = t[h][w] || { P: 0, H: 0, A: 0 };
+      t[h][w][a] += 1;
+    }
+  }
+  return t;
+}
+
+// Days present, counting a half day as ½: "12½"
+export function presentText(c) {
+  const P = (c && c.P) || 0;
+  const H = (c && c.H) || 0;
+  const whole = P + Math.floor(H / 2);
+  const half = H % 2 === 1;
+  if (!whole && !half) return '';
+  return (whole ? String(whole) : '') + (half ? '½' : '');
+}
+
+// Where the Design column shows a name on a machine's page: the 1st of the month and each date the
+// design changes. { date: { designId, set } }, set = a change was made on exactly that date.
+export function designMarks(machine, monthKeyStr) {
+  const out = {};
+  let prev;
+  for (const date of monthDays(monthKeyStr)) {
+    const id = designOn(machine, date);
+    const set = ((machine && machine.designs) || []).some((d) => d.from === date);
+    if (date.endsWith('-01') || id !== prev || set) out[date] = { designId: id, set };
+    prev = id;
+  }
+  return out;
+}
+
+// Which workers ran which machine on the closest earlier day that has entries (to prefill a new day).
+export function lastAssignments(days, date) {
+  const earlier = Object.keys(days).filter((d) => d < date).sort();
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    const meters = days[earlier[i]].meters || {};
+    const out = {};
+    let any = false;
+    for (const [machineId, cells] of Object.entries(meters)) {
+      const ws = Object.keys(cells || {});
+      if (ws.length) {
+        out[machineId] = ws;
+        any = true;
+      }
+    }
+    if (any) return out;
+  }
+  return {};
+}
+
+// What changed in a day sheet, for the history: ["M1 · Shanker 12 → 13", ...]
+export function dayChanges(before, after, names) {
+  const n = (id) => (names[id] || '?');
+  const out = [];
+  const b = (before && before.meters) || {};
+  const a = (after && after.meters) || {};
+  for (const m of new Set([...Object.keys(b), ...Object.keys(a)])) {
+    for (const w of new Set([...Object.keys(b[m] || {}), ...Object.keys(a[m] || {})])) {
+      const x = (b[m] || {})[w];
+      const y = (a[m] || {})[w];
+      if (x !== y) out.push(n(m) + ' · ' + n(w) + ' ' + (x === undefined ? '–' : x) + ' → ' + (y === undefined ? '–' : y));
+    }
+  }
+  const bi = (before && before.incentive) || {};
+  const ai = (after && after.incentive) || {};
+  for (const w of new Set([...Object.keys(bi), ...Object.keys(ai)])) {
+    const x = bi[w] ? bi[w].meters : undefined;
+    const y = ai[w] ? ai[w].meters : undefined;
+    if (x !== y || (bi[w] && ai[w] && (bi[w].machineId !== ai[w].machineId || bi[w].reason !== ai[w].reason))) {
+      out.push('incentive · ' + n(w) + ' ' + (x === undefined ? '–' : x) + ' → ' + (y === undefined ? '–' : y));
+    }
+  }
+  const ba = (before && before.attendance) || {};
+  const aa = (after && after.attendance) || {};
+  for (const w of new Set([...Object.keys(ba), ...Object.keys(aa)])) {
+    if (ba[w] !== aa[w]) out.push('attendance · ' + n(w) + ' ' + (ba[w] || '–') + ' → ' + (aa[w] || '–'));
+  }
+  return out;
+}
+
+export function sortByName(list) {
+  return list.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true }));
+}
+
+export function dayTitle(ymd) {
+  return shortDate(ymd);
+}
+
+// ---- Job cards (what a worker sees with his PIN) ----
+
+// One day of a worker's job card, or null when he has nothing that day. Firebase stores no list
+// inside a list, so each machine is a small map:
+// { m: [{ n: machine name, v: meters, t?: "18+6" }], inc: { n, v, r } | null, att: 'P'|'H'|'A'|null }
+export function cardDay(day, workerId, machineNames) {
+  const m = [];
+  for (const [machineId, cells] of Object.entries((day && day.meters) || {})) {
+    const raw = (cells || {})[workerId];
+    const v = num(raw);
+    if (!v) continue;
+    const line = { n: machineNames[machineId] || '?', v };
+    if (typeof raw === 'string' && raw.includes('+')) line.t = raw; // typed as 18+6: keep the parts
+    m.push(line);
+  }
+  m.sort((a, b) => String(a.n).localeCompare(String(b.n), 'en', { numeric: true }));
+  const raw = ((day && day.incentive) || {})[workerId];
+  const inc = raw && num(raw.meters) ? { n: machineNames[raw.machineId] || '?', v: num(raw.meters), r: raw.reason || '' } : null;
+  const att = ((day && day.attendance) || {})[workerId] || null;
+  if (!m.length && !inc && !att) return null;
+  return { m, inc, att };
+}
+
+// A job card day's machine lines and incentive, read the same way whatever shape they were saved in.
+export function cardLines(c) {
+  const m = ((c && c.m) || []).map((x) => (Array.isArray(x) ? { n: x[0], v: x[1], t: x[2] } : x));
+  const i = c && c.inc;
+  const inc = !i ? null : Array.isArray(i) ? { n: i[0], v: i[1], r: i[2] || '' } : i;
+  return { m, inc };
+}
+
+export function workersInDay(day) {
+  const ids = new Set();
+  for (const cells of Object.values((day && day.meters) || {})) for (const w of Object.keys(cells || {})) ids.add(w);
+  for (const w of Object.keys((day && day.incentive) || {})) ids.add(w);
+  for (const w of Object.keys((day && day.attendance) || {})) ids.add(w);
+  return ids;
+}
+
+// The whole job card, rebuilt from every day (used when a PIN changes).
+export function buildCardDays(days, workerId, machineNames) {
+  const out = {};
+  for (const [date, day] of Object.entries(days)) {
+    const c = cardDay(day, workerId, machineNames);
+    if (c) out[date] = c;
+  }
+  return out;
+}
+
+// A job card day's totals.
+export function cardTotals(cardDays, from, to) {
+  let meters = 0;
+  let inc = 0;
+  let present = 0;
+  let half = 0;
+  let absent = 0;
+  for (const [date, c] of Object.entries(cardDays || {})) {
+    if (date < from || date > to) continue;
+    const lines = cardLines(c);
+    for (const x of lines.m) meters += Number(x.v) || 0;
+    if (lines.inc) inc += Number(lines.inc.v) || 0;
+    if (c.att === 'P') present += 1;
+    else if (c.att === 'H') half += 1;
+    else if (c.att === 'A') absent += 1;
+  }
+  return { meters: Math.round(meters * 100) / 100, inc: Math.round(inc * 100) / 100, present, half, absent };
+}
+
+async function sha256hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Where a worker's job card lives: worked out from his PIN, so the PIN itself is never stored there.
+export async function cardIds(pin) {
+  return { cardId: await sha256hex('cashbook-card:' + pin), payId: await sha256hex('cashbook-pay:' + pin) };
+}
+
+export function validPin(pin) {
+  return /^\d{4}$/.test(String(pin || ''));
+}
+
+// A random 4-digit PIN not used by anyone else (and not an obvious one).
+export function newPin(used) {
+  const taken = new Set(used || []);
+  const weak = new Set(['0000', '1111', '1234', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '4321', '1212']);
+  for (let i = 0; i < 1000; i++) {
+    const p = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+    if (!taken.has(p) && !weak.has(p)) return p;
+  }
+  return null;
+}

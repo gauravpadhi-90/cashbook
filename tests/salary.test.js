@@ -1,0 +1,344 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  periodOf, periodRange, shiftPeriod, periodLabel, designOn, workerPay, advanceBalance, productionMonth, machineMonth,
+  lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
+  meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
+} from '../src/lib/salary.js';
+import { after } from 'node:test';
+import { createLocalBackend } from '../src/store/backend-local.js';
+import { checked, checkWrites, closeCheck } from './firestore-check.js';
+
+after(() => closeCheck());
+import { makeSalaryStore, describeSalaryLog, cellChange } from '../src/store/salaryActions.js';
+import { todayIST } from '../src/lib/dates.js';
+
+test('half-month pay periods', () => {
+  assert.equal(periodOf('2026-12-15'), '2026-12-1');
+  assert.equal(periodOf('2026-12-16'), '2026-12-2');
+  assert.deepEqual(periodRange('2026-02-2'), { from: '2026-02-16', to: '2026-02-28' });
+  assert.equal(shiftPeriod('2026-12-2', 1), '2027-01-1');
+  assert.equal(shiftPeriod('2026-01-1', -1), '2025-12-2');
+  assert.equal(shiftPeriod('2026-06-1', 3), '2026-07-2');
+  assert.equal(periodLabel('2026-12-2'), '16–31 Dec 2026');
+  assert.equal(datesIn('2026-11-29', '2026-12-02').join(','), '2026-11-29,2026-11-30,2026-12-01,2026-12-02');
+});
+
+const machines = {
+  m1: { name: 'M1', designs: [{ from: '2026-12-01', designId: 'd1' }, { from: '2026-12-10', designId: 'd2' }] },
+  m2: { name: 'M2', designs: [{ from: '2026-12-01', designId: 'd1' }] },
+  m3: { name: 'M3', designs: [] },
+};
+const designs = { d1: { name: 'Butta', rate: 2.5 }, d2: { name: 'Pallu heavy', rate: 3 } };
+const days = {
+  '2026-12-09': { meters: { m1: { w1: 10, w2: 8 }, m2: { w1: 12.5 } }, attendance: { h1: 'P', s1: 'A' } },
+  '2026-12-10': { meters: { m1: { w1: 10 }, m3: { w1: 4 } }, incentive: { w2: { machineId: 'm2', meters: 6, reason: 'M5 stopped' } }, attendance: { h1: 'H', s1: 'P' } },
+  '2026-12-16': { meters: { m1: { w1: 99 } } },
+};
+
+test('design on a machine follows the date of each change', () => {
+  assert.equal(designOn(machines.m1, '2026-12-09'), 'd1');
+  assert.equal(designOn(machines.m1, '2026-12-10'), 'd2');
+  assert.equal(designOn(machines.m1, '2026-11-30'), null);
+});
+
+test('meter pay uses the design rate per machine and day; incentive at the design rate', () => {
+  const r = workerPay({ worker: { id: 'w1', kind: 'meter' }, days, machines, designs, period: '2026-12-1' });
+  assert.equal(r.meters, 36.5);
+  assert.equal(r.meterPay, Math.round(10 * 2.5 * 100) + Math.round(12.5 * 2.5 * 100) + Math.round(10 * 3 * 100));
+  assert.equal(r.missing.length, 1); // M3 has no design
+  const w2 = workerPay({ worker: { id: 'w2', kind: 'meter' }, days, machines, designs, period: '2026-12-1' });
+  assert.equal(w2.incMeters, 6);
+  assert.equal(w2.incPay, 1500);
+  assert.equal(w2.gross, 2000 + 1500);
+});
+
+test('daily wage counts present and half days; monthly pay can cut absent days', () => {
+  const d = workerPay({ worker: { id: 'h1', kind: 'daily' }, amount: 500, days, machines, designs, period: '2026-12-1' });
+  assert.equal(d.present, 1);
+  assert.equal(d.half, 1);
+  assert.equal(d.gross, 75000);
+  const m = workerPay({ worker: { id: 's1', kind: 'monthly' }, amount: 15000, days, machines, designs, period: '2026-12-1', cutAbsent: true });
+  assert.equal(m.base, 750000);
+  assert.equal(m.absentCut, 50000);
+  assert.equal(m.gross, 700000);
+  const m2 = workerPay({ worker: { id: 's1', kind: 'monthly' }, amount: 15000, days, machines, designs, period: '2026-12-1', cutAbsent: false });
+  assert.equal(m2.gross, 750000);
+});
+
+test('advance balance: given minus cut', () => {
+  const adv = [{ workerId: 'w1', amount: 1000 }, { workerId: 'w1', amount: 500 }, { workerId: 'w1', amount: 999, deleted: true }, { workerId: 'w2', amount: 300 }];
+  const pays = [{ workerId: 'w1', advanceCut: 60000 }];
+  assert.equal(advanceBalance(adv, pays, 'w1'), 90000);
+  assert.equal(advanceBalance(adv, pays, 'w2'), 30000);
+});
+
+test('production per machine leaves out incentive meters; machine month like the book', () => {
+  const p = productionMonth(days, '2026-12', '2026-12-10', ['m1', 'm2', 'm3']);
+  assert.equal(p.rows.length, 10);
+  assert.deepEqual(p.rows[9].per, { m1: 10, m2: 0, m3: 4 });
+  assert.equal(p.totals.m2, 12.5);
+  assert.equal(p.grand, 44.5);
+  const g = machineMonth(days, 'm1', '2026-12', '2026-12-10');
+  assert.deepEqual(g.workers, ['w1', 'w2']);
+  assert.equal(g.rows[8].total, 18);
+  assert.deepEqual(g.totals, { w1: 20, w2: 8 });
+});
+
+test('new day is prefilled with the last workers per machine', () => {
+  assert.deepEqual(lastAssignments(days, '2026-12-11'), { m1: ['w1'], m3: ['w1'] });
+  assert.deepEqual(lastAssignments(days, '2026-12-01'), {});
+});
+
+test('day changes for the history', () => {
+  const names = { m1: 'M1', w1: 'Shanker', w2: 'Gautam' };
+  const before = { meters: { m1: { w1: 12 } } };
+  const after = { meters: { m1: { w1: 13, w2: 7 } }, attendance: { w2: 'P' } };
+  assert.deepEqual(dayChanges(before, after, names), ['M1 · Shanker 12 → 13', 'M1 · Gautam – → 7', 'attendance · Gautam – → P']);
+  assert.deepEqual(dayChanges(after, after, names), []);
+});
+
+test('job card days and totals', () => {
+  const names = { m1: 'M1', m2: 'M2', m3: 'M3' };
+  assert.deepEqual(cardDay(days['2026-12-09'], 'w1', names), { m: [{ n: 'M1', v: 10 }, { n: 'M2', v: 12.5 }], inc: null, att: null });
+  assert.deepEqual(cardDay(days['2026-12-10'], 'w2', names), { m: [], inc: { n: 'M2', v: 6, r: 'M5 stopped' }, att: null });
+  assert.equal(cardDay(days['2026-12-16'], 'w2', names), null);
+  const card = buildCardDays(days, 'w1', names);
+  assert.deepEqual(Object.keys(card).sort(), ['2026-12-09', '2026-12-10', '2026-12-16']);
+  assert.deepEqual(cardTotals(card, '2026-12-01', '2026-12-15'), { meters: 36.5, inc: 0, present: 0, half: 0, absent: 0 });
+});
+
+test('PINs: card ids come from the PIN; new PINs are unique', async () => {
+  const a = await cardIds('4821');
+  const b = await cardIds('4821');
+  assert.equal(a.cardId, b.cardId);
+  assert.equal(a.cardId.length, 64);
+  assert.notEqual(a.cardId, a.payId);
+  const used = [];
+  for (let i = 0; i < 50; i++) used.push(newPin(used));
+  assert.equal(new Set(used).size, 50);
+  assert.ok(used.every(validPin));
+  assert.ok(!validPin('12a4') && !validPin('123'));
+});
+
+test('salary actions: day sheet updates job cards; pay in cash goes into the cashbook', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  const today = todayIST();
+  const col = {};
+  for (const c of ['workers', 'workerPay', 'cards', 'cardPay', 'pays', 'advances', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  const book = {};
+  backend.watchBook('jacquard', (st) => (book.j = st));
+
+  const id = await s.saveWorker({ worker: { name: 'Shanker', kind: 'meter' }, pay: { amount: 0, pin: '4821' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const w = col.workers.find((x) => x.id === id);
+  const ids = await cardIds('4821');
+  assert.equal(w.cardId, ids.cardId);
+  assert.equal(col.workerPay[0].pin, '4821');
+
+  const after = { meters: { m1: { [id]: 13 } } };
+  await s.saveDay({ date: today, before: {}, after, workers: { [id]: w }, machineNames: { m1: 'M1' }, workerNames: { [id]: 'Shanker' }, by: 'Supervisor' });
+  let card = col.cards.find((c) => c.id === ids.cardId);
+  assert.deepEqual(card.days[today], { m: [{ n: 'M1', v: 13 }], inc: null, att: null });
+  await s.saveDay({ date: today, before: after, after: { meters: {} }, workers: { [id]: w }, machineNames: { m1: 'M1' }, workerNames: { [id]: 'Shanker' }, by: 'Supervisor' });
+  card = col.cards.find((c) => c.id === ids.cardId);
+  assert.equal(card.days[today], undefined); // removed from his card
+  assert.equal(await s.saveDay({ date: today, before: { meters: {} }, after: { meters: {} }, workers: {}, machineNames: {}, workerNames: {}, by: 'x' }), false);
+
+  await s.addAdvance({ worker: { id, name: 'Shanker' }, date: today, amount: 500, note: '', mode: 'cash' }, 'Gaurav');
+  assert.equal(book.j.entries.find((e) => e.category === 'Advance (upad)').amount, 500);
+
+  const calc = { meters: 100, incMeters: 0, meterPay: 250000, incPay: 0, base: 0, absentCut: 0, gross: 250000 };
+  await s.payWorker({ period: today.slice(0, 7) + '-1', worker: { id, name: 'Shanker', kind: 'meter' }, payInfo: col.workerPay[0], calc, advanceCut: 50000, mode: 'cash', by: 'Gaurav' });
+  const pay = col.pays[0];
+  assert.equal(pay.net, 200000);
+  const wages = book.j.entries.find((e) => e.category === 'Wages');
+  assert.equal(wages.amount, 2000);
+  assert.equal(pay.cashEntryId, wages.id);
+  const cp = col.cardPay.find((c) => c.id === ids.payId);
+  assert.equal(cp.periods[pay.period].gross, 250000);
+
+  await s.undoPay(pay, col.workerPay[0], 'Gaurav');
+  assert.equal(col.pays.length, 0);
+  assert.equal(book.j.entries.find((e) => e.id === wages.id).deleted, true);
+  assert.equal(col.cardPay.find((c) => c.id === ids.payId).periods[pay.period], undefined);
+
+  // A new PIN moves the job card
+  const old = col.workers.find((x) => x.id === id);
+  await s.saveWorker({ worker: { ...old, name: 'Shanker' }, pay: { amount: 0, pin: '7310' }, old, oldPay: col.workerPay[0], by: 'Gaurav', days: { [today]: after }, machineNames: { m1: 'M1' }, pays: [] });
+  const moved = await cardIds('7310');
+  assert.ok(col.cards.some((c) => c.id === moved.cardId && c.days[today]));
+  assert.ok(!col.cards.some((c) => c.id === ids.cardId));
+  assert.ok(col.log.some((l) => describeSalaryLog(l).includes('paid Shanker')));
+});
+
+test('meters typed like the book: 18+6 counts 24 and keeps its parts', () => {
+  assert.deepEqual(parseMeters('18+6'), { ok: true, value: '18+6', total: 24 });
+  assert.deepEqual(parseMeters('18'), { ok: true, value: 18, total: 18 });
+  assert.equal(parseMeters('18.50').value, 18.5);
+  assert.equal(parseMeters('18+').value, 18); // a + left at the end is dropped
+  assert.equal(parseMeters('21.5+4.25').total, 25.75);
+  assert.equal(parseMeters('').value, null);
+  assert.equal(parseMeters('0').value, null);
+  assert.equal(parseMeters('18++6').ok, false);
+  assert.equal(parseMeters('1.234').ok, false);
+  assert.equal(meterValue('18+6'), 24);
+  assert.equal(meterValue(22), 22);
+  assert.equal(meterValue('abc'), 0);
+  assert.equal(meterText(24), '24');
+  assert.equal(meterText('18+6'), '18+6');
+  assert.equal(meterText(undefined), '');
+});
+
+test('18+6 is paid, counted in production and shown on the job card as 24 meters', () => {
+  const d = { '2026-12-01': { meters: { m1: { w1: '18+6', w2: 21 } } } };
+  const r = workerPay({ worker: { id: 'w1', kind: 'meter' }, days: d, machines, designs, period: '2026-12-1' });
+  assert.equal(r.meters, 24);
+  assert.equal(r.gross, 6000); // 24 m × ₹2.50
+  assert.equal(productionMonth(d, '2026-12', '2026-12-31', ['m1']).totals.m1, 45);
+  assert.equal(machineMonth(d, 'm1', '2026-12', '2026-12-31').totals.w1, 24);
+  assert.deepEqual(cardDay(d['2026-12-01'], 'w1', { m1: 'M1' }).m, [{ n: 'M1', v: 24, t: '18+6' }]);
+  assert.deepEqual(cardDay(d['2026-12-01'], 'w2', { m1: 'M1' }).m, [{ n: 'M1', v: 21 }]);
+});
+
+test('machine page columns: regular workers carried over first, then badli; incentive columns', () => {
+  const d = {};
+  for (const day of ['20', '21', '22', '23', '24']) d['2026-11-' + day] = { meters: { m5: { mitu: 18, aman: 20 } } };
+  d['2026-11-25'] = { meters: { m5: { ravi: 12, aman: 19 } } }; // one day of badli last month
+  d['2026-12-03'] = { meters: { m5: { mitu: '18+6', kishan: 22 } } }; // kishan covers for aman
+  d['2026-12-08'] = { meters: {}, incentive: { mitu: { machineId: 'm5', meters: 10, reason: 'beam change' }, aman: { machineId: 'm6', meters: 8, reason: '' } } };
+  const names = { mitu: 'Mitu', aman: 'Aman', ravi: 'Ravi', kishan: 'Kishan' };
+  const cols = sheetColumns(d, 'm5', '2026-12', names);
+  assert.deepEqual(cols.workers, ['aman', 'mitu', 'kishan']); // same first day: by name; ravi not carried over
+  assert.deepEqual(cols.incentive, [{ id: 'mitu', reason: 'beam change' }]);
+  // With only a little history, whoever ran it last is carried over
+  assert.deepEqual(sheetColumns({ '2026-11-30': { meters: { m5: { ravi: 12 } } } }, 'm5', '2026-12').workers, ['ravi']);
+  assert.deepEqual(sheetColumns({}, 'm5', '2026-12').workers, []);
+
+  const t = sheetTotals({ ...d, '2026-12-16': { meters: { m5: { mitu: '15+9' } } } }, 'm5', '2026-12');
+  assert.deepEqual(t.h1, { mitu: 24, kishan: 22 });
+  assert.deepEqual(t.h2, { mitu: 24 });
+  assert.deepEqual(t.inc1, { mitu: 10 });
+});
+
+test('staff attendance totals and the design column', () => {
+  const d = {
+    '2026-12-01': { attendance: { s1: 'P', s2: 'A' } },
+    '2026-12-02': { attendance: { s1: 'H', s2: 'P' } },
+    '2026-12-16': { attendance: { s1: 'P' } },
+  };
+  const t = attendanceTotals(d, '2026-12');
+  assert.deepEqual(t.h1.s1, { P: 1, H: 1, A: 0 });
+  assert.deepEqual(t.h2.s1, { P: 1, H: 0, A: 0 });
+  assert.equal(presentText(t.h1.s1), '1½');
+  assert.equal(presentText({ P: 3, H: 2 }), '4');
+  assert.equal(presentText({ H: 1 }), '½');
+  assert.equal(presentText({}), '');
+
+  const m = { designs: [{ from: '2026-11-20', designId: 'd1' }, { from: '2026-12-11', designId: 'd2' }] };
+  assert.deepEqual(designMarks(m, '2026-12'), { '2026-12-01': { designId: 'd1', set: false }, '2026-12-11': { designId: 'd2', set: true } });
+  assert.deepEqual(designMarks({ designs: [] }, '2026-12'), { '2026-12-01': { designId: null, set: false } });
+});
+
+test('sheet boxes: only the changed box is written, job cards follow, emptying a box removes it', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  const col = {};
+  for (const c of ['workers', 'cards', 'days', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  const id1 = await s.saveWorker({ worker: { name: 'Mitu', kind: 'meter' }, pay: { amount: 0, pin: '5521' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const id2 = await s.saveWorker({ worker: { name: 'Aman', kind: 'meter' }, pay: { amount: 0, pin: '6632' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const workers = {};
+  for (const w of col.workers) workers[w.id] = w;
+  const env = { workers, machineNames: { m5: 'M5' }, workerNames: { [id1]: 'Mitu', [id2]: 'Aman' }, by: 'Supervisor' };
+  const day = () => col.days.find((x) => x.id === '2026-12-01');
+  const card = (pin) => cardIds(pin).then((ids) => col.cards.find((c) => c.id === ids.cardId));
+
+  const a = cellChange(null, { kind: 'm', machineId: 'm5', workerId: id1 }, '18+6');
+  assert.equal(await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: null, ...a }] }), 1);
+  assert.equal(day().meters.m5[id1], '18+6');
+  assert.deepEqual((await card('5521')).days['2026-12-01'].m, [{ n: 'M5', v: 24, t: '18+6' }]);
+
+  // A second phone fills Aman's box from an older copy of the day: Mitu's box stays.
+  const b = cellChange(null, { kind: 'm', machineId: 'm5', workerId: id2 }, 21);
+  await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: null, ...b }] });
+  assert.deepEqual(day().meters.m5, { [id1]: '18+6', [id2]: 21 });
+
+  // Incentive and attendance boxes
+  const c = cellChange(day(), { kind: 'inc', machineId: 'm5', workerId: id2, reason: ' beam change ' }, 6);
+  assert.deepEqual(c.patch, { incentive: { [id2]: { machineId: 'm5', meters: 6, reason: 'beam change' } } });
+  await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: day(), ...c }] });
+  assert.deepEqual((await card('6632')).days['2026-12-01'].inc, { n: 'M5', v: 6, r: 'beam change' });
+  const att = cellChange(day(), { kind: 'att', workerId: 'h1' }, 'P');
+  assert.deepEqual(att.after.attendance, { h1: 'P' });
+
+  // Same value again: nothing to save
+  const same = cellChange(day(), { kind: 'm', machineId: 'm5', workerId: id1 }, '18+6');
+  assert.equal(await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: day(), ...same }] }), 0);
+
+  // Emptying Mitu's box takes it off the day and off his job card
+  const e = cellChange(day(), { kind: 'm', machineId: 'm5', workerId: id1 }, null);
+  await s.saveCells({ ...env, items: [{ date: '2026-12-01', before: day(), ...e }] });
+  assert.deepEqual(day().meters.m5, { [id2]: 21 });
+  assert.equal((await card('5521')).days['2026-12-01'], undefined);
+  assert.ok(col.log.some((l) => describeSalaryLog(l).includes('M5 · Mitu 18+6 → –')));
+});
+
+test('design names for the supervisor and removing a design change', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  let cfg = null;
+  s.watchDoc([], (st) => (cfg = st.data));
+  const col = {};
+  for (const c of ['designs', 'machines', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  await s.saveDesign({ name: 'Butta', rate: 2.5 }, 'Gaurav', true);
+  const did = col.designs[0].id;
+  assert.deepEqual(cfg.designNames[did], { name: 'Butta', active: true });
+  await s.syncDesignNames([{ id: 'old', name: 'Pallu', active: false }]);
+  assert.deepEqual(cfg.designNames.old, { name: 'Pallu', active: false });
+  assert.ok(cfg.designNames[did]); // merge keeps the others
+
+  await s.saveMachine({ name: 'M5', designs: [{ from: '2026-12-01', designId: did }, { from: '2026-12-11', designId: 'old' }] }, 'Gaurav', true);
+  const m = col.machines[0];
+  await s.removeMachineDesign(m, '2026-12-11', 'Supervisor');
+  assert.deepEqual(col.machines[0].designs, [{ from: '2026-12-01', designId: did }]);
+  assert.ok(col.log.some((l) => describeSalaryLog(l) === 'Supervisor removed the design change on M5 from 2026-12-11'));
+});
+
+test('iPhones and Macs (Safari engine) use long polling for Firebase; other browsers do not', async () => {
+  const { needsLongPolling } = await import('../src/store/backend-firebase.js');
+  assert.equal(needsLongPolling({ vendor: 'Apple Computer, Inc.' }), true); // Safari, and Chrome on iPhone
+  assert.equal(needsLongPolling({ vendor: 'Google Inc.' }), false); // Chrome on Android or a computer
+  assert.equal(needsLongPolling({ vendor: '' }), false); // Firefox
+  assert.equal(needsLongPolling(null), false);
+});
+
+test('trial backend can act slow or refuse, for the browser tests', async () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  try {
+    const backend = createLocalBackend();
+    backend._reset();
+    store.set('cashbook-test-delay', '30');
+    const t0 = Date.now();
+    await backend.commit([{ path: ['salary', 'jacquard', 'days', '2026-12-01'], mode: 'merge', data: { meters: { m1: { w1: 5 } } } }]);
+    assert.ok(Date.now() - t0 >= 25);
+    store.set('cashbook-test-fail', '1');
+    await assert.rejects(backend.commit([{ path: ['salary', 'jacquard', 'days', '2026-12-02'], mode: 'merge', data: {} }]), /permission/);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test('Firebase refuses a list inside a list: the old job card shape fails, the new one passes', () => {
+  const at = ['salary', 'jacquard', 'cards', 'x'.repeat(64)];
+  assert.throws(() => checkWrites([{ path: at, mode: 'merge', data: { days: { '2026-12-07': { m: [['M1', 24, '18+6']], inc: null, att: null } } } }]), /Nested arrays/);
+  const day = { meters: { m1: { w1: '18+6' } }, incentive: { w1: { machineId: 'm2', meters: 6, reason: 'beam' } }, attendance: {} };
+  checkWrites([{ path: at, mode: 'merge', data: { days: { '2026-12-07': cardDay(day, 'w1', { m1: 'M1', m2: 'M2' }) } } }]);
+  // and the trial backend refuses it too, so the browser tests catch it
+  const local = createLocalBackend();
+  local._reset();
+  return assert.rejects(local.commit([{ path: at, mode: 'set', data: { m: [['M1', 1]] } }]), /Nested arrays/);
+});

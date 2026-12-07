@@ -1,0 +1,134 @@
+rules_version = '2';
+
+// Safety rules for the cashbook.
+// - Only the one shared cashbook account may read or write (its email goes below).
+// - Only the two units exist: jacquard and viscose.
+// - Entries keep the server time they were added; they are never wiped, only moved to the bin.
+// - A day's cash count can be created only on that same India date, with the server's own time,
+//   and is locked afterwards; only the reason for a difference can be added later.
+// - The change history can only grow: nothing in it can be changed or deleted.
+// - Bill photos are kept small.
+// - Salary app: owner and supervisors (see below); workers read only their own job card with their PIN.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner() {
+      return request.auth != null
+        && 'email' in request.auth.token
+        && request.auth.token.email.lower() == 'replace-with-cashbook-email';
+    }
+
+    function okUnit(unit) {
+      return unit in ['jacquard', 'viscose'];
+    }
+
+    function two(n) {
+      return (n < 10 ? '0' : '') + string(n);
+    }
+
+    function todayIST() {
+      let t = request.time + duration.value(330, 'm');
+      return string(t.year()) + '-' + two(t.month()) + '-' + two(t.day());
+    }
+
+    function validEntry(d) {
+      return d.type in ['in', 'out']
+        && d.amount is number
+        && d.amount > 0
+        && d.date is string
+        && d.date.size() == 10;
+    }
+
+    // Salary app: the owner sees everything; supervisors (emails listed on salary/jacquard)
+    // enter meters, incentive and attendance, and may change a machine's design from a date.
+    // Job cards are read with a PIN, without signing in.
+    function isSupervisor() {
+      return request.auth != null
+        && 'email' in request.auth.token
+        && exists(/databases/$(database)/documents/salary/jacquard)
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/salary/jacquard).data.get('supervisors', []);
+    }
+
+    match /salary/{unit} {
+      allow read: if unit == 'jacquard' && (isOwner() || isSupervisor());
+      allow write: if unit == 'jacquard' && isOwner();
+
+      match /workers/{id} {
+        allow read: if isOwner() || isSupervisor();
+        allow write: if isOwner();
+      }
+      match /machines/{id} {
+        allow read: if isOwner() || isSupervisor();
+        allow write: if isOwner();
+        // The supervisor may change only the design a machine runs from a date.
+        allow update: if isSupervisor()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['designs']);
+      }
+      match /days/{day} {
+        allow read: if isOwner() || isSupervisor();
+        allow create, update: if (isOwner() || isSupervisor())
+          && day.size() == 10
+          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'updatedBy', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /cards/{card} {
+        allow get: if card.size() == 64;
+        allow list: if false;
+        allow create, update: if isOwner() || isSupervisor();
+        allow delete: if isOwner();
+      }
+      match /cardPay/{card} {
+        allow get: if card.size() == 64;
+        allow list: if false;
+        allow write: if isOwner();
+      }
+      match /log/{item} {
+        allow read: if isOwner();
+        allow create: if (isOwner() || isSupervisor()) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+      match /{other}/{id} {
+        allow read, write: if isOwner() && other in ['workerPay', 'designs', 'advances', 'pays'];
+      }
+    }
+
+    match /books/{unit} {
+      allow read, write: if isOwner() && okUnit(unit);
+
+      match /entries/{entry} {
+        allow read: if isOwner() && okUnit(unit);
+        allow create: if isOwner() && okUnit(unit)
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == request.time;
+        allow update: if isOwner() && okUnit(unit)
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == resource.data.addedAt;
+        allow delete: if false;
+      }
+
+      match /days/{day} {
+        allow read: if isOwner() && okUnit(unit);
+        allow create: if isOwner() && okUnit(unit)
+          && day == todayIST()
+          && request.resource.data.countedAt == request.time;
+        allow update: if isOwner() && okUnit(unit)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason', 'fixEntryId', 'fixedBy', 'fixedAt']);
+        allow delete: if false;
+      }
+
+      match /log/{item} {
+        allow read: if isOwner() && okUnit(unit);
+        allow create: if isOwner() && okUnit(unit) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+
+      match /photos/{photo} {
+        allow read, delete: if isOwner() && okUnit(unit);
+        allow create, update: if isOwner() && okUnit(unit)
+          && request.resource.data.data is string
+          && request.resource.data.data.size() < 900000;
+      }
+    }
+  }
+}

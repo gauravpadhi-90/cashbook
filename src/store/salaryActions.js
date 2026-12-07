@@ -1,0 +1,335 @@
+// Everything the salary app can change. Data lives under salary/jacquard in the cashbook's Firebase.
+// Pays and advances given in cash also go into the jacquard cashbook, so the daily cash count still matches.
+import { NOW, DEL } from './now.js';
+import { todayIST } from '../lib/dates.js';
+import { entrySummary } from '../lib/history.js';
+import { cardDay, workersInDay, buildCardDays, cardIds, dayChanges, periodLabel } from '../lib/salary.js';
+
+const UNIT = 'jacquard';
+
+// One box of a date's sheet changed: the whole day after the change, and the patch that writes only that box.
+// box: { kind: 'm', machineId, workerId } meters · { kind: 'inc', machineId, workerId, reason } incentive ·
+//      { kind: 'att', workerId } attendance. value: meters (18 or "18+6"), 'P' | 'H' | 'A', or null to empty it.
+export function cellChange(before, box, value) {
+  const b = before || {};
+  const after = JSON.parse(JSON.stringify({ meters: b.meters || {}, incentive: b.incentive || {}, attendance: b.attendance || {} }));
+  const w = box.workerId;
+  if (box.kind === 'm') {
+    const cells = (after.meters[box.machineId] = after.meters[box.machineId] || {});
+    if (value == null) delete cells[w];
+    else cells[w] = value;
+    return { after, patch: { meters: { [box.machineId]: { [w]: value == null ? DEL : value } } } };
+  }
+  if (box.kind === 'inc') {
+    if (value == null) {
+      delete after.incentive[w];
+      return { after, patch: { incentive: { [w]: DEL } } };
+    }
+    const inc = { machineId: box.machineId, meters: value, reason: String(box.reason || '').trim() };
+    after.incentive[w] = inc;
+    return { after, patch: { incentive: { [w]: inc } } };
+  }
+  if (value == null) delete after.attendance[w];
+  else after.attendance[w] = value;
+  return { after, patch: { attendance: { [w]: value == null ? DEL : value } } };
+}
+
+export function makeSalaryStore(backend) {
+  const S = (...rest) => ['salary', UNIT, ...rest];
+  const B = (...rest) => ['books', UNIT, ...rest];
+  const log = (item) => ({ path: S('log', backend.newId()), mode: 'set', data: { ...item, at: NOW } });
+
+  // A cash-out entry in the jacquard cashbook (with its own history line there).
+  function cashEntry(draft, by) {
+    const id = backend.newId();
+    const data = { ...draft, type: 'out', by, createdAt: Date.now(), addedAt: NOW };
+    return {
+      id,
+      writes: [
+        { path: B('entries', id), mode: 'set', data },
+        { path: B('log', backend.newId()), mode: 'set', data: { action: 'add', entryId: id, after: entrySummary(data), by, at: NOW } },
+      ],
+    };
+  }
+  function binCashEntry(entryId, summary, by) {
+    return [
+      { path: B('entries', entryId), mode: 'update', data: { deleted: true, deletedBy: by, deletedAt: NOW } },
+      { path: B('log', backend.newId()), mode: 'set', data: { action: 'delete', entryId, before: summary, by, at: NOW } },
+    ];
+  }
+
+  return {
+    mode: backend.mode,
+    onAuth: backend.onAuth,
+    signIn: backend.signIn,
+    signOut: backend.signOut,
+    watchCol: (path, cb) => backend.watchCol(S(...path), cb),
+    watchDoc: (path, cb) => backend.watchDoc(S(...path), cb),
+    readDoc: (path) => backend.read(S(...path)),
+
+    // The unit's salary settings document (holds the supervisors' emails).
+    ensureConfig() {
+      return backend.commit([{ path: S(), mode: 'merge', data: { unit: UNIT } }]);
+    },
+
+    // worker: { id?, name, kind, active }; pay: { amount, pin }; old: previous worker + pay (when editing)
+    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by }) {
+      const id = worker.id || backend.newId();
+      const { cardId, payId } = await cardIds(pay.pin);
+      const writes = [
+        { path: S('workers', id), mode: 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId } },
+        { path: S('workerPay', id), mode: 'set', data: { amount: Number(pay.amount) || 0, pin: pay.pin, payId } },
+      ];
+      const pinChanged = !oldPay || oldPay.pin !== pay.pin;
+      if (pinChanged) {
+        // Job card moves to the new PIN: rebuilt from the day sheets and the pays.
+        const periods = {};
+        for (const p of pays || []) {
+          if (p.workerId === id) periods[p.period] = { meters: p.meters || 0, incMeters: p.incMeters || 0, gross: p.gross, paidOn: p.paidOn, mode: p.mode, kind: p.kind };
+        }
+        writes.push({ path: S('cards', cardId), mode: 'set', data: { name: worker.name, kind: worker.kind, days: buildCardDays(days || {}, id, machineNames || {}) } });
+        writes.push({ path: S('cardPay', payId), mode: 'set', data: { name: worker.name, periods } });
+        if (old && old.cardId && old.cardId !== cardId) writes.push({ path: S('cards', old.cardId), mode: 'delete' });
+        if (oldPay && oldPay.payId && oldPay.payId !== payId) writes.push({ path: S('cardPay', oldPay.payId), mode: 'delete' });
+      } else {
+        writes.push({ path: S('cards', cardId), mode: 'merge', data: { name: worker.name, kind: worker.kind } });
+        writes.push({ path: S('cardPay', payId), mode: 'merge', data: { name: worker.name } });
+      }
+      writes.push(log({ action: old ? 'worker-edit' : 'worker-add', name: worker.name, kind: worker.kind, by }));
+      await backend.commit(writes);
+      return id;
+    },
+
+    saveDesign({ id, name, rate, active }, by, isNew) {
+      const did = id || backend.newId();
+      return backend.commit([
+        { path: S('designs', did), mode: 'set', data: { name, rate: Number(rate), active: active !== false } },
+        // The name (not the rate) also goes where the supervisor can read it.
+        { path: S(), mode: 'merge', data: { designNames: { [did]: { name, active: active !== false } } } },
+        log({ action: isNew ? 'design-add' : 'design-edit', name, rate: Number(rate), by }),
+      ]);
+    },
+
+    saveMachine({ id, name, active, designs }, by, isNew) {
+      const mid = id || backend.newId();
+      return backend.commit([
+        { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [] } },
+        log({ action: isNew ? 'machine-add' : 'machine-edit', name, by }),
+      ]);
+    },
+
+    // Puts a design on a machine from a date (replacing a change on the same date).
+    setMachineDesign(machine, designId, from, designName, by) {
+      const designs = (machine.designs || []).filter((d) => d.from !== from).concat({ from, designId });
+      designs.sort((a, b) => (a.from < b.from ? -1 : 1));
+      return backend.commit([
+        { path: S('machines', machine.id), mode: 'update', data: { designs } },
+        log({ action: 'machine-design', name: machine.name, design: designName, from, by }),
+      ]);
+    },
+
+    // The day sheet: meters per machine and worker, incentive meters, attendance.
+    // Also updates the job card of every worker whose day changed.
+    saveDay({ date, before, after, workers, machineNames, workerNames, by }) {
+      const changes = dayChanges(before, after, { ...machineNames, ...workerNames });
+      if (!changes.length) return Promise.resolve(false);
+      const writes = [
+        {
+          path: S('days', date),
+          mode: 'set',
+          data: { meters: after.meters || {}, incentive: after.incentive || {}, attendance: after.attendance || {}, updatedBy: by, updatedAt: NOW },
+        },
+      ];
+      const ids = new Set([...workersInDay(before), ...workersInDay(after)]);
+      for (const w of ids) {
+        const worker = workers[w];
+        if (!worker || !worker.cardId) continue;
+        const c = cardDay(after, w, machineNames);
+        writes.push({ path: S('cards', worker.cardId), mode: 'merge', data: { days: { [date]: c || DEL } } });
+      }
+      writes.push(log({ action: 'day', date, changes, by }));
+      return backend.commit(writes).then(() => true);
+    },
+
+    // The sheet: each item is one box of one date. Only that box is written (merge), so two phones
+    // filling different boxes never overwrite each other. Updates the job card of the worker whose
+    // day changed, and writes one history line per date. Returns how many dates changed.
+    // items: [{ date, before: saved day or null, after: the whole day after the change, patch }]
+    saveCells({ items, workers, machineNames, workerNames, by }) {
+      const writes = [];
+      const cards = {};
+      let changed = 0;
+      for (const { date, before, after, patch } of items) {
+        const changes = dayChanges(before || {}, after, { ...machineNames, ...workerNames });
+        if (!changes.length) continue;
+        changed += 1;
+        writes.push({ path: S('days', date), mode: 'merge', data: { ...patch, updatedBy: by, updatedAt: NOW } });
+        for (const w of new Set([...workersInDay(before), ...workersInDay(after)])) {
+          const worker = workers[w];
+          if (!worker || !worker.cardId) continue;
+          const was = cardDay(before, w, machineNames);
+          const now = cardDay(after, w, machineNames);
+          if (JSON.stringify(was) === JSON.stringify(now)) continue;
+          cards[worker.cardId] = cards[worker.cardId] || {};
+          cards[worker.cardId][date] = now || DEL;
+        }
+        writes.push(log({ action: 'day', date, changes, by }));
+      }
+      for (const [cardId, ds] of Object.entries(cards)) writes.push({ path: S('cards', cardId), mode: 'merge', data: { days: ds } });
+      if (!changed) return Promise.resolve(0);
+      return backend.commit(writes).then(() => changed);
+    },
+
+    // Takes away the design change made on a date (the design before it carries on).
+    removeMachineDesign(machine, from, by) {
+      const designs = (machine.designs || []).filter((d) => d.from !== from);
+      return backend.commit([
+        { path: S('machines', machine.id), mode: 'update', data: { designs } },
+        log({ action: 'machine-design-remove', name: machine.name, from, by }),
+      ]);
+    },
+
+    // Design names (without rates) for the supervisor's sheet, kept in the unit's settings document.
+    syncDesignNames(designList) {
+      const designNames = {};
+      for (const d of designList) designNames[d.id] = { name: d.name, active: d.active !== false };
+      return backend.commit([{ path: S(), mode: 'merge', data: { designNames } }]);
+    },
+
+    // Finalises one worker's pay for a period. Cash pays also go into the jacquard cashbook.
+    payWorker({ period, worker, payInfo, calc, advanceCut, mode, by }) {
+      const net = Math.max(0, calc.gross - advanceCut);
+      const pid = period + '_' + worker.id;
+      const today = todayIST();
+      const record = {
+        period,
+        workerId: worker.id,
+        name: worker.name,
+        kind: worker.kind,
+        meters: calc.meters,
+        incMeters: calc.incMeters,
+        meterPay: calc.meterPay,
+        incPay: calc.incPay,
+        base: calc.base,
+        absentCut: calc.absentCut,
+        gross: calc.gross,
+        advanceCut,
+        net,
+        mode,
+        paidOn: today,
+        paidBy: by,
+        paidAt: NOW,
+      };
+      const writes = [];
+      if (mode === 'cash' && net > 0) {
+        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + periodLabel(period), salaryPay: pid }, by);
+        record.cashEntryId = c.id;
+        writes.push(...c.writes);
+      }
+      writes.push({ path: S('pays', pid), mode: 'set', data: record });
+      if (payInfo && payInfo.payId) {
+        writes.push({
+          path: S('cardPay', payInfo.payId),
+          mode: 'merge',
+          data: { name: worker.name, periods: { [period]: { meters: calc.meters, incMeters: calc.incMeters, gross: calc.gross, paidOn: today, mode, kind: worker.kind } } },
+        });
+      }
+      writes.push(log({ action: 'pay', period, name: worker.name, gross: calc.gross, advanceCut, net, mode, by }));
+      return backend.commit(writes);
+    },
+
+    undoPay(pay, payInfo, by) {
+      const writes = [{ path: S('pays', pay.id), mode: 'delete' }];
+      if (pay.cashEntryId) {
+        writes.push(...binCashEntry(pay.cashEntryId, { date: pay.paidOn, type: 'out', amount: pay.net / 100, category: pay.kind === 'monthly' ? 'Salary' : 'Wages', note: pay.name + ' · ' + periodLabel(pay.period) }, by));
+      }
+      if (payInfo && payInfo.payId) writes.push({ path: S('cardPay', payInfo.payId), mode: 'merge', data: { periods: { [pay.period]: DEL } } });
+      writes.push(log({ action: 'unpay', period: pay.period, name: pay.name, net: pay.net, by }));
+      return backend.commit(writes);
+    },
+
+    // An advance (upad). Given in cash, it also goes into the jacquard cashbook.
+    addAdvance({ worker, date, amount, note, mode }, by) {
+      const id = backend.newId();
+      const record = { workerId: worker.id, name: worker.name, date, amount: Number(amount), note: note || '', mode, by, at: NOW };
+      const writes = [];
+      if (mode === 'cash') {
+        const c = cashEntry({ date, amount: Number(amount), category: 'Advance (upad)', note: worker.name + (note ? ' · ' + note : '') }, by);
+        record.cashEntryId = c.id;
+        writes.push(...c.writes);
+      }
+      writes.push({ path: S('advances', id), mode: 'set', data: record });
+      writes.push(log({ action: 'advance', name: worker.name, amount: Number(amount), mode, date, by }));
+      return backend.commit(writes);
+    },
+
+    removeAdvance(adv, by) {
+      const writes = [{ path: S('advances', adv.id), mode: 'update', data: { deleted: true, deletedBy: by, deletedAt: NOW } }];
+      if (adv.cashEntryId) {
+        writes.push(...binCashEntry(adv.cashEntryId, { date: adv.date, type: 'out', amount: adv.amount, category: 'Advance (upad)', note: adv.name }, by));
+      }
+      writes.push(log({ action: 'advance-remove', name: adv.name, amount: adv.amount, by }));
+      return backend.commit(writes);
+    },
+
+    // Makes the supervisor's login and lets it into the salary app. If the email already has a login,
+    // it is just let in (its own password stays). Returns { existed }.
+    async addSupervisor(email, password, current, by) {
+      const e = String(email || '').trim().toLowerCase();
+      let existed = false;
+      try {
+        await backend.createLogin(e, password);
+      } catch (err) {
+        if (!String((err && err.code) || '').includes('email-already-in-use')) throw err;
+        existed = true;
+      }
+      const list = Array.from(new Set([...(current || []), e]));
+      await backend.commit([{ path: S(), mode: 'merge', data: { supervisors: list } }, log({ action: 'supervisor-add', email: e, by })]);
+      return { existed };
+    },
+
+    removeSupervisor(email, current, by) {
+      const list = (current || []).filter((x) => x !== email);
+      return backend.commit([{ path: S(), mode: 'merge', data: { supervisors: list } }, log({ action: 'supervisor-remove', email, by })]);
+    },
+  };
+}
+
+// Words for the salary history.
+export function describeSalaryLog(it) {
+  const who = it.by || 'Someone';
+  const r = (p) => '₹' + Math.round(p / 100).toLocaleString('en-IN');
+  switch (it.action) {
+    case 'day':
+      return who + ' saved ' + it.date + ': ' + (it.changes || []).join(', ');
+    case 'pay':
+      return who + ' paid ' + it.name + ' for ' + periodLabel(it.period) + ': ' + r(it.net) + ' (' + it.mode + (it.advanceCut ? ', upad cut ' + r(it.advanceCut) : '') + ')';
+    case 'unpay':
+      return who + ' undid the pay of ' + it.name + ' for ' + periodLabel(it.period);
+    case 'advance':
+      return who + ' gave upad ₹' + it.amount.toLocaleString('en-IN') + ' to ' + it.name + ' (' + it.mode + ')';
+    case 'advance-remove':
+      return who + ' removed upad ₹' + it.amount.toLocaleString('en-IN') + ' of ' + it.name;
+    case 'worker-add':
+      return who + ' added worker ' + it.name;
+    case 'worker-edit':
+      return who + ' changed worker ' + it.name;
+    case 'design-add':
+    case 'design-edit':
+      return who + (it.action === 'design-add' ? ' added design ' : ' changed design ') + it.name + ' (₹' + it.rate + '/m)';
+    case 'machine-add':
+      return who + ' added machine ' + it.name;
+    case 'machine-edit':
+      return who + ' changed machine ' + it.name;
+    case 'machine-design':
+      return who + ' put design ' + it.design + ' on ' + it.name + ' from ' + it.from;
+    case 'machine-design-remove':
+      return who + ' removed the design change on ' + it.name + ' from ' + it.from;
+    case 'supervisor-add':
+      return who + ' added supervisor login ' + it.email;
+    case 'supervisor-remove':
+      return who + ' removed supervisor login ' + it.email;
+    default:
+      return who + ' made a change';
+  }
+}
