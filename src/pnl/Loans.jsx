@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { pnl } from './store.js';
 import { LOAN_TYPES, CARD_GST, loanFigures, dueSoon, isClosed, emiFor, gstOf, yearlyCost } from '../lib/loans.js';
 import { amountOn } from '../lib/pnl.js';
+import { emiSeen } from '../lib/passbook.js';
 import { shortDate, monthKey, shiftMonth, monthLabel, isDate } from '../lib/dates.js';
 import { Sheet, errorText } from '../app/ui.jsx';
 import { rs } from './fmt.js';
@@ -135,7 +136,7 @@ function LoanCard({ loan, f, onOpen }) {
   if (f.kind === 'emi') sub = f.next ? 'Next EMI ' + rs(f.next.amount) + (f.next.gst ? ' + GST ' + rs(f.next.gst) : '') + ' on ' + shortDate(f.next.date) + ' · ' + f.emisLeft + ' left' : 'No EMIs left';
   else if (f.kind === 'cc') {
     main = rs(f.balance) + ' used';
-    sub = (f.limit ? 'of ' + rs(f.limit) + ' limit · ' : '') + (f.usedOn ? 'typed ' + shortDate(f.usedOn) : 'amount used not typed yet');
+    sub = (f.limit ? 'of ' + rs(f.limit) + ' limit · ' : '') + (f.usedOn ? 'as of ' + shortDate(f.usedOn) : 'amount used not typed yet');
   } else if (f.kind === 'gold') sub = 'to release' + (loan.due ? ' · due ' + shortDate(loan.due) : '') + (loan.grams ? ' · ' + loan.grams + ' g' : '');
   else sub = (f.interestDue ? 'with ' + rs(f.interestDue) + ' interest · ' : '') + 'since ' + shortDate(loan.date);
   return (
@@ -337,6 +338,12 @@ function LoanDetail({ ctx, loan, onClose }) {
   if (form) return <EventForm ctx={ctx} loan={loan} f={f} kind={form} onClose={onClose} onBack={() => setForm(null)} />;
 
   const events = Object.entries(loan.events || {}).map(([id, e]) => ({ id, ...e }));
+  // Past EMIs of a loan linked in Cashbook › Bank: does the passbook show them paid?
+  const linked = ctx.pd.loanLinked && ctx.pd.loanLinked.has(loan.id);
+  const bankTick = (r) => {
+    if (!linked || r.kind !== 'emi' || r.future || !ctx.pd.bankUpTo || r.date > ctx.pd.bankUpTo) return null;
+    return emiSeen((ctx.pd.loanPaid || {})[loan.id], r.date, r.amount + (r.gst || 0)) ? <small class="in">✓ seen in the bank</small> : <small class="out">⚠️ not seen in the bank</small>;
+  };
   const eventFor = (type, date) => events.find((e) => e.type === type && e.date === date);
   const remove = (eid) => {
     if (sure !== eid) return setSure(eid);
@@ -412,6 +419,7 @@ function LoanDetail({ ctx, loan, onClose }) {
             {what}
             {note ? <small>{note}</small> : r.kind !== 'rate' && <small>left {rs(r.balance)}</small>}
             {extra}
+            {bankTick(r)}
           </span>
           <b>{amount}</b>
           {x(eid)}
@@ -437,7 +445,7 @@ function LoanDetail({ ctx, loan, onClose }) {
     const months = Object.keys(f.interest).sort().reverse().slice(0, 3);
     numbers = (
       <div class="grid2 lnums">
-        <div><div class="k">Used</div><div class="v">{rs(f.balance)}</div><div class="small muted">{f.usedOn ? 'typed ' + shortDate(f.usedOn) : 'not typed yet'}</div></div>
+        <div><div class="k">Used</div><div class="v">{rs(f.balance)}</div><div class="small muted">{f.usedOn ? 'as of ' + shortDate(f.usedOn) : 'not typed yet'}</div></div>
         <div><div class="k">Limit · free</div><div class="v small2">{f.limit ? rs(f.limit) + ' · ' + rs(Math.max(0, f.limit - f.balance)) : '—'}</div></div>
         {months.map((m) => (
           <div key={m}><div class="k">Interest {monthLabel(m)}</div><div class="v small2">{rs(f.interest[m])}</div></div>
@@ -522,10 +530,11 @@ function EntryList({ events, x }) {
             <span class="evd">{e.month ? monthLabel(e.month).slice(0, 3) : shortDate(e.date)}</span>
             <span class="grow">
               {EVENT_WORDS[e.type]}
+              {e.auto && <small>from the passbook (Cashbook › Bank)</small>}
               {e.type === 'pay' && <small>principal ₹{Number(e.principal || 0).toLocaleString('en-IN')} · interest ₹{Number(e.interest || 0).toLocaleString('en-IN')}</small>}
             </span>
-            <b>₹{Number(e.type === 'pay' ? (Number(e.principal) || 0) + (Number(e.interest) || 0) : e.amount).toLocaleString('en-IN')}</b>
-            {x(e.id)}
+            <b>₹{Number(e.type === 'pay' ? (Number(e.principal) || 0) + (Number(e.interest) || 0) : e.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>
+            {!e.auto && x(e.id)}
           </div>
         ))}
       </div>

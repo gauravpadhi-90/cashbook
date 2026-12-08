@@ -54,7 +54,9 @@ export function makeBankStore(backend) {
       ]).then(() => id);
     },
     editAccount(group, id, fields, by) {
-      return commit([{ path: G(group), mode: 'merge', data: { accounts: { [id]: fields } } }, log(group, { action: 'bank-account-edit', name: fields.name || id, by })]);
+      const data = {};
+      for (const [k, v] of Object.entries(fields)) data[k] = v === '' && k === 'loan' ? DEL : v;
+      return commit([{ path: G(group), mode: 'merge', data: { accounts: { [id]: data } } }, log(group, { action: 'bank-account-edit', name: fields.name || id, by })]);
     },
 
     // rows: the new rows (with ids), in date order. Already-saved rows are left as they are.

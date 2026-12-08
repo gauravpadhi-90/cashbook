@@ -59,6 +59,19 @@ A second app for the jacquard unit's pay, on the same Firebase project and login
 
 Data: `salary/jacquard` (supervisor emails, design names) with `workers`, `machines`, `days` (shared with supervisors), `workerPay`, `designs`, `advances`, `pays`, `log` (owner only), and `cards` / `cardPay` (read by a SHA-256 of the PIN). A job card day is `{ m: [{ n: machine, v: meters }], att }`; the office list is `cards/{SHA-256 of the master PIN}` `{ office: true, workers: [{ name, kind, active, cardId, payId }], groups: [{ name, machines: [names] }] }` (groups are kept in `salary/jacquard.machineGroups` and copied there by the owner's app), and the master PIN itself is in `workerPay/_master` (owner only). Firestore stores no list inside a list, so the store tests build every save as a real Firestore write batch (never sent) to catch data it would refuse.
 
+## Bank tab (Cashbook › Bank)
+
+The passbook of every bank account and credit card, filled only from uploaded statements and card bills; nothing is typed by hand.
+
+- **Accounts** in three groups: Jacquard, Viscose, and Personal & trading. Personal and trading open only with your own login (More › Your own login); the shared cashbook login (Dad's phone) can't read them, by the Firebase rules.
+- **Upload** (＋): old Excel (.xls), Excel (.xlsx), Excel 2003 XML, HTML saved as .xls, CSV and PDF, all read on the phone (`src/lib/sheetread.js`, `src/lib/pdfread.js` with pdf.js loaded only for PDFs). A PDF with a password asks once and can be remembered on that phone (never sent anywhere). Screenshots aren't read yet.
+- The reader (`src/lib/statement.js`) finds the transactions table by its headers, the bank, the account or card number (last four digits), and a card bill's total, minimum and due date; joins wrapped remarks; puts rows oldest first (fixing a day's order from the running balance); checks every balance and whether the statement carries on from the last saved row; and gives each row an id from its date, money and balance (or remark text for card bills), so the same statement as Excel or PDF is never saved twice.
+- **Names**: a remark's steady words (reference numbers left out) → a party, named once and remembered, also across mid-word wraps; names from the old software's `name_mapping.json` can be brought in. **Categories**: money out, money in, and moves (cash, own accounts, Jacquard ↔ Viscose, card payments, trading); per party or per row; plain guesses (cash, interest, charges, EMIs) show with a "?".
+- **Passbook** per account and month: opening, in, out, closing, filters, search, Excel download; uploads can be undone. Cash withdrawals and deposits are matched with the cash book's Bank withdrawal / Bank deposit entries.
+- **Links into the P&L**: jacquard bank payments count as a cost by category (P&L › Setup › Bank categories; salary, wages, electricity, rent, loans, purchases, tax and personal start off); a party can be linked to a loan, so the Loans tab marks each EMI as seen in the bank or warns; an OD account linked to a CC/OD loan gives its amount used and each month's interest (an interest debit in the first five days of a month is for the month before).
+
+Data: `bank/{jacquard|viscose|personal}` (accounts, names, parties, cats), `…/months/{acct}_{YYYY-MM}` (rows), `…/uploads/{id}`, `…/log/{id}`. Logic in `src/lib/statement.js`, `src/lib/passbook.js`, `src/lib/bankmatch.js`, store in `src/store/bankActions.js`; tests in `tests/statement.test.js` and `tests/bank.test.js` (made-up statements in `tests/fixtures/`, made by `make_fixtures.py`).
+
 ## P&L app (`/pnl/`)
 
 The jacquard unit's daily profit and loss, for the owner login only. Nothing is typed in it day to day: it is worked out from the Salary app, the Cashbook and its own settings.

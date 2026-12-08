@@ -117,6 +117,14 @@ export function makePnlStore(backend) {
       ]);
     },
 
+    // Which passbook (Cashbook › Bank) categories count as a P&L cost.
+    setBankCat(name, on, by) {
+      return commit([
+        { path: P('settings'), mode: 'merge', data: { bankCats: { [name]: !!on } } },
+        log({ action: 'pnl-bank-category', name, on: !!on, by }),
+      ]);
+    },
+
     setStartDate(date, by) {
       return commit([{ path: P('settings'), mode: 'merge', data: { startDate: date } }, log({ action: 'pnl-start', date, by })]);
     },

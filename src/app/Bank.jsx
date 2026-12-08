@@ -69,6 +69,18 @@ function useMonthRows(group, acct, month) {
   return st;
 }
 
+// The P&L app's loans (jacquard), to link a party's EMIs or an OD account to them.
+function usePnlLoans(on) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    if (!on) return undefined;
+    return backend.watchCol(['salary', 'jacquard', 'pnl'], (s) =>
+      setList((s.items || []).filter((x) => x.kind === 'loan' && !x.removed).sort((a, b) => (a.order || 0) - (b.order || 0)))
+    );
+  }, [on]);
+  return list;
+}
+
 const accountsOf = (g) =>
   Object.entries((g && g.accounts) || {})
     .map(([id, a]) => ({ id, ...a }))
@@ -378,6 +390,8 @@ function BankRow({ r, v, cash, card, onOpen }) {
 
 function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) {
   const [naming, setNaming] = useState(false);
+  const loans = usePnlLoans(group === 'jacquard' && !!view.party);
+  const loanOf = view.party && g.parties && g.parties[view.party] ? g.parties[view.party].loan || '' : '';
   const [scope, setScope] = useState(row.cat || !view.party ? 'row' : 'party');
   const isIn = row.cr > 0;
   const act = (p, ok) =>
@@ -444,6 +458,20 @@ function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) 
         <button class="linkbtn" onClick={() => act(bank.setRow(group, acct, row.date, row.id, { cat: '' }), 'This row follows its party again.')}>
           Use the party’s category for this row
         </button>
+      )}
+      {group === 'jacquard' && view.party && loans.length > 0 && (
+        <label class="f" style="margin-top:12px">
+          Loan these payments belong to
+          <select value={loanOf} onChange={(e) => act(bank.setParty(group, view.party, { loan: e.target.value }, ctx.name), e.target.value ? 'Linked: the Loans tab now checks its EMIs against the bank.' : 'Not linked.')}>
+            <option value="">Not a loan</option>
+            {loans.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          <small>For EMIs: the P&L’s Loans tab shows each EMI as seen in the bank, or warns when one isn’t.</small>
+        </label>
       )}
     </Sheet>
   );
@@ -932,7 +960,8 @@ function AccountPick({ ctx, s, all, visible, onPick }) {
 
 function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
   const editing = !!(initial && initial.id);
-  const [f, setF] = useState({ name: '', bank: '', last4: '', kind: 'bank', ...(initial || {}) });
+  const [f, setF] = useState({ name: '', bank: '', last4: '', kind: 'bank', loan: '', ...(initial || {}) });
+  const loans = usePnlLoans(editing && group === 'jacquard').filter((l) => l.type === 'cc');
   const [grp, setGrp] = useState(group || visible[0]);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -941,6 +970,7 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
     if (!name) return ctx.toast('Give the account a name, like TMB Sunrise Weaves.');
     const last4 = String(f.last4 || '').replace(/\D/g, '').slice(-4);
     const fields = { name, bank: String(f.bank || '').trim().slice(0, 30), last4, kind: f.kind };
+    if (editing && group === 'jacquard' && f.kind === 'od') fields.loan = f.loan || '';
     setBusy(true);
     try {
       if (editing) {
@@ -978,6 +1008,20 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
           </button>
         ))}
       </div>
+      {editing && group === 'jacquard' && f.kind === 'od' && loans.length > 0 && (
+        <label class="f">
+          Its CC / OD loan in the P&L
+          <select value={f.loan || ''} onChange={(e) => setF((x) => ({ ...x, loan: e.target.value }))}>
+            <option value="">Not linked</option>
+            {loans.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          <small>Linked, the Loans tab takes the amount used from the last statement and each month’s interest from its Loan interest rows: no typing.</small>
+        </label>
+      )}
       {!editing && (
         <>
           <div class="small muted" style="margin-bottom:4px">Whose account</div>

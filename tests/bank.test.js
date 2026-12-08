@@ -67,3 +67,48 @@ test('cash withdrawals and deposits matched with the cash book', () => {
   assert.equal(m.c.id, 'e2');
   assert.equal('d' in m, false);
 });
+
+import { passbookCosts, bankCatOn, odEvents, loanPayments, emiSeen, interestMonth } from '../src/lib/passbook.js';
+
+test('the passbook in the P&L: costs by category, OD interest and amount used, EMIs seen in the bank', () => {
+  const g = {
+    names: { REPAIR: 'Mistry', DGVCL: 'DGVCL', 'HDFC LOAN': 'HDFC loan', SWIGGY: 'Swiggy' },
+    parties: { Mistry: { cat: 'Repairs' }, DGVCL: { cat: 'Electricity' }, 'HDFC loan': { cat: 'Loan EMI', loan: 'l-1' }, Swiggy: { cat: 'Personal' } },
+    accounts: { od1: { kind: 'od', loan: 'l-od', last: { date: '2026-12-06', bal: -15736270 } } },
+  };
+  const rows = [
+    { id: 'a', date: '2026-12-02', text: 'UPI REPAIR WORK', dr: 120000, cr: 0 },
+    { id: 'b', date: '2026-12-02', text: 'UPI DGVCL', dr: 900000, cr: 0 },
+    { id: 'c', date: '2026-12-03', text: 'NACH HDFC LOAN', dr: 1309500, cr: 0 },
+    { id: 'd', date: '2026-12-03', text: 'UPI SOMEONE NEW', dr: 5000, cr: 0 },
+    { id: 'e', date: '2026-12-04', text: 'SMS CHGS', dr: 1770, cr: 0 },
+    { id: 'f', date: '2026-12-04', text: 'REPAIR REFUND', dr: 0, cr: 20000 },
+    { id: 'g', date: '2026-12-05', text: 'SWIGGY', dr: 41050, cr: 0 },
+  ];
+  const { items, uncategorised } = passbookCosts(g, rows, {});
+  assert.deepEqual(items.map((x) => [x.date, x.name, x.amount, x.note]), [
+    ['2026-12-02', 'Mistry', 1200, 'Repairs · passbook'],
+    ['2026-12-04', 'SMS CHGS', 17.7, 'Bank charges (guess) · passbook'],
+    ['2026-12-04', 'Mistry', -200, 'Repairs · passbook'],
+  ]);
+  assert.deepEqual(uncategorised, { '2026-12-03': 1 });
+  assert.equal(passbookCosts(g, rows, { Repairs: false }).items.length, 1);
+  assert.equal(bankCatOn('Purchase'), false);
+  assert.equal(bankCatOn('Purchase', { Purchase: true }), true);
+  assert.equal(bankCatOn('Yarn', {}, { Yarn: { type: 'out' } }), true);
+  assert.equal(bankCatOn('Trading'), false);
+  // OD: amount used from the last statement, interest by month (the 1st's debit is for the month before)
+  assert.equal(interestMonth('2026-12-01'), '2026-11');
+  assert.equal(interestMonth('2026-12-31'), '2026-12');
+  const odRows = { od1: [{ id: 'i', date: '2026-12-01', text: 'INT ON OD NOV 2026', dr: 234500, cr: 0 }, { id: 'j', date: '2026-12-02', text: 'NEFT', dr: 5000, cr: 0 }] };
+  assert.deepEqual(odEvents({ id: 'l-od', events: {} }, g, odRows), {
+    'bank-used-od1': { type: 'used', date: '2026-12-06', amount: 157362.7, auto: true },
+    'bank-int-od1-2026-11': { type: 'interest', month: '2026-11', amount: 2345, auto: true },
+  });
+  assert.deepEqual(Object.keys(odEvents({ id: 'l-od', events: { t: { type: 'interest', month: '2026-11', amount: 2000 } } }, g, odRows)), ['bank-used-od1']);
+  // EMIs the bank shows
+  const pays = loanPayments(g, rows);
+  assert.deepEqual(pays, { 'l-1': [{ date: '2026-12-03', amount: 1309500 }] });
+  assert.equal(emiSeen(pays['l-1'], '2026-12-05', 1309500), true);
+  assert.equal(emiSeen(pays['l-1'], '2026-11-05', 1309500), false);
+});

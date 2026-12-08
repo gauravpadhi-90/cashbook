@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { pnl, sal, backend } from './store.js';
+import { pnl, sal, backend, bankStore } from './store.js';
 import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
-import { prettyDay } from '../lib/dates.js';
+import { prettyDay, monthKey, shiftMonth } from '../lib/dates.js';
+import { passbookCosts, odEvents, loanPayments } from '../lib/passbook.js';
 import { expenseList, firstDataDate, LOAN_VIEWS } from '../lib/pnl.js';
 import { loanList } from '../lib/loans.js';
 import { DayView } from './Day.jsx';
@@ -64,6 +65,45 @@ function usePnlData(on) {
   }, [st]);
 }
 
+// The jacquard passbook (Cashbook › Bank): its accounts, names and categories, and every month's rows
+// from the P&L's start to now. Before the new Firebase rules are published it is simply empty.
+function usePassbook(on, from, to) {
+  const [g, setG] = useState({ data: null });
+  const [months, setMonths] = useState({});
+  useEffect(() => (on ? bankStore.watchGroup('jacquard', setG) : undefined), [on]);
+  const accts = Object.keys((g.data && g.data.accounts) || {}).sort().join(',');
+  useEffect(() => {
+    if (!on || !accts) return undefined;
+    const list = [];
+    for (let m = from, i = 0; m <= to && i < 36; m = shiftMonth(m, 1), i++) list.push(m);
+    const offs = [];
+    for (const a of accts.split(',')) {
+      for (const m of list) {
+        offs.push(
+          bankStore.watchMonth('jacquard', a, m, (s) =>
+            setMonths((x) => ({ ...x, [a + '_' + m]: s.data && s.data.rows ? Object.entries(s.data.rows).map(([id, r]) => ({ id, acct: a, ...r })) : [] }))
+          )
+        );
+      }
+    }
+    return () => offs.forEach((f) => f());
+  }, [on, accts, from, to]);
+  return useMemo(() => {
+    const rowsByAcct = {};
+    for (const [k, rows] of Object.entries(months)) {
+      const a = k.slice(0, k.lastIndexOf('_'));
+      (rowsByAcct[a] = rowsByAcct[a] || []).push(...rows);
+    }
+    const accounts = (g.data && g.data.accounts) || {};
+    const upTo = Object.values(accounts)
+      .filter((a) => a.kind !== 'card' && a.last && a.last.date)
+      .map((a) => a.last.date)
+      .sort()
+      .pop() || null;
+    return { g: g.data || {}, rowsByAcct, rows: Object.values(rowsByAcct).flat(), upTo };
+  }, [g, months]);
+}
+
 function useBook(on) {
   const [st, setSt] = useState({ ready: !on, entries: [], categories: null });
   useEffect(() => (on ? backend.watchBook('jacquard', setSt) : undefined), [on]);
@@ -115,11 +155,19 @@ function Main({ user }) {
   const days = useCol('days', owner);
   const workerPay = useCol('workerPay', owner);
   const designs = useCol('designs', owner);
-  const pd = usePnlData(owner);
+  const pd0 = usePnlData(owner);
   const book = useBook(owner);
   const [tab, setTab] = useState('day');
   const [name, setName] = useState(storedName());
   const today = useToday();
+  const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
+  const passbook = usePassbook(owner, pbFrom, monthKey(today));
+  const pd = useMemo(() => {
+    const { items, uncategorised } = passbookCosts(passbook.g, passbook.rows, pd0.settings.bankCats || {});
+    const loans = pd0.loans.map((l) => (l.type === 'cc' ? { ...l, events: { ...(l.events || {}), ...odEvents(l, passbook.g, passbook.rowsByAcct) } } : l));
+    const linked = new Set(Object.values(passbook.g.parties || {}).map((p) => p && p.loan).filter(Boolean));
+    return { ...pd0, bank: [...pd0.bank, ...items], bankUncat: uncategorised, loans, loanPaid: loanPayments(passbook.g, passbook.rows), loanLinked: linked, bankUpTo: passbook.upTo, passbook };
+  }, [pd0, passbook]);
   const [date, setDate] = useState(today);
   const [loanView, setView] = useState(storedView);
   const setLoanView = (v) => {
@@ -165,6 +213,10 @@ function Main({ user }) {
       prices: pd.prices,
       expenses: pd.expenses,
       bank: pd.bank,
+      bankUncat: pd.bankUncat,
+      loanPaid: pd.loanPaid,
+      loanLinked: pd.loanLinked,
+      bankUpTo: pd.bankUpTo,
       powerRates: pd.settings.power || [],
       categories: pd.settings.categories || {},
       entries: book.entries || [],

@@ -522,8 +522,9 @@ const AUTO = [
   [/\bATM\b|CASH\s*W(?:D|DL|DR|ITHDRAW)|\bCWDR\b|\bSELF\b|CASH\s*PAID/i, 'Cash withdrawal', 'dr'],
   [/CASH\s*DEP|BY\s*CASH|\bCDM\b|CASH\s*RECEIVED/i, 'Cash deposit', 'cr'],
   [/\bINT(?:EREST)?\.?\s*(?:PD|PAID|CREDIT|CR|ON\s*SB)\b|CREDIT\s*INTEREST|\bSB\s*INT/i, 'Interest received', 'cr'],
-  [/CHRG|CHARGES?\b|\bCHG\b|SMS\s*ALERT|MIN\s*BAL|ANNUAL\s*FEE|\bAMC\b|LATE\s*FEE|FINANCE\s*CHARGE/i, 'Bank charges', 'dr'],
+  [/CHRG|CHARGES?\b|\bCHGS?\b|SMS\s*ALERT|MIN\s*BAL|ANNUAL\s*FEE|\bAMC\b|LATE\s*FEE|FINANCE\s*CHARGE/i, 'Bank charges', 'dr'],
   [/\bEMI\b/i, 'Loan EMI', 'dr'],
+  [/\bINT(?:EREST)?\.?\b[\s\S]*\b(?:OD|CC|LOAN)\b|\b(?:OD|CC)\s*INT|\bINTEREST\s*(?:DEBIT|DR|CHARGED)|\bINT\.?\s*(?:DEBIT|DR|COLL|CHG)/i, 'Loan interest', 'dr'],
 ];
 export function autoCat(row) {
   for (const [re, cat, side] of AUTO) {

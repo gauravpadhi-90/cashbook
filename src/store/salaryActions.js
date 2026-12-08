@@ -450,6 +450,8 @@ export function describeSalaryLog(it) {
       return who + (it.on ? ' counted' : ' stopped counting') + ' the cashbook category ' + it.name + ' in the P&L';
     case 'pnl-start':
       return who + ' set the P&L to start on ' + it.date;
+    case 'pnl-bank-category':
+      return who + (it.on ? ' counted' : ' stopped counting') + ' the passbook category ' + it.name + ' in the P&L';
     case 'pnl-loan-add':
       return who + ' added the loan ' + it.name + ' (' + (LOAN_TYPES[it.type] || 'loan') + ')';
     case 'pnl-loan-edit':

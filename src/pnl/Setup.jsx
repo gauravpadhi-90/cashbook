@@ -5,6 +5,8 @@ import {
 } from '../lib/pnl.js';
 import { sortByName } from '../lib/salary.js';
 import { categoryLists } from '../lib/categories.js';
+import { allCats } from '../lib/statement.js';
+import { bankCatOn } from '../lib/passbook.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { shortDate, stampIST, isDate, addDays, daysBetween } from '../lib/dates.js';
 import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
@@ -42,6 +44,9 @@ export function SetupView({ ctx }) {
         <button class="linkrow" onClick={() => setSheet('cats')}>
           📒 Cashbook categories <span>›</span>
         </button>
+        <button class="linkrow" onClick={() => setSheet('bankcats')}>
+          🏦 Bank categories <span>›</span>
+        </button>
         <button class="linkrow" onClick={() => setSheet('start')}>
           📅 P&L starts on <span>{shortDate(start)} ›</span>
         </button>
@@ -69,6 +74,7 @@ export function SetupView({ ctx }) {
       {sheet === 'expenses' && <ExpensesSheet ctx={ctx} onClose={close} />}
       {sheet === 'power' && <PowerSheet ctx={ctx} onClose={close} />}
       {sheet === 'cats' && <CategoriesSheet ctx={ctx} onClose={close} />}
+      {sheet === 'bankcats' && <BankCatsSheet ctx={ctx} onClose={close} />}
       {sheet === 'start' && <StartSheet ctx={ctx} onClose={close} />}
       {sheet === 'history' && <HistorySheet onClose={close} />}
     </div>
@@ -386,6 +392,35 @@ function PowerSheet({ ctx, onClose }) {
             </b>
           </div>
         ))}
+      </div>
+    </Sheet>
+  );
+}
+
+// ---- Passbook (Cashbook › Bank) categories ----
+
+function BankCatsSheet({ ctx, onClose }) {
+  const { pd, toast, name } = ctx;
+  const g = (pd.passbook && pd.passbook.g) || {};
+  const list = allCats(g.cats).out;
+  const on = pd.settings.bankCats || {};
+  return (
+    <Sheet title="Bank categories" onClose={onClose}>
+      <p class="small muted" style="margin-top:0">
+        The jacquard bank accounts' and cards' payments (Cashbook › Bank) that count as a P&L cost, by their category. Salary, wages, electricity, rent and loans are off because the Salary app, the meter reading, the expense list and the Loans tab count them; purchases, tax and personal are off too. Money in and moves (cash, own accounts, trading, card payments) never count.
+      </p>
+      <div class="card">
+        {list.map((c) => {
+          const yes = bankCatOn(c, on, g.cats);
+          return (
+            <div class="catline" key={c}>
+              <span class={'grow' + (yes ? '' : ' off')}>{c}</span>
+              <button class={'toggle' + (yes ? ' on' : '')} aria-label={(yes ? 'Stop counting ' : 'Count ') + c} onClick={() => pnl.setBankCat(c, !yes, name).catch((e) => toast(errorText(e)))}>
+                <i />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </Sheet>
   );

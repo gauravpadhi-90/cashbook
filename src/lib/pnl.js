@@ -8,6 +8,7 @@ import { addDays, daysBetween, monthDays, monthKey, shiftMonth, shortDate } from
 import { designOn, rateOn, meterValue, datesIn } from './salary.js';
 import { toPaise } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
+import { emiSeen } from './passbook.js';
 
 // The P&L three ways: without any loan amount, with the loans' interest, or with interest and
 // principal (the whole EMIs and repayments).
@@ -359,6 +360,24 @@ function oneDay(input, prep, date, pw) {
       text: gap > 2 ? 'No meter reading since ' + pu.last + ': electricity is an estimate.' : 'Electricity is an estimate until the next morning’s reading.',
     });
   } else if (pu.how === 'down') warnings.push({ level: 'warn', text: 'The meter reading on ' + pu.next + ' is lower than the one before it. Check it in the Salary app’s Meter tab.' });
+
+  // Passbook payments with no category yet (they can't count until they have one).
+  const uncat = input.bankUncat && input.bankUncat[date];
+  if (uncat) warnings.push({ level: 'info', text: uncat + (uncat === 1 ? ' bank payment' : ' bank payments') + ' on this day ' + (uncat === 1 ? 'has' : 'have') + ' no category yet: set it in Cashbook › Bank.' });
+
+  // EMIs the passbook doesn't show as paid (loans whose party is linked in Cashbook › Bank).
+  if (prep.loans.length && date === input.today && input.loanLinked && input.bankUpTo) {
+    prep.loans.forEach((l, i) => {
+      if (!input.loanLinked.has(l.id) || (l.closed && l.closed < date)) return;
+      const f = prep.loanFigs[i];
+      for (const r of f.rows || []) {
+        if (r.kind !== 'emi' || r.date > addDays(date, -3) || r.date < addDays(date, -40) || addDays(r.date, 3) > input.bankUpTo) continue;
+        if (!emiSeen((input.loanPaid || {})[l.id], r.date, r.amount + (r.gst || 0))) {
+          warnings.push({ level: 'warn', text: 'EMI of ' + shortDate(r.date) + ' not seen in the bank: ' + l.name + ' ₹' + Math.round((r.amount + (r.gst || 0)) / 100).toLocaleString('en-IN') + '. If it bounced, mark it not paid in the Loans tab.' });
+        }
+      }
+    });
+  }
 
   // Loan reminders, on today's page.
   if (prep.loans.length && date === input.today) {

@@ -124,7 +124,7 @@ export function DayView({ ctx }) {
                           {it.note && <small>{it.note}</small>}
                         </span>
                         <b>{rs(it.amount)}</b>
-                        {g.key === 'bank' && it.id && (
+                        {g.key === 'bank' && it.id && !String(it.id).startsWith('pb-') && (
                           <button class="x mini" aria-label={'Remove ' + it.name} onClick={() => setSheet({ type: 'unbank', id: it.id })}>×</button>
                         )}
                       </div>
@@ -137,7 +137,7 @@ export function DayView({ ctx }) {
               </div>
             ))}
           </div>
-          <p class="small muted hint">Tap a heading to see what's in it. Costs paid by bank aren't in the Cashbook: add them with ⋯ › Add a payment made by bank.</p>
+          <p class="small muted hint">Tap a heading to see what's in it. Bank payments come from the passbook (Cashbook › Bank) by their category; switch categories on or off in Setup › Bank categories.</p>
         </>
       )}
 
