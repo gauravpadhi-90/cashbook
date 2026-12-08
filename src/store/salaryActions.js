@@ -364,7 +364,7 @@ function loanEventWords(e, name) {
     case 'part':
       return 'added a part payment of ' + money(e.amount) + ' to ' + name + ' on ' + e.date;
     case 'rate':
-      return 'changed the rate of ' + name + ' to ' + e.rate + '% from ' + e.date + (e.emi ? ' (EMI ' + money(e.emi) + ')' : '');
+      return 'changed the rate of ' + name + ' to ' + e.rate + (e.unit === 'month' ? '% a month' : '%') + ' from ' + e.date + (e.emi ? ' (EMI ' + money(e.emi) + ')' : '');
     case 'bounce':
       return 'marked the EMI of ' + e.date + ' of ' + name + ' as not paid';
     case 'late':

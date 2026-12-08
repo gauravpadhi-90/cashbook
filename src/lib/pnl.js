@@ -366,7 +366,7 @@ function oneDay(input, prep, date, pw) {
       const days = Math.round((Date.parse(d.date) - Date.parse(date)) / 86400000);
       const rs = '₹' + Math.round(d.amount / 100).toLocaleString('en-IN');
       if (d.what === 'EMI not paid') warnings.push({ level: 'warn', text: 'EMI of ' + shortDate(d.date) + ' not paid: ' + d.loan.name + ' ' + rs + '. Mark it paid in the Loans tab once it is.' });
-      else if (d.what === 'EMI' && days <= 3) warnings.push({ level: 'info', text: 'EMI ' + (days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in ' + days + ' days') + ': ' + d.loan.name + ' ' + rs + ' on ' + shortDate(d.date) + '. Keep it in the bank.' });
+      else if (d.what === 'EMI' && days <= 3) warnings.push({ level: 'info', text: 'EMI ' + (days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in ' + days + ' days') + ': ' + d.loan.name + ' ' + rs + (d.gst ? ' with GST' : '') + ' on ' + shortDate(d.date) + '. Keep it in the bank.' });
       else if (d.what !== 'EMI') warnings.push({ level: 'warn', text: d.loan.name + ': gold loan ' + (d.date < date ? 'was due on ' : 'due on ') + shortDate(d.date) + '. ' + rs + ' to release it.' });
     }
     if ((input.expenses || []).some((it) => it.heading === 'EMI' && amountOn(it.history, date))) {

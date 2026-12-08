@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addMonths, emiSchedule, emiFigures, emiFor, ccFigures, simpleFigures, loanFigures, loanDay, dueSoon, loanList, isClosed, yearlyRate,
+  gstOf, yearlyCost,
 } from '../src/lib/loans.js';
 import { pnlDay, pnlFor, FROM_START } from '../src/lib/pnl.js';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -148,6 +149,55 @@ test('P&L without loans, with interest, and with interest and principal', () => 
   assert.deepEqual(month.order.slice(-2), ['Loan interest', 'Loan principal']);
   assert.equal(month.totals.results.all, month.totals.result);
   assert.equal(month.totals.results.none - month.totals.results.interest, month.totals.loan.interest);
+});
+
+test('credit card loan: the rate a month, 18% GST on each EMI’s interest', () => {
+  const card = { type: 'card', name: 'HDFC card loan', balance: 100000, asOf: '2026-11-20', rate: 1.25, rateUnit: 'month', emi: 5000, next: '2026-12-10', left: 24, gst: 18, events: {} };
+  const f = loanFigures(card, '2026-12-15');
+  assert.equal(f.kind, 'emi');
+  const first = f.rows.find((r) => r.kind === 'emi');
+  // 1.25% a month of ₹1,00,000 = ₹1,250 interest, ₹225 GST; the EMI repays ₹3,750
+  assert.deepEqual([first.interest, first.gst, first.principal, first.balance, first.amount], [125000, 22500, 375000, 9625000, 500000]);
+  assert.equal(f.next.date, '2027-01-10');
+  assert.equal(f.next.gst, Math.round(f.next.interest * 0.18));
+  assert.deepEqual([f.interest['2026-12'], f.gst['2026-12']], [125000, 22500]);
+  assert.deepEqual(f.rateNow, { rate: 1.25, unit: 'month' });
+  // The P&L: the GST is its own line next to the interest
+  const day = loanDay([card], [f], '2026-12-15');
+  assert.deepEqual(day.interest.map((x) => [x.name, x.amount]), [['HDFC card loan', Math.round(125000 / 31)], ['HDFC card loan · GST', Math.round(22500 / 31)]]);
+  assert.deepEqual(day.principal.map((x) => x.amount), [Math.round(375000 / 31)]);
+  // Keep aside: the EMI with its GST
+  const due = dueSoon([card], [f], '2026-12-15', 30);
+  assert.deepEqual(due.map((x) => [x.date, x.amount, x.gst, x.what]), [['2027-01-10', f.next.amount + f.next.gst, f.next.gst, 'EMI']]);
+  // A rate change typed a month: 1% a month from 20 Dec
+  const changed = loanFigures({ ...card, events: { r: { type: 'rate', date: '2026-12-20', rate: 1, unit: 'month' } } }, '2026-12-25');
+  const jan = changed.rows.find((r) => r.kind === 'emi' && r.date === '2027-01-10');
+  assert.deepEqual([jan.interest, jan.gst], [96250, 17325]);
+  assert.deepEqual(changed.rateNow, { rate: 1, unit: 'month' });
+  // The same loan typed as 15% a year comes to the same
+  assert.equal(loanFigures({ ...card, rate: 15, rateUnit: 'year' }, '2026-12-15').rows[0].interest, 125000);
+  // What it costs in a year with GST; GST only on card loans; 18% unless typed
+  assert.equal(yearlyCost(1.25, 'month', 18), 17.7);
+  assert.equal(yearlyCost(15, 'year', 18), 17.7);
+  assert.equal(yearlyCost(11, 'year'), 11);
+  assert.equal(gstOf({ ...card, gst: undefined }), 18);
+  assert.equal(gstOf({ ...card, gst: 0 }), 0);
+  assert.equal(gstOf({ ...card, type: 'emi' }), 0);
+  assert.equal(emiFigures({ ...card, type: 'emi', rate: 15, rateUnit: undefined }, '2026-12-15').rows[0].gst, 0);
+  // EMI with a month rate: work it out as a year
+  assert.equal(emiFor(100000, 1.25 * 12, 24), emiFor(100000, 15, 24));
+});
+
+test('P&L with a credit card loan: its GST counts with the interest', () => {
+  const card = { id: 'l-9', kind: 'loan', type: 'card', name: 'Card loan', balance: 31000, asOf: '2026-11-25', rate: 12, rateUnit: 'year', emi: 3100, next: '2026-12-01', events: {} };
+  const none = pnlDay({ ...base, loans: [card], loanView: 'none' }, '2026-12-02');
+  const int = pnlDay({ ...base, loans: [card], loanView: 'interest' }, '2026-12-02');
+  // 1% of ₹31,000 = ₹310 interest in December (₹10 a day) + 18% GST (₹55.80, ₹1.80 a day)
+  assert.equal(none.result - int.result, 1000 + 180);
+  const g = int.groups.find((x) => x.key === 'loanint');
+  assert.deepEqual(g.items.map((x) => [x.name, x.amount]), [['Card loan', 1000], ['Card loan · GST', 180]]);
+  assert.equal(describeSalaryLog({ action: 'pnl-loan-event', name: 'Card loan', event: { type: 'rate', date: '2026-12-20', rate: 1, unit: 'month' }, by: 'Gaurav' }), 'Gaurav changed the rate of Card loan to 1% a month from 2026-12-20');
+  assert.equal(describeSalaryLog({ action: 'pnl-loan-add', name: 'Card loan', type: 'card', by: 'Gaurav' }), 'Gaurav added the loan Card loan (Credit card loan)');
 });
 
 test('loan reminders on today’s page', () => {

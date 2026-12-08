@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { pnl } from './store.js';
-import { LOAN_TYPES, loanFigures, dueSoon, isClosed, emiFor } from '../lib/loans.js';
+import { LOAN_TYPES, CARD_GST, loanFigures, dueSoon, isClosed, emiFor, gstOf, yearlyCost } from '../lib/loans.js';
 import { amountOn } from '../lib/pnl.js';
 import { shortDate, monthKey, shiftMonth, monthLabel, isDate } from '../lib/dates.js';
 import { Sheet, errorText } from '../app/ui.jsx';
@@ -9,9 +9,18 @@ import { rs } from './fmt.js';
 // The jacquard unit's loans: what you owe, what to keep aside for the next 30 days, and a card
 // for each loan. Tap a card for every EMI or entry, and to add what happened.
 
-const ORDER = ['emi', 'cc', 'gold', 'hand'];
+const ORDER = ['emi', 'card', 'cc', 'gold', 'hand'];
 const num = (v) => Number(String(v == null ? '' : v).replace(/,/g, '').trim());
-const rateText = (loan) => {
+const unitWord = (u) => (u === 'month' ? '% a month' : '% a year');
+// The rate in words; an EMI or card loan shows its rate now, a card loan also its cost with GST.
+const rateText = (loan, f) => {
+  const now = f && f.rateNow;
+  if (loan.type === 'card') {
+    const r = now || { rate: Number(loan.rate) || 0, unit: loan.rateUnit };
+    const g = gstOf(loan);
+    return r.rate + unitWord(r.unit) + ' + ' + g + '% GST = ' + yearlyCost(r.rate, r.unit, g) + '% a year';
+  }
+  if (loan.type === 'emi' && now) return now.rate + '% a year';
   if (!Number(loan.rate)) return loan.type === 'hand' ? 'No interest' : '';
   return loan.rateUnit === 'month' ? '₹' + loan.rate + ' per ₹100 a month' : loan.rate + '% a year';
 };
@@ -62,7 +71,7 @@ export function LoansView({ ctx }) {
             <div class="pl" key={i}>
               <span>
                 {shortDate(d.date)} · {d.loan.name}
-                <small class={d.what === 'EMI' ? 'muted' : 'out'}> {DUE_WORDS[d.what] || d.what}</small>
+                <small class={d.what === 'EMI' ? 'muted' : 'out'}> {d.gst ? 'EMI + GST' : DUE_WORDS[d.what] || d.what}</small>
               </span>
               <b>{rs(d.amount)}</b>
             </div>
@@ -123,7 +132,7 @@ export function LoansView({ ctx }) {
 function LoanCard({ loan, f, onOpen }) {
   let main = rs(owed(f));
   let sub = '';
-  if (f.kind === 'emi') sub = f.next ? 'Next EMI ' + rs(f.next.amount) + ' on ' + shortDate(f.next.date) + ' · ' + f.emisLeft + ' left' : 'No EMIs left';
+  if (f.kind === 'emi') sub = f.next ? 'Next EMI ' + rs(f.next.amount) + (f.next.gst ? ' + GST ' + rs(f.next.gst) : '') + ' on ' + shortDate(f.next.date) + ' · ' + f.emisLeft + ' left' : 'No EMIs left';
   else if (f.kind === 'cc') {
     main = rs(f.balance) + ' used';
     sub = (f.limit ? 'of ' + rs(f.limit) + ' limit · ' : '') + (f.usedOn ? 'typed ' + shortDate(f.usedOn) : 'amount used not typed yet');
@@ -138,7 +147,7 @@ function LoanCard({ loan, f, onOpen }) {
       <div class="lc-main">{main}</div>
       <div class="small muted">{sub}</div>
       <div class="lc-foot small">
-        <span class="muted">{rateText(loan)}</span>
+        <span class="muted">{rateText(loan, f)}</span>
         {f.kind === 'emi' && f.overdue.length > 0 && <span class="chip bad">EMI not paid</span>}
         {loan.closed && <span class="chip">Closed {shortDate(loan.closed)}</span>}
       </div>
@@ -150,18 +159,19 @@ function LoanCard({ loan, f, onOpen }) {
 
 const FIELDS = {
   emi: ['name', 'lender', 'balance', 'asOf', 'rate', 'emi', 'next', 'left'],
+  card: ['name', 'lender', 'balance', 'asOf', 'rate', 'rateUnit', 'emi', 'next', 'left', 'gst'],
   cc: ['name', 'lender', 'limit', 'rate'],
   gold: ['name', 'lender', 'amount', 'rate', 'date', 'due', 'grams'],
   hand: ['name', 'lender', 'amount', 'rate', 'rateUnit', 'date'],
 };
-const NUMS = new Set(['balance', 'rate', 'emi', 'left', 'limit', 'amount', 'grams']);
+const NUMS = new Set(['balance', 'rate', 'emi', 'left', 'limit', 'amount', 'grams', 'gst']);
 
 function LoanForm({ ctx, loan, onClose, onBack }) {
   const { today, toast, name } = ctx;
   const isNew = !loan;
   const [type, setType] = useState(loan ? loan.type : 'emi');
   const [f, setF] = useState(() => {
-    const out = { name: '', lender: '', balance: '', asOf: today, rate: '', emi: '', next: '', left: '', limit: '', amount: '', date: today, due: '', grams: '', rateUnit: 'month' };
+    const out = { name: '', lender: '', balance: '', asOf: today, rate: '', emi: '', next: '', left: '', limit: '', amount: '', date: today, due: '', grams: '', rateUnit: 'month', gst: String(CARD_GST) };
     if (loan) for (const k of Object.keys(out)) if (loan[k] != null) out[k] = String(loan[k]);
     return out;
   });
@@ -177,13 +187,14 @@ function LoanForm({ ctx, loan, onClose, onBack }) {
 
   function check() {
     if (!f.name.trim()) return 'Enter a name for the loan.';
-    if (type === 'emi') {
+    if (type === 'emi' || type === 'card') {
       if (!(num(f.balance) > 0)) return 'Enter the balance now (for a new loan, the loan amount).';
       if (!isDate(f.asOf)) return 'Choose the date of that balance.';
       if (!(num(f.rate) >= 0) || f.rate === '') return 'Enter the interest rate.';
       if (!(num(f.emi) > 0)) return 'Enter the EMI.';
       if (!isDate(f.next) || f.next < f.asOf) return 'Choose the next EMI date (after the balance date).';
       if (f.left !== '' && !(num(f.left) > 0)) return 'EMIs left must be a number, or leave it empty.';
+      if (type === 'card' && (f.gst === '' || !(num(f.gst) >= 0) || num(f.gst) > 50)) return 'Check the GST % (18 on card loans).';
     } else if (type === 'cc') {
       if (f.limit !== '' && !(num(f.limit) >= 0)) return 'Check the limit.';
     } else {
@@ -218,33 +229,59 @@ function LoanForm({ ctx, loan, onClose, onBack }) {
     }
   }
 
-  const placeholder = { emi: 'HDFC loom loan', cc: 'TMB OD', gold: 'Gold loan', hand: 'Uncle' }[type];
+  const placeholder = { emi: 'HDFC loom loan', card: 'HDFC card loan', cc: 'TMB OD', gold: 'Gold loan', hand: 'Uncle' }[type];
+  // A card loan's rate as % a year, and a hint when the number looks like the other unit.
+  const yearRate = num(f.rate) * (type === 'card' && f.rateUnit === 'month' ? 12 : 1);
+  const rateHint =
+    type !== 'card' || !(num(f.rate) > 0)
+      ? ''
+      : f.rateUnit === 'year' && num(f.rate) < 4
+        ? 'That looks like a rate a month. If the statement says a month, tap % a month.'
+        : f.rateUnit === 'month' && num(f.rate) > 4
+          ? 'That looks like a rate a year. If the statement says a year, tap % a year.'
+          : '';
   return (
     <Sheet title={isNew ? 'Add a loan' : 'Change ' + loan.name} onClose={onClose}>
       {isNew && (
-        <div class="seg seg4">
+        <div class="seg segwrap">
           {ORDER.map((t) => (
             <button key={t} class={type === t ? 'on md' : ''} onClick={() => setType(t)}>{LOAN_TYPES[t]}</button>
           ))}
         </div>
       )}
       {field('name', 'Name', { placeholder, maxLength: 40 })}
-      {field('lender', type === 'hand' ? 'From whom' : 'Bank or company', { maxLength: 40 })}
-      {type === 'emi' && (
+      {field('lender', type === 'hand' ? 'From whom' : type === 'card' ? 'Card (bank)' : 'Bank or company', { maxLength: 40 })}
+      {(type === 'emi' || type === 'card') && (
         <>
-          <p class="small muted" style="margin:-4px 0 10px">From the bank app or the loan statement. For a new loan, the balance is the loan amount and its date the day you got it.</p>
+          <p class="small muted" style="margin:-4px 0 10px">
+            {type === 'card'
+              ? "From the card statement or the bank app: the loan's balance (without GST) and its date. For a new loan, the balance is the loan amount and its date the day you got it."
+              : 'From the bank app or the loan statement. For a new loan, the balance is the loan amount and its date the day you got it.'}
+          </p>
           {field('balance', 'Balance now ₹', money)}
           {field('asOf', 'Balance as of', { type: 'date', max: today })}
-          {field('rate', 'Interest % a year', money)}
-          {field('emi', 'EMI ₹', money)}
-          {field('next', 'Next EMI date', { type: 'date' })}
+          {type === 'card' && (
+            <div class="seg">
+              <button class={f.rateUnit === 'month' ? 'on md' : ''} onClick={() => setF((x) => ({ ...x, rateUnit: 'month' }))}>% a month</button>
+              <button class={f.rateUnit === 'year' ? 'on md' : ''} onClick={() => setF((x) => ({ ...x, rateUnit: 'year' }))}>% a year</button>
+            </div>
+          )}
+          {field('rate', type === 'card' ? 'Interest ' + unitWord(f.rateUnit) : 'Interest % a year', money)}
+          {rateHint && <p class="small out" style="margin:-6px 0 10px">{rateHint}</p>}
+          {field('emi', type === 'card' ? 'EMI ₹ (without GST)' : 'EMI ₹', money)}
+          {field('next', type === 'card' ? 'Next EMI due date (on the card bill)' : 'Next EMI date', { type: 'date' })}
           {field('left', 'EMIs left (optional)', { type: 'number', inputMode: 'numeric' })}
           {!f.emi && num(f.balance) > 0 && num(f.left) > 0 && f.rate !== '' && (
-            <button class="linkbtn" onClick={() => setF((x) => ({ ...x, emi: String(emiFor(num(f.balance), num(f.rate), num(f.left))) }))}>
+            <button class="linkbtn" onClick={() => setF((x) => ({ ...x, emi: String(emiFor(num(f.balance), yearRate, num(f.left))) }))}>
               Work out the EMI from the balance, rate and EMIs left
             </button>
           )}
-          <p class="small muted">The bank takes each EMI on its date, so the app counts it as paid by itself. If one bounces, mark it not paid.</p>
+          {type === 'card' && field('gst', 'GST on the interest %', money)}
+          <p class="small muted">
+            {type === 'card'
+              ? 'The card bill adds this GST to each EMI’s interest. The app adds it too, keeps it aside with the EMI and counts it with the interest. Pay the full card bill each month: a part payment brings card interest the app doesn’t count.'
+              : 'The bank takes each EMI on its date, so the app counts it as paid by itself. If one bounces, mark it not paid.'}
+          </p>
         </>
       )}
       {type === 'cc' && (
@@ -324,9 +361,9 @@ function LoanDetail({ ctx, loan, onClose }) {
     numbers = (
       <div class="grid2 lnums">
         <div><div class="k">Balance today</div><div class="v">{rs(f.balance)}</div></div>
-        <div><div class="k">Next EMI</div><div class="v">{f.next ? rs(f.next.amount) : '—'}</div><div class="small muted">{f.next ? shortDate(f.next.date) : ''}</div></div>
+        <div><div class="k">Next EMI</div><div class="v">{f.next ? rs(f.next.amount) : '—'}</div><div class="small muted">{f.next ? (f.next.gst ? '+ GST ' + rs(f.next.gst) + ' · ' : '') + shortDate(f.next.date) : ''}</div></div>
         <div><div class="k">EMIs left</div><div class="v">{f.emisLeft}</div><div class="small muted">{f.end ? 'last ' + shortDate(f.end) + ' ' + f.end.slice(0, 4) : ''}</div></div>
-        <div><div class="k">Rate · EMI</div><div class="v small2">{(rateNow ? rateNow.rate : loan.rate) + '% · ' + rs(rateNow ? rateNow.emi : Math.round(num(loan.emi) * 100))}</div></div>
+        <div><div class="k">Rate · EMI</div><div class="v small2">{f.rateNow.rate + (f.rateNow.unit === 'month' ? '% a month' : '%') + ' · ' + rs(rateNow ? rateNow.emi : Math.round(num(loan.emi) * 100))}</div></div>
       </div>
     );
     actions = (
@@ -344,7 +381,7 @@ function LoanDetail({ ctx, loan, onClose }) {
       let note = null;
       let eid = null;
       let extra = null;
-      if (r.kind === 'emi') what = (r.future ? 'EMI' : 'EMI ✓') + ' · interest ' + rs(r.interest) + ' · principal ' + rs(r.principal);
+      if (r.kind === 'emi') what = (r.future ? 'EMI' : 'EMI ✓') + ' · interest ' + rs(r.interest) + (r.gst ? ' + GST ' + rs(r.gst) : '') + ' · principal ' + rs(r.principal);
       else if (r.kind === 'bounce') {
         what = 'EMI not paid';
         const b = eventFor('bounce', r.date);
@@ -352,7 +389,7 @@ function LoanDetail({ ctx, loan, onClose }) {
         if (!r.paid) extra = <button class="linkbtn" onClick={() => setForm('late:' + r.date)}>Mark paid</button>;
         else what += ' · paid later';
       } else if (r.kind === 'late') {
-        what = 'Paid late (EMI of ' + shortDate(r.for) + ') · interest ' + rs(r.interest);
+        what = 'Paid late (EMI of ' + shortDate(r.for) + ') · interest ' + rs(r.interest) + (r.gst ? ' + GST ' + rs(r.gst) : '');
         const e = events.find((ev) => ev.type === 'late' && ev.date === r.date && ev.emi === r.for);
         eid = e && e.id;
       } else if (r.kind === 'part') {
@@ -363,11 +400,11 @@ function LoanDetail({ ctx, loan, onClose }) {
         note = (r.interest >= 0 ? '+' : '') + rs(r.interest) + ' into ' + monthLabel(r.month) + ' interest';
         eid = r.id;
       } else if (r.kind === 'rate') {
-        what = 'Rate ' + r.rate + '% · EMI ' + rs(r.emi);
+        what = 'Rate ' + r.rate + (r.unit === 'month' ? '% a month' : '%') + ' · EMI ' + rs(r.emi);
         const e = eventFor('rate', r.date);
         eid = e && e.id;
       }
-      const amount = r.kind === 'adjust' ? rs(r.balance) : r.kind === 'rate' ? '' : rs(r.amount);
+      const amount = r.kind === 'adjust' ? rs(r.balance) : r.kind === 'rate' ? '' : rs(r.amount + (r.gst || 0));
       return (
         <div class={'evrow' + (r.future ? ' fut' : '') + (r.kind === 'bounce' && !r.paid ? ' bad' : '')} key={i}>
           <span class="evd">{shortDate(r.date)}</span>
@@ -437,7 +474,7 @@ function LoanDetail({ ctx, loan, onClose }) {
       <p class="small muted" style="margin-top:-6px">
         {LOAN_TYPES[loan.type]}
         {loan.lender ? ' · ' + loan.lender : ''}
-        {rateText(loan) ? ' · ' + rateText(loan) : ''}
+        {rateText(loan, f) ? ' · ' + rateText(loan, f) : ''}
       </p>
       {numbers}
       {actions}
@@ -545,7 +582,13 @@ function EventForm({ ctx, loan, f, kind, onClose, onBack }) {
         return num(v.amount) > 0 ? { type: 'part', date: d, amount: num(v.amount) } : 'Enter the amount paid.';
       case 'rate':
         if (!(num(v.rate) >= 0) || v.rate === '') return 'Enter the new rate.';
-        return v.emi !== '' ? { type: 'rate', date: d, rate: num(v.rate), emi: num(v.emi) } : { type: 'rate', date: d, rate: num(v.rate) };
+        return {
+          type: 'rate',
+          date: d,
+          rate: num(v.rate),
+          ...(loan.type === 'card' && loan.rateUnit === 'month' ? { unit: 'month' } : {}),
+          ...(v.emi !== '' ? { emi: num(v.emi) } : {}),
+        };
       case 'bounce':
         return v.which ? { type: 'bounce', date: v.which } : 'Choose the EMI.';
       case 'late':
@@ -617,7 +660,7 @@ function EventForm({ ctx, loan, f, kind, onClose, onBack }) {
       )}
       {k === 'rate' && (
         <>
-          {input('rate', 'New interest % a year', money)}
+          {input('rate', 'New interest ' + (loan.type === 'card' && loan.rateUnit === 'month' ? '% a month' : '% a year'), money)}
           {input('date', 'From', { type: 'date' })}
           {input('emi', 'New EMI ₹ (leave empty if it stays the same)', money)}
         </>

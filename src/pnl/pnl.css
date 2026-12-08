@@ -126,3 +126,7 @@ label.f small { display: block; margin-top: 4px; }
 .lk-url { margin: 6px 0 8px; font-size: 12px; color: var(--primary); word-break: break-all; -webkit-user-select: all; user-select: all; }
 .lk-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .lk-btns .btn.small { text-decoration: none; text-align: center; min-width: 72px; }
+
+/* Five loan kinds to choose from: three, then two */
+.seg.segwrap { flex-wrap: wrap; gap: 4px; }
+.seg.segwrap button { flex: 1 1 30%; padding: 9px 4px; font-size: 13px; line-height: 1.2; }
