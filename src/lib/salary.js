@@ -480,6 +480,117 @@ export function cardGrid(cardDays, from, to, today) {
   return { machines, rows, totals, grand: r2(grand) };
 }
 
+// ---- Office views on the job card page (master PIN only), built from every worker's card ----
+// Production only, like the cards: no incentive, and a box typed 18+6 counts as 24.
+
+const byNum = (a, b) => String(a).localeCompare(String(b), 'en', { numeric: true });
+const isMonth = (key) => /^\d{4}-\d{2}$/.test(key);
+
+// The office period: 15 days like pay ('2026-12-1', '2026-12-2') or a whole month ('2026-12').
+export function officeRange(key) {
+  if (isMonth(key)) return { from: key + '-01', to: lastDayOfMonth(key), halves: [key + '-1', key + '-2'] };
+  const r = periodRange(key);
+  return { from: r.from, to: r.to, halves: [key] };
+}
+
+export function shiftOffice(key, n) {
+  if (!isMonth(key)) return shiftPeriod(key, n);
+  let i = Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7)) - 1 + n;
+  return Math.floor(i / 12) + '-' + pad((i % 12) + 1);
+}
+
+// short: for the menu bar, 15 days without the year ("1–15 Dec").
+export function officeLabel(key, short = false) {
+  if (isMonth(key)) return MONTHS[Number(key.slice(5, 7)) - 1] + ' ' + key.slice(0, 4);
+  return short ? periodLabel(key).replace(/ \d{4}$/, '') : periodLabel(key);
+}
+
+// Every worker's card put together: { [date]: { [machine name]: { [cardId]: meters } } }
+export function officeDays(cards) {
+  const out = {};
+  for (const [cardId, c] of Object.entries(cards || {})) {
+    for (const [date, day] of Object.entries((c && c.days) || {})) {
+      for (const x of cardLines(day).m) {
+        const v = Number(x.v) || 0;
+        if (!v) continue;
+        const d = (out[date] = out[date] || {});
+        const cell = (d[x.n] = d[x.n] || {});
+        cell[cardId] = r2((cell[cardId] || 0) + v);
+      }
+    }
+  }
+  return out;
+}
+
+// Every machine name seen on the cards or in a group, in order.
+export function officeMachines(od, groups = []) {
+  const names = new Set();
+  for (const day of Object.values(od || {})) for (const n of Object.keys(day)) names.add(n);
+  for (const g of groups) for (const n of g.machines || []) names.add(n);
+  return [...names].sort(byNum);
+}
+
+function addUp(rows) {
+  const totals = {};
+  let grand = 0;
+  for (const r of rows) {
+    for (const [k, v] of Object.entries(r.per)) totals[k] = r2((totals[k] || 0) + v);
+    grand += r.total;
+  }
+  return { totals, grand: r2(grand) };
+}
+
+// One machine: dates down (up to today), the workers who ran it across (card ids, ordered by name).
+export function machineGrid(od, machine, from, to, today, names = {}) {
+  const seen = new Set();
+  const rows = datesIn(from, to < today ? to : today).map((date) => {
+    const per = { ...(((od || {})[date] || {})[machine] || {}) };
+    for (const k of Object.keys(per)) seen.add(k);
+    return { date, per, total: r2(Object.values(per).reduce((a, b) => a + b, 0)) };
+  });
+  const cols = [...seen].sort((a, b) => byNum(names[a] || a, names[b] || b));
+  return { cols, rows, ...addUp(rows) };
+}
+
+// A group of machines: dates down, its machines across, every worker's meters added up.
+export function groupGrid(od, machines, from, to, today) {
+  const rows = datesIn(from, to < today ? to : today).map((date) => {
+    const per = {};
+    let total = 0;
+    for (const m of machines) {
+      const v = r2(Object.values((((od || {})[date] || {})[m]) || {}).reduce((a, b) => a + b, 0));
+      if (v) {
+        per[m] = v;
+        total += v;
+      }
+    }
+    return { date, per, total: r2(total) };
+  });
+  return { cols: [...machines], rows, ...addUp(rows) };
+}
+
+// All machines added up for each day, for the daily chart.
+export function dailyTotals(od, from, to, today) {
+  const rows = datesIn(from, to < today ? to : today).map((date) => {
+    let total = 0;
+    for (const cell of Object.values((od || {})[date] || {})) for (const v of Object.values(cell)) total += v;
+    return { date, total: r2(total) };
+  });
+  const grand = r2(rows.reduce((a, r) => a + r.total, 0));
+  const worked = rows.filter((r) => r.total > 0).length;
+  return { rows, grand, max: rows.reduce((a, r) => Math.max(a, r.total), 0), average: worked ? r2(grand / worked) : 0, worked };
+}
+
+// The machine groups as the office page needs them: machine names, not ids.
+export function officeGroups(machineGroups, machinesById) {
+  return (machineGroups || [])
+    .filter((g) => g && g.name)
+    .map((g) => ({
+      name: g.name,
+      machines: (g.machineIds || []).map((id) => machinesById[id] && machinesById[id].name).filter(Boolean).sort(byNum),
+    }));
+}
+
 async function sha256hex(text) {
   const bytes = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest('SHA-256', bytes);

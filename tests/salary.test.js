@@ -5,6 +5,7 @@ import {
   lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
   cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals, officeGroups,
 } from '../src/lib/salary.js';
 import { after } from 'node:test';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -422,4 +423,94 @@ test('master PIN in the store: set, change, new workers join the list, remove', 
   const words = col.log.map(describeSalaryLog).join(' | ');
   assert.ok(words.includes('set the office master PIN') && words.includes('changed the office master PIN') && words.includes('removed the office master PIN'));
   assert.ok(!words.includes('482915') && !words.includes('730264')); // the PIN never goes into the history
+});
+
+test('office views: every card put together by machine, group and day', () => {
+  const cards = {
+    cMitu: { name: 'Mitu', days: { '2026-12-01': { m: [{ n: 'M1', v: 24 }, { n: 'M2', v: 20 }], att: null }, '2026-12-02': { m: [{ n: 'M1', v: 18 }], att: null } } },
+    cAman: { name: 'Aman', days: { '2026-12-01': { m: [{ n: 'M1', v: 21 }], att: null }, '2026-12-16': { m: [{ n: 'M3', v: 30 }], att: null } } },
+    cOld: { name: 'Ravi', days: { '2026-12-02': { m: [['M2', 15, '10+5']], inc: ['M9', 6, 'beam'], att: null } } }, // older shape
+    cStaff: { name: 'Suresh', days: { '2026-12-01': { m: [], att: 'P' } } },
+  };
+  const od = officeDays(cards);
+  assert.deepEqual(od['2026-12-01'], { M1: { cMitu: 24, cAman: 21 }, M2: { cMitu: 20 } });
+  assert.deepEqual(od['2026-12-02'], { M1: { cMitu: 18 }, M2: { cOld: 15 } }); // no incentive (M9)
+  const groups = [{ name: 'Line 1', machines: ['M1', 'M2', 'M4'] }];
+  assert.deepEqual(officeMachines(od, groups), ['M1', 'M2', 'M3', 'M4']);
+
+  const names = { cMitu: 'Mitu', cAman: 'Aman', cOld: 'Ravi' };
+  const mg = machineGrid(od, 'M1', '2026-12-01', '2026-12-15', '2026-12-03', names);
+  assert.deepEqual(mg.cols, ['cAman', 'cMitu']); // by name
+  assert.deepEqual(mg.rows.map((r) => r.total), [45, 18, 0]);
+  assert.deepEqual(mg.totals, { cMitu: 42, cAman: 21 });
+  assert.equal(mg.grand, 63);
+
+  const gg = groupGrid(od, groups[0].machines, '2026-12-01', '2026-12-15', '2026-12-03');
+  assert.deepEqual(gg.cols, ['M1', 'M2', 'M4']);
+  assert.deepEqual(gg.rows[0], { date: '2026-12-01', per: { M1: 45, M2: 20 }, total: 65 });
+  assert.deepEqual(gg.totals, { M1: 63, M2: 35 });
+  assert.equal(gg.grand, 98);
+
+  const month = officeRange('2026-12');
+  const dt = dailyTotals(od, month.from, month.to, '2026-12-20');
+  assert.equal(dt.rows.length, 20);
+  assert.deepEqual(dt.rows.slice(0, 2).map((r) => r.total), [65, 33]);
+  assert.equal(dt.rows[15].total, 30);
+  assert.equal(dt.grand, 128);
+  assert.equal(dt.max, 65);
+  assert.equal(dt.worked, 3);
+  assert.equal(dt.average, 42.67);
+
+  assert.deepEqual(officeRange('2026-12-2'), { from: '2026-12-16', to: '2026-12-31', halves: ['2026-12-2'] });
+  assert.deepEqual(month.halves, ['2026-12-1', '2026-12-2']);
+  assert.equal(shiftOffice('2026-12', 1), '2027-01');
+  assert.equal(shiftOffice('2026-12-1', -1), '2026-11-2');
+  assert.equal(officeLabel('2026-12'), 'Dec 2026');
+  assert.equal(officeLabel('2026-12-2', true), '16–31 Dec');
+
+  const machinesById = { a: { name: 'M2' }, b: { name: 'M10' }, c: { name: 'M1' } };
+  assert.deepEqual(officeGroups([{ id: 'g1', name: 'Line 1', machineIds: ['b', 'a', 'c', 'gone'] }, { id: 'g2', name: '' }], machinesById), [
+    { name: 'Line 1', machines: ['M1', 'M2', 'M10'] },
+  ]);
+});
+
+test('machine groups: saved in the settings, copied by name to the office list, kept when workers change', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  let cfg = null;
+  s.watchDoc([], (st) => (cfg = st.data));
+  const col = {};
+  for (const c of ['workers', 'workerPay', 'machines', 'cards', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  const byIdOf = (items) => Object.fromEntries(items.map((x) => [x.id, x]));
+  await s.saveMachine({ name: 'M1', designs: [] }, 'Gaurav', true);
+  await s.saveMachine({ name: 'M2', designs: [] }, 'Gaurav', true);
+  const [m1, m2] = [...col.machines].sort((a, b) => a.name.localeCompare(b.name));
+  const groups = [{ id: 'g1', name: 'Line 1', machineIds: [m2.id, m1.id] }];
+  await s.saveMachineGroups(groups, 'Gaurav', 'added machine group Line 1 (M1, M2)');
+  assert.deepEqual(cfg.machineGroups, groups);
+  assert.ok(col.log.some((l) => describeSalaryLog(l) === 'Gaurav added machine group Line 1 (M1, M2)'));
+
+  await s.saveWorker({ worker: { name: 'Mitu', kind: 'meter' }, pay: { amount: 0, pin: '5521' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const og = officeGroups(cfg.machineGroups, byIdOf(col.machines));
+  const listId = await s.setMasterPin({ pin: '482915', old: null, index: cardIndex(col.workers, byIdOf(col.workerPay)), groups: og }, 'Gaurav');
+  const list = () => col.cards.find((c) => c.id === listId);
+  assert.deepEqual(list().groups, [{ name: 'Line 1', machines: ['M1', 'M2'] }]);
+  const master = () => byIdOf(col.workerPay)._master;
+  assert.equal(master().groupsSig, JSON.stringify(og));
+
+  // A worker saved later keeps the groups in the office list
+  await s.saveWorker({
+    worker: { name: 'Aman', kind: 'meter' }, pay: { amount: 0, pin: '6632' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [],
+    office: { id: listId, others: cardIndex(col.workers, byIdOf(col.workerPay)) },
+  });
+  assert.deepEqual(list().workers.map((w) => w.name), ['Aman', 'Mitu']);
+  assert.deepEqual(list().groups, [{ name: 'Line 1', machines: ['M1', 'M2'] }]);
+
+  // Renaming a group: the owner's app copies the new names across
+  const renamed = officeGroups([{ id: 'g1', name: 'Front line', machineIds: [m1.id] }], byIdOf(col.machines));
+  await s.syncOfficeGroups(master(), renamed);
+  assert.deepEqual(list().groups, [{ name: 'Front line', machines: ['M1'] }]);
+  assert.equal(master().groupsSig, JSON.stringify(renamed));
+  assert.equal(master().pin, '482915'); // the PIN stays
 });

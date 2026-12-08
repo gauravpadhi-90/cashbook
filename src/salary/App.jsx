@@ -3,6 +3,7 @@ import { sal } from './store.js';
 import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
+import { officeGroups } from '../lib/salary.js';
 import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
 import { UpadView } from './Upad.jsx';
@@ -96,6 +97,15 @@ function Main({ user }) {
     const stale = designs.items.some((d) => !saved[d.id] || saved[d.id].name !== d.name || saved[d.id].active !== (d.active !== false));
     if (stale) sal.syncDesignNames(designs.items).catch(() => {});
   }, [owner, designs, config]);
+
+  // The office view of the job card page shows machine groups by name: keep its copy up to date.
+  useEffect(() => {
+    if (!owner || !workerPay.ready || !machines.ready) return;
+    const master = data.workerPay._master;
+    if (!master || !master.listId) return;
+    const groups = officeGroups(config.machineGroups, data.machines);
+    if (master.groupsSig !== JSON.stringify(groups)) sal.syncOfficeGroups(master, groups).catch(() => {});
+  }, [owner, data]);
 
   const pickName = (n) => {
     storeName(n);

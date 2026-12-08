@@ -99,7 +99,7 @@ export function makeSalaryStore(backend) {
       if (office && office.id) {
         const me = { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId, payId };
         const list = sortByName((office.others || []).filter((x) => x.cardId !== cardId).concat(me));
-        writes.push({ path: S('cards', office.id), mode: 'set', data: { office: true, workers: list } });
+        writes.push({ path: S('cards', office.id), mode: 'merge', data: { office: true, workers: list } }); // keeps the groups
       }
       writes.push(log({ action: old ? 'worker-edit' : 'worker-add', name: worker.name, kind: worker.kind, by }));
       await backend.commit(writes);
@@ -204,11 +204,12 @@ export function makeSalaryStore(backend) {
 
     // The office's master PIN: kept with the pay settings (owner only); the list of every worker's
     // card is stored where only that PIN finds it. The PIN itself never goes into the history.
-    async setMasterPin({ pin, old, index }, by) {
+    async setMasterPin({ pin, old, index, groups }, by) {
       const id = await masterId(pin);
+      const g = groups || [];
       const writes = [
-        { path: S('workerPay', '_master'), mode: 'set', data: { pin, listId: id } },
-        { path: S('cards', id), mode: 'set', data: { office: true, workers: index || [] } },
+        { path: S('workerPay', '_master'), mode: 'set', data: { pin, listId: id, groupsSig: JSON.stringify(g) } },
+        { path: S('cards', id), mode: 'set', data: { office: true, workers: index || [], groups: g } },
       ];
       if (old && old.listId && old.listId !== id) writes.push({ path: S('cards', old.listId), mode: 'delete' });
       writes.push(log({ action: old ? 'master-change' : 'master-set', by }));
@@ -221,6 +222,20 @@ export function makeSalaryStore(backend) {
       if (old && old.listId) writes.push({ path: S('cards', old.listId), mode: 'delete' });
       writes.push(log({ action: 'master-remove', by }));
       return backend.commit(writes);
+    },
+
+    // Machine groups for the office views of the job card page, kept in the salary settings:
+    // [{ id, name, machineIds }]. change: a line for the history ("added group Line 1 (M1, M2)").
+    saveMachineGroups(groups, by, change) {
+      return backend.commit([{ path: S(), mode: 'merge', data: { machineGroups: groups } }, log({ action: 'groups', change, by })]);
+    },
+
+    // The office list gets the groups by machine name. groupsSig remembers what was written last.
+    syncOfficeGroups(master, groups) {
+      return backend.commit([
+        { path: S('cards', master.listId), mode: 'merge', data: { groups } },
+        { path: S('workerPay', '_master'), mode: 'merge', data: { groupsSig: JSON.stringify(groups) } },
+      ]);
     },
 
     // Finalises one worker's pay for a period. Cash pays also go into the jacquard cashbook.
@@ -350,6 +365,8 @@ export function describeSalaryLog(it) {
       return who + ' changed machine ' + it.name;
     case 'machine-design':
       return who + ' put design ' + it.design + ' on ' + it.name + ' from ' + it.from;
+    case 'groups':
+      return who + ' ' + (it.change || 'changed the machine groups');
     case 'master-set':
       return who + ' set the office master PIN';
     case 'master-change':

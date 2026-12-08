@@ -2,13 +2,16 @@ import { useEffect, useState } from 'preact/hooks';
 import { backend } from '../store/index.js';
 import {
   cardIds, masterId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals,
 } from '../lib/salary.js';
-import { todayIST, ddmm } from '../lib/dates.js';
+import { todayIST, ddmm, shortDate } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
+import { Menu, MenuItem } from '../app/ui.jsx';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
-// The office taps Office and types the 6-digit master PIN to open anyone's card.
+// The office taps Office and types the 6-digit master PIN: four views of every card put together
+// (workers, machines, machine groups, daily total with a chart), for 15 days or a whole month.
 
 const PIN_KEY = 'jobcard-pin';
 const MASTER_KEY = 'jobcard-master';
@@ -16,6 +19,7 @@ const S = (...r) => ['salary', 'jacquard', ...r];
 const ATT = { P: 'Present', H: 'Half day', A: 'Absent' };
 const r2 = (n) => Math.round(n * 100) / 100;
 const m2 = (v) => (v ? String(r2(v)) : '');
+const dayNo = (date) => Number(date.slice(8));
 
 const keep = {
   get(k) {
@@ -40,6 +44,16 @@ const keep = {
     }
   },
 };
+
+function useDoc(path) {
+  const key = path ? path.join('/') : '';
+  const [st, setSt] = useState({ ready: false, data: null });
+  useEffect(() => {
+    setSt({ ready: false, data: null });
+    return path ? backend.watchDoc(path, setSt) : undefined;
+  }, [key]);
+  return st;
+}
 
 function PinPad({ digits, title, hint, error, onDone, switchLabel, onSwitch }) {
   const [typed, setTyped] = useState('');
@@ -71,38 +85,125 @@ function PinPad({ digits, title, hint, error, onDone, switchLabel, onSwitch }) {
   );
 }
 
-// One worker's card: the 15 days as a grid, his totals, and his total pay once paid.
-function CardView({ ids, onBack, onLeave, leaveLabel, onMissing }) {
-  const [card, setCard] = useState({ ready: false, data: null });
-  const [pay, setPay] = useState({ ready: false, data: null });
+// ---- One worker's card (his own page, and the office's Workers view) ----
+
+function PayLines({ pay, halves }) {
+  const periods = (pay && pay.periods) || {};
+  const many = halves.length > 1;
+  return (
+    <div class="cardpay">
+      {halves.map((h) => {
+        const p = periods[h];
+        const label = many ? periodLabel(h) : 'Earned for these days';
+        return p ? (
+          <div key={h}>
+            <div class="row"><span class="grow">{label}</span><b>{rupees(p.gross)}</b></div>
+            <div class="small muted">Paid on {ddmm(p.paidOn)}</div>
+          </div>
+        ) : (
+          <div class="small muted" key={h}>{many ? label + ': not finalised yet.' : 'Pay for these days is not finalised yet.'}</div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Dates down, columns across, a total for each day and each column.
+function Grid({ cols, head, rows, totals, grand, today, totalLabel = 'Total' }) {
+  return (
+    <div class="jgridwrap">
+      <table class="jgrid">
+        <thead>
+          <tr>
+            <th class="dcol">Date</th>
+            {cols.map((k) => <th key={k}>{head(k)}</th>)}
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.date} class={r.date === today ? 'today' : ''}>
+              <td class="dcol">{dayNo(r.date)}</td>
+              {cols.map((k) => <td key={k}>{m2(r.per[k])}</td>)}
+              <td class="rtot">{m2(r.total)}</td>
+            </tr>
+          ))}
+          <tr class="tot">
+            <td class="dcol">{totalLabel}</td>
+            {cols.map((k) => <td key={k}>{m2(totals[k])}</td>)}
+            <td>{m2(grand)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CardBody({ c, pay, from, to, halves, today }) {
+  const t = cardTotals(c.days, from, to);
+  const g = cardGrid(c.days, from, to, today);
+  const meterKind = c.kind === 'meter';
+  const worked = g.rows.filter((r) => r.total > 0).length;
+  return (
+    <>
+      <div class="card">
+        <div class="grid2">
+          {meterKind ? (
+            <>
+              <div><div class="k">Meters</div><div class="v">{t.meters}</div></div>
+              <div><div class="k">Days worked</div><div class="v">{worked}</div></div>
+            </>
+          ) : (
+            <>
+              <div><div class="k">Present</div><div class="v">{t.present + t.half / 2} days</div></div>
+              <div><div class="k">Absent</div><div class="v">{t.absent + t.half / 2} days</div></div>
+            </>
+          )}
+        </div>
+        <PayLines pay={pay} halves={halves} />
+      </div>
+      <div class="card jcard">
+        {meterKind ? (
+          g.machines.length ? (
+            <Grid cols={g.machines} head={(n) => n} rows={g.rows} totals={g.totals} grand={g.grand} today={today} />
+          ) : (
+            <div class="empty">Nothing entered for these days yet.</div>
+          )
+        ) : (
+          <table class="jgrid">
+            <thead>
+              <tr><th class="dcol">Date</th><th>Attendance</th></tr>
+            </thead>
+            <tbody>
+              {g.rows.map((r) => (
+                <tr key={r.date} class={r.date === today ? 'today' : ''}>
+                  <td class="dcol">{dayNo(r.date)}</td>
+                  <td class={r.att ? 'at' + r.att : ''}>{ATT[r.att] || ''}</td>
+                </tr>
+              ))}
+              <tr class="tot">
+                <td class="dcol">Total</td>
+                <td>{t.present} P · {t.half} H · {t.absent} A</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}
+
+function WorkerCard({ ids, onLeave, onMissing }) {
+  const card = useDoc(S('cards', ids.cardId));
+  const pay = useDoc(S('cardPay', ids.payId));
   const today = todayIST();
   const [period, setPeriod] = useState(periodOf(today));
-
-  useEffect(() => {
-    setCard({ ready: false, data: null });
-    setPay({ ready: false, data: null });
-    const a = backend.watchDoc(S('cards', ids.cardId), setCard);
-    const b = backend.watchDoc(S('cardPay', ids.payId), setPay);
-    return () => {
-      a();
-      b();
-    };
-  }, [ids.cardId, ids.payId]);
-
   useEffect(() => {
     if (card.ready && !card.data && onMissing) onMissing(card.error);
   }, [card]);
-
   if (!card.ready || !card.data) return <div class="center muted" style="text-align:center">Opening the job card…</div>;
-
   const c = card.data;
   const { from, to } = periodRange(period);
-  const t = cardTotals(c.days, from, to);
-  const g = cardGrid(c.days, from, to, today);
-  const p = pay.data && pay.data.periods ? pay.data.periods[period] : null;
-  const meterKind = c.kind === 'meter';
-  const worked = g.rows.filter((r) => r.total > 0).length;
-
   return (
     <div class="shell" style="padding-bottom:24px">
       <div class="sb-shim" />
@@ -112,117 +213,294 @@ function CardView({ ids, onBack, onLeave, leaveLabel, onMissing }) {
       </div>
       <div class="page">
         <div class="menubar">
-          {onBack && <button class="menu-btn" onClick={onBack} aria-label="All workers">‹ All</button>}
           <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
           <div class="menu-date">{periodLabel(period)}</div>
           <button class="menu-btn" disabled={period >= periodOf(today)} onClick={() => setPeriod(shiftPeriod(period, 1))} aria-label="Next 15 days">›</button>
         </div>
-
-        <div class="card">
-          <div class="grid2">
-            {meterKind ? (
-              <>
-                <div><div class="k">Meters</div><div class="v">{t.meters}</div></div>
-                <div><div class="k">Days worked</div><div class="v">{worked}</div></div>
-              </>
-            ) : (
-              <>
-                <div><div class="k">Present</div><div class="v">{t.present + t.half / 2} days</div></div>
-                <div><div class="k">Absent</div><div class="v">{t.absent + t.half / 2} days</div></div>
-              </>
-            )}
-          </div>
-          <div class="cardpay">
-            {p ? (
-              <>
-                <div class="row"><span class="grow">Earned for these days</span><b>{rupees(p.gross)}</b></div>
-                <div class="small muted">Paid on {ddmm(p.paidOn)}</div>
-              </>
-            ) : (
-              <div class="small muted">Pay for these days is not finalised yet.</div>
-            )}
-          </div>
-        </div>
-
-        <div class="card jcard">
-          {meterKind ? (
-            g.machines.length ? (
-              <div class="jgridwrap">
-                <table class="jgrid">
-                  <thead>
-                    <tr>
-                      <th class="dcol">Date</th>
-                      {g.machines.map((n) => <th key={n}>{n}</th>)}
-                      <th>Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.rows.map((r) => (
-                      <tr key={r.date} class={r.date === today ? 'today' : ''}>
-                        <td class="dcol">{Number(r.date.slice(8))}</td>
-                        {g.machines.map((n) => <td key={n}>{m2(r.per[n])}</td>)}
-                        <td class="rtot">{m2(r.total)}</td>
-                      </tr>
-                    ))}
-                    <tr class="tot">
-                      <td class="dcol">Total</td>
-                      {g.machines.map((n) => <td key={n}>{m2(g.totals[n])}</td>)}
-                      <td>{m2(g.grand)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div class="empty">Nothing entered for these days yet.</div>
-            )
-          ) : (
-            <table class="jgrid">
-              <thead>
-                <tr><th class="dcol">Date</th><th>Attendance</th></tr>
-              </thead>
-              <tbody>
-                {g.rows.map((r) => (
-                  <tr key={r.date} class={r.date === today ? 'today' : ''}>
-                    <td class="dcol">{Number(r.date.slice(8))}</td>
-                    <td class={r.att ? 'at' + r.att : ''}>{ATT[r.att] || ''}</td>
-                  </tr>
-                ))}
-                <tr class="tot">
-                  <td class="dcol">Total</td>
-                  <td>{t.present} P · {t.half} H · {t.absent} A</td>
-                </tr>
-              </tbody>
-            </table>
-          )}
-        </div>
-        <button class="btn alt" onClick={onLeave}>{leaveLabel}</button>
+        <CardBody c={c} pay={pay.data} from={from} to={to} halves={[period]} today={today} />
+        <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
       </div>
     </div>
   );
 }
 
-// The office: every worker with a job card, to open anyone's card.
-function OfficeList({ workers, onOpen, onLock }) {
-  const list = [...workers].sort((a, b) =>
-    a.active === b.active ? String(a.name).localeCompare(String(b.name), 'en', { numeric: true }) : a.active ? -1 : 1,
-  );
+// ---- The daily chart: meters woven each day by all machines (one series, so no legend) ----
+
+const BAR = '#a3324f'; // jacquard maroon one step lighter than the theme, checked for contrast on white
+const BAR_ON = '#7b1e3a'; // the bar picked
+
+function niceTop(max) {
+  if (max <= 0) return 10;
+  const p = Math.pow(10, Math.floor(Math.log10(max)));
+  for (const s of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (s * p >= max) return s * p;
+  return 10 * p;
+}
+
+function DailyChart({ rows, max, picked, onPick, today }) {
+  const W = 340;
+  const H = 190;
+  const left = 34;
+  const right = 6;
+  const top = 18;
+  const bottom = 22;
+  const plotW = W - left - right;
+  const plotH = H - top - bottom;
+  const yTop = niceTop(max);
+  const ticks = [0, yTop / 2, yTop];
+  const band = plotW / Math.max(1, rows.length);
+  const barW = Math.max(3, Math.min(24, band - 2));
+  const y = (v) => top + plotH - (v / yTop) * plotH;
+  const many = rows.length > 16;
+  const showDay = (i, d) => !many || d === 1 || d % 5 === 0 || i === rows.length - 1;
+  const maxRow = rows.reduce((a, r) => (r.total > (a ? a.total : 0) ? r : a), null);
+  const fmt = (v) => (v >= 10000 ? r2(v / 1000) + 'K' : String(r2(v)));
+  // 4px rounded top, square at the baseline
+  const bar = (x, v) => {
+    const h = y(0) - y(v);
+    if (h <= 0) return '';
+    const rr = Math.min(4, h, barW / 2);
+    const yt = y(v);
+    return `M${x},${y(0)}V${yt + rr}Q${x},${yt} ${x + rr},${yt}H${x + barW - rr}Q${x + barW},${yt} ${x + barW},${yt + rr}V${y(0)}Z`;
+  };
   return (
-    <div class="shell" style="padding-bottom:24px">
-      <div class="sb-shim" />
-      <div class="top">
-        <div class="apptitle">Job cards</div>
-        <div class="top-sub"><span>Office · every worker</span><span>Jacquard Saree</span></div>
-      </div>
-      <div class="page">
+    <svg
+      class="dchart"
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label={'Meters woven each day' + (maxRow ? ', highest ' + fmt(maxRow.total) + ' m on day ' + dayNo(maxRow.date) : '')}
+    >
+      {ticks.map((t) => (
+        <g key={t}>
+          <line x1={left} x2={W - right} y1={y(t)} y2={y(t)} class="dgrid" />
+          <text x={left - 6} y={y(t) + 4} class="dtick" text-anchor="end">{fmt(t)}</text>
+        </g>
+      ))}
+      {rows.map((r, i) => {
+        const x = left + i * band + (band - barW) / 2;
+        return (
+          <g key={r.date}>
+            {r.total > 0 && <path d={bar(x, r.total)} fill={picked === r.date ? BAR_ON : BAR} />}
+            {showDay(i, dayNo(r.date)) && (
+              <text x={x + barW / 2} y={H - 6} class={'dtick' + (r.date === today ? ' dtoday' : '')} text-anchor="middle">{dayNo(r.date)}</text>
+            )}
+          </g>
+        );
+      })}
+      {maxRow && maxRow.total > 0 && (
+        <text x={left + rows.indexOf(maxRow) * band + band / 2} y={y(maxRow.total) - 5} class="dval" text-anchor="middle">{fmt(maxRow.total)}</text>
+      )}
+      {rows.map((r, i) => (
+        <rect
+          key={'hit' + r.date}
+          class="dhit"
+          x={left + i * band}
+          y={top}
+          width={band}
+          height={plotH + bottom}
+          onClick={() => onPick(r.date)}
+          onMouseEnter={() => onPick(r.date)}
+        >
+          <title>{shortDate(r.date) + ': ' + (r.total ? fmt(r.total) + ' m' : 'nothing')}</title>
+        </rect>
+      ))}
+    </svg>
+  );
+}
+
+// ---- The office: every card put together ----
+
+const VIEWS = { workers: 'Workers', machines: 'Machines', groups: 'Machine groups', daily: 'Daily total' };
+
+function Office({ list, onLock }) {
+  const today = todayIST();
+  const workers = list.workers || [];
+  const groups = list.groups || [];
+  const [view, setView] = useState('workers');
+  const [key, setKey] = useState(periodOf(today));
+  const [openId, setOpenId] = useState('');
+  const [worker, setWorker] = useState(null);
+  const [machine, setMachine] = useState('');
+  const [group, setGroup] = useState('');
+  const [picked, setPicked] = useState('');
+  const [cards, setCards] = useState({});
+
+  // Every worker's card, kept live.
+  const cardKey = workers.map((w) => w.cardId).join(',');
+  useEffect(() => {
+    setCards({});
+    const offs = workers.map((w) =>
+      backend.watchDoc(S('cards', w.cardId), (st) => {
+        if (st.ready) setCards((all) => ({ ...all, [w.cardId]: st.data }));
+      }),
+    );
+    return () => offs.forEach((off) => off());
+  }, [cardKey]);
+  const pay = useDoc(worker ? S('cardPay', worker.payId) : null);
+
+  const month = /^\d{4}-\d{2}$/.test(key);
+  const { from, to, halves } = officeRange(key);
+  const nowKey = month ? today.slice(0, 7) : periodOf(today);
+  const names = {};
+  for (const w of workers) names[w.cardId] = w.name;
+  const od = officeDays(cards);
+  const machines = officeMachines(od, groups);
+  const m = machines.includes(machine) ? machine : machines[0] || '';
+  const grp = groups.find((g) => g.name === group) || groups[0] || null;
+  const loaded = Object.keys(cards).length;
+
+  const setKind = (toMonth) => {
+    if (toMonth === month) return;
+    if (toMonth) setKey(key.slice(0, 7));
+    else setKey(key === today.slice(0, 7) ? periodOf(today) : key + '-1');
+  };
+
+  let body;
+  if (view === 'workers') {
+    if (worker) {
+      const c = cards[worker.cardId];
+      body = (
+        <>
+          <button class="linkbtn" style="margin:0 0 8px" onClick={() => setWorker(null)}>‹ All workers</button>
+          <h3 class="h3" style="margin:0 0 8px">{worker.name} <span class="small muted">· {KINDS[worker.kind] || ''}</span></h3>
+          {c ? <CardBody c={c} pay={pay.data} from={from} to={to} halves={halves} today={today} /> : <div class="card empty">Opening the job card…</div>}
+        </>
+      );
+    } else {
+      const sorted = [...workers].sort((a, b) =>
+        a.active === b.active ? String(a.name).localeCompare(String(b.name), 'en', { numeric: true }) : a.active ? -1 : 1,
+      );
+      body = (
         <div class="card">
-          {!list.length && <div class="empty">No workers yet.</div>}
-          {list.map((w) => (
-            <button class="linkrow" key={w.cardId} onClick={() => onOpen(w)}>
+          {!sorted.length && <div class="empty">No workers yet.</div>}
+          {sorted.map((w) => (
+            <button class="linkrow" key={w.cardId} onClick={() => setWorker(w)}>
               {w.name}{w.active ? '' : ' (left)'}
               <span>{KINDS[w.kind] || ''} ›</span>
             </button>
           ))}
         </div>
+      );
+    }
+  } else if (view === 'machines') {
+    const g = m ? machineGrid(od, m, from, to, today, names) : null;
+    body = (
+      <>
+        {machines.length > 0 && (
+          <label class="f">
+            Machine
+            <select value={m} onChange={(e) => setMachine(e.target.value)}>
+              {machines.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+        )}
+        <div class="card jcard">
+          {!m ? (
+            <div class="empty">Nothing entered yet.</div>
+          ) : g.cols.length ? (
+            <Grid cols={g.cols} head={(k) => names[k] || '?'} rows={g.rows} totals={g.totals} grand={g.grand} today={today} />
+          ) : (
+            <div class="empty">Nothing entered on {m} in these days.</div>
+          )}
+        </div>
+      </>
+    );
+  } else if (view === 'groups') {
+    if (!grp) {
+      body = <div class="card empty">No machine groups yet. Make them in the salary app: More › Machines and their designs › Machine groups.</div>;
+    } else {
+      const g = groupGrid(od, grp.machines, from, to, today);
+      body = (
+        <>
+          <label class="f">
+            Group
+            <select value={grp.name} onChange={(e) => setGroup(e.target.value)}>
+              {groups.map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
+            </select>
+          </label>
+          <div class="card jcard">
+            {grp.machines.length ? (
+              <Grid cols={g.cols} head={(n) => n} rows={g.rows} totals={g.totals} grand={g.grand} today={today} totalLabel="Group" />
+            ) : (
+              <div class="empty">This group has no machines.</div>
+            )}
+          </div>
+        </>
+      );
+    }
+  } else {
+    const d = dailyTotals(od, from, to, today);
+    const pick = d.rows.find((r) => r.date === picked) || d.rows.find((r) => r.date === today) || d.rows[d.rows.length - 1];
+    body = (
+      <>
+        <div class="card">
+          <div class="grid2">
+            <div><div class="k">Total</div><div class="v">{m2(d.grand) || 0} m</div></div>
+            <div><div class="k">Average a day worked</div><div class="v">{m2(d.average) || 0} m</div></div>
+          </div>
+        </div>
+        <div class="card dcard">
+          <div class="dhead">
+            <b>Meters woven each day</b>
+            {pick && <span class="muted">{shortDate(pick.date)}: <b class="dpick">{m2(pick.total) || 0} m</b></span>}
+          </div>
+          {d.rows.length ? (
+            <DailyChart rows={d.rows} max={d.max} picked={pick && pick.date} onPick={setPicked} today={today} />
+          ) : (
+            <div class="empty">No days yet.</div>
+          )}
+        </div>
+        <div class="card jcard">
+          <table class="jgrid">
+            <thead>
+              <tr><th class="dcol">Date</th><th>Meters</th></tr>
+            </thead>
+            <tbody>
+              {d.rows.map((r) => (
+                <tr key={r.date} class={(r.date === today ? 'today' : '') + (pick && r.date === pick.date ? ' picked' : '')} onClick={() => setPicked(r.date)}>
+                  <td class="dcol">{dayNo(r.date)}</td>
+                  <td class="rtot">{m2(r.total)}</td>
+                </tr>
+              ))}
+              <tr class="tot">
+                <td class="dcol">Total</td>
+                <td>{m2(d.grand)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div class="shell" style="padding-bottom:24px">
+      <div class="sb-shim" />
+      <div class="top">
+        <div class="apptitle">Job cards</div>
+        <div class="top-sub"><span>Office · {workers.length} workers</span><span>Jacquard Saree</span></div>
+      </div>
+      <div class="page">
+        <div class="menubar">
+          <Menu id="view" openId={openId} setOpenId={setOpenId} label={VIEWS[view]} ariaLabel="View">
+            {Object.entries(VIEWS).map(([k, label]) => (
+              <MenuItem key={k} checked={view === k} onSelect={() => setView(k)}>{label}</MenuItem>
+            ))}
+          </Menu>
+          <span class="grow" />
+          <button class="menu-btn" onClick={() => setKey(shiftOffice(key, -1))} aria-label={month ? 'Previous month' : 'Previous 15 days'}>‹</button>
+          <Menu id="period" openId={openId} setOpenId={setOpenId} label={officeLabel(key, true)} align="right" ariaLabel="Period">
+            <MenuItem checked={!month} onSelect={() => setKind(false)}>15 days</MenuItem>
+            <MenuItem checked={month} onSelect={() => setKind(true)}>Whole month</MenuItem>
+          </Menu>
+          <button class="menu-btn" disabled={key >= nowKey} onClick={() => setKey(shiftOffice(key, 1))} aria-label={month ? 'Next month' : 'Next 15 days'}>›</button>
+        </div>
+        {loaded < workers.length && view !== 'workers' && (
+          <div class="small muted" style="margin:0 0 8px">Opening the cards ({loaded} of {workers.length})…</div>
+        )}
+        {body}
+        {!(view === 'workers' && !worker) && (
+          <p class="small muted" style="margin:4px 2px 14px">Production only: incentive meters are not counted, and a box typed 18+6 counts as 24.</p>
+        )}
         <button class="btn alt" onClick={onLock}>Lock: forget the master PIN on this phone</button>
       </div>
     </div>
@@ -235,9 +513,8 @@ export function CardApp() {
   const [ids, setIds] = useState(null);
   const [master, setMaster] = useState(() => keep.get(MASTER_KEY));
   const [officeId, setOfficeId] = useState(null);
-  const [office, setOffice] = useState({ ready: false, data: null });
-  const [open, setOpen] = useState(null);
   const [error, setError] = useState('');
+  const office = useDoc(officeId ? S('cards', officeId) : null);
 
   useEffect(() => {
     document.documentElement.dataset.unit = 'jacquard';
@@ -253,12 +530,6 @@ export function CardApp() {
     if (validMasterPin(master)) masterId(master).then(setOfficeId);
   }, [master]);
 
-  useEffect(() => {
-    if (!officeId) return undefined;
-    setOffice({ ready: false, data: null });
-    return backend.watchDoc(S('cards', officeId), setOffice);
-  }, [officeId]);
-
   const forgetPin = () => {
     keep.del(PIN_KEY);
     setPin('');
@@ -266,7 +537,6 @@ export function CardApp() {
   const lock = () => {
     keep.del(MASTER_KEY);
     setMaster('');
-    setOpen(null);
     setMode('worker');
   };
 
@@ -301,19 +571,7 @@ export function CardApp() {
       );
     }
     if (!office.ready || !(office.data && office.data.office)) return <div class="center muted" style="text-align:center">Opening the list…</div>;
-    if (open) {
-      return (
-        <CardView
-          key={open.cardId}
-          ids={open}
-          onBack={() => setOpen(null)}
-          leaveLabel="Back to every worker"
-          onLeave={() => setOpen(null)}
-          onMissing={() => setOpen(null)}
-        />
-      );
-    }
-    return <OfficeList workers={office.data.workers || []} onOpen={setOpen} onLock={lock} />;
+    return <Office list={office.data} onLock={lock} />;
   }
 
   if (!validPin(pin)) {
@@ -339,10 +597,9 @@ export function CardApp() {
   }
   if (!ids) return <div class="center muted" style="text-align:center">Opening your job card…</div>;
   return (
-    <CardView
+    <WorkerCard
       key={ids.cardId}
       ids={ids}
-      leaveLabel="Not you? Use another PIN"
       onLeave={forgetPin}
       onMissing={(err) => {
         setError(err ? 'Could not open the job card. Check the internet.' : 'Wrong PIN. Try again.');

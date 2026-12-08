@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sal } from './store.js';
-import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex } from '../lib/salary.js';
+import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { shortDate, stampIST } from '../lib/dates.js';
@@ -96,7 +96,7 @@ function MasterPinCard({ ctx }) {
     if (master && master.pin === pin) return setEdit(false);
     setBusy(true);
     try {
-      await sal.setMasterPin({ pin, old: master, index: cardIndex(data.workerList, data.workerPay) }, name);
+      await sal.setMasterPin({ pin, old: master, index: cardIndex(data.workerList, data.workerPay), groups: officeGroups((data.config || {}).machineGroups, data.machines) }, name);
       toast('Master PIN saved.');
       setEdit(false);
     } catch (e) {
@@ -281,6 +281,8 @@ function MachineForm({ ctx, machine, onClose }) {
 function MachinesSheet({ ctx, onClose }) {
   const { data, today } = ctx;
   const [form, setForm] = useState(null);
+  const [group, setGroup] = useState(null);
+  const groups = [...((data.config && data.config.machineGroups) || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true }));
   const list = sortByName(data.machineList);
   return (
     <Sheet title="Machines" onClose={onClose}>
@@ -300,7 +302,78 @@ function MachinesSheet({ ctx, onClose }) {
           );
         })}
       </div>
+      <h3 class="h3" style="margin-top:18px">Machine groups</h3>
+      <p class="small muted" style="margin:-4px 0 8px">For the office view of the job card page. For example Line 1 = M1 to M4.</p>
+      <div class="card">
+        {!groups.length && <div class="empty">No groups yet.</div>}
+        {groups.map((g) => (
+          <button class="entry" key={g.id} onClick={() => setGroup(g)}>
+            <div class="grow">
+              <div class="cat">{g.name}</div>
+              <div class="meta">{groupMachineNames(g, data.machines) || 'No machines'}</div>
+            </div>
+            <span class="muted">›</span>
+          </button>
+        ))}
+      </div>
+      <button class="btn alt" onClick={() => setGroup({})}>+ New group</button>
       {form && <MachineForm ctx={ctx} machine={form.machine && data.machines[form.machine.id]} onClose={() => setForm(null)} />}
+      {group && <GroupForm ctx={ctx} group={group} onClose={() => setGroup(null)} />}
+    </Sheet>
+  );
+}
+
+const groupMachineNames = (g, machines) =>
+  sortByName((g.machineIds || []).map((id) => machines[id]).filter(Boolean)).map((m) => m.name).join(', ');
+
+// One machine group: its name and the machines in it.
+function GroupForm({ ctx, group, onClose }) {
+  const { data, toast, name } = ctx;
+  const all = (data.config && data.config.machineGroups) || [];
+  const isNew = !group.id;
+  const [title, setTitle] = useState(group.name || '');
+  const [picked, setPicked] = useState(() => new Set(group.machineIds || []));
+  const [sure, setSure] = useState(false);
+  const list = sortByName(data.machineList.filter((m) => m.active !== false || picked.has(m.id)));
+  const toggle = (id) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+  function save() {
+    const n = title.trim();
+    if (!n) return toast('Give the group a name.');
+    if (!picked.size) return toast('Pick at least one machine.');
+    if (all.some((g) => g.id !== group.id && g.name.toLowerCase() === n.toLowerCase())) return toast('There is already a group with that name.');
+    const g = { id: group.id || 'g' + Date.now().toString(36), name: n, machineIds: [...picked] };
+    const next = isNew ? all.concat(g) : all.map((x) => (x.id === g.id ? g : x));
+    const change = (isNew ? 'added machine group ' : 'changed machine group ') + n + ' (' + groupMachineNames(g, data.machines) + ')';
+    run(sal.saveMachineGroups(next, name, change), toast, isNew ? 'Group added.' : 'Saved.');
+    onClose();
+  }
+  function remove() {
+    if (!sure) return setSure(true);
+    run(sal.saveMachineGroups(all.filter((x) => x.id !== group.id), name, 'removed machine group ' + group.name), toast, 'Group removed.');
+    onClose();
+  }
+  return (
+    <Sheet title={isNew ? 'New machine group' : group.name} onClose={onClose}>
+      <label class="f">
+        Name
+        <input value={title} placeholder="Line 1" onInput={(e) => setTitle(e.target.value)} />
+      </label>
+      <div class="small muted" style="margin:4px 0 8px">Machines in this group</div>
+      <div class="pickgrid">
+        {list.map((m) => (
+          <button key={m.id} class={picked.has(m.id) ? 'on' : ''} onClick={() => toggle(m.id)}>{m.name}</button>
+        ))}
+      </div>
+      {!list.length && <div class="empty">Add machines first.</div>}
+      <button class="btn" style="margin-top:14px" onClick={save}>Save</button>
+      {!isNew && (
+        <button class="btn alt" style="margin-top:8px" onClick={remove}>{sure ? 'Tap again to remove the group' : 'Remove group'}</button>
+      )}
     </Sheet>
   );
 }

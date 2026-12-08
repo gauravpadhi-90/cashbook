@@ -134,3 +134,17 @@ table.jgrid td.atP { color: var(--good); font-weight: 800; }
 table.jgrid td.atH { color: var(--warn); font-weight: 800; }
 table.jgrid td.atA { color: var(--bad); font-weight: 800; }
 .masterpin { font-size: 18px; letter-spacing: 2px; color: var(--primary); }
+.pickgrid button.on { border-color: var(--primary); background: var(--primary); color: #fff; }
+
+/* Office: daily chart (one series: no legend; values and labels in text colours, not the bar colour) */
+.dcard { padding: 12px 10px 6px; }
+.dhead { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 6px; font-size: 14px; }
+.dhead > b { flex: 1; }
+.dhead .dpick { color: var(--ink); }
+.dchart { display: block; width: 100%; height: auto; }
+.dchart .dgrid { stroke: var(--line); stroke-width: 1; }
+.dchart .dtick { font-size: 10px; fill: var(--muted); }
+.dchart .dtoday { fill: var(--ink); font-weight: 800; }
+.dchart .dval { font-size: 11px; font-weight: 800; fill: var(--ink); }
+.dchart .dhit { fill: transparent; cursor: pointer; }
+table.jgrid tr.picked td { background: #f3e2e8; }
