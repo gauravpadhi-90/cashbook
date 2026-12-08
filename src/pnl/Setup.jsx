@@ -363,7 +363,7 @@ function PowerSheet({ ctx, onClose }) {
   return (
     <Sheet title="Electricity" onClose={onClose}>
       <p class="small muted" style="margin-top:0">
-        Each day: (next morning's DGVCL reading − this morning's) × ₹{cur === null ? POWER_RATE : cur}, like your August Excel. The supervisor types the reading every morning in the Salary app › Sheet › Meter reading.
+        Each day: (next morning's DGVCL reading − this morning's) × ₹{cur === null ? POWER_RATE : cur}, like your August Excel. The supervisor types the reading every morning in the Meter tab of his Production app (the Salary app has the same tab).
       </p>
       <label class="f">₹ for each 1 the reading goes up
         <input type="number" inputMode="decimal" value={amount} onInput={(e) => setAmount(e.target.value)} />

@@ -37,17 +37,21 @@ function useRole(user) {
   return { role, config: cfg.data || {} };
 }
 
-const OWNER_TABS = [
-  { id: 'sheet', icon: '📒', label: 'Sheet' },
-  { id: 'pay', icon: '💰', label: 'Pay' },
-  { id: 'upad', icon: '💸', label: 'Upad' },
-  { id: 'more', icon: '⚙️', label: 'More' },
-];
-const SUPERVISOR_TABS = [OWNER_TABS[0], OWNER_TABS[3]];
+const TAB = {
+  sheet: { id: 'sheet', icon: '📒', label: 'Sheet' },
+  meter: { id: 'meter', icon: '⚡', label: 'Meter' },
+  pay: { id: 'pay', icon: '💰', label: 'Pay' },
+  upad: { id: 'upad', icon: '💸', label: 'Upad' },
+  more: { id: 'more', icon: '⚙️', label: 'More' },
+};
+const OWNER_TABS = [TAB.sheet, TAB.meter, TAB.pay, TAB.upad, TAB.more];
+// The supervisor (and the Production link, whoever signs in) sees nothing about money:
+// meters, incentive meters, attendance, designs and the meter reading only.
+const SUPERVISOR_TABS = [TAB.sheet, TAB.meter, TAB.more];
 
-function Main({ user }) {
+function Main({ user, production }) {
   const { role, config } = useRole(user);
-  const owner = role === 'owner';
+  const owner = role === 'owner' && !production;
   const on = role === 'owner' || role === 'supervisor';
   const workers = useCol('workers', on);
   const machines = useCol('machines', on);
@@ -117,7 +121,7 @@ function Main({ user }) {
     return (
       <div class="center">
         <h2 style="text-align:center">No access</h2>
-        <p class="muted" style="text-align:center">This login can't open the salary app. Ask the owner to add you as a supervisor.</p>
+        <p class="muted" style="text-align:center">This login can't open this app. Ask the owner to add you as a supervisor.</p>
         <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>
       </div>
     );
@@ -138,9 +142,10 @@ function Main({ user }) {
   const tabs = owner ? OWNER_TABS : SUPERVISOR_TABS;
 
   let body;
-  if (err) body = <div class="page"><div class="card">Can't open the salary data. The safety rules in Firebase may need the salary part ({String(err.error)}).</div></div>;
+  if (err) body = <div class="page"><div class="card">{owner ? "Can't open the salary data. The safety rules in Firebase may need the salary part" : "Can't open the data"} ({String(err.error)}).</div></div>;
   else if (!ready) body = <Loading />;
-  else if (tab === 'sheet') body = <SheetView ctx={ctx} />;
+  else if (tab === 'sheet') body = <SheetView key="sheet" ctx={ctx} />;
+  else if (tab === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
   else if (tab === 'pay' && owner) body = <PayView ctx={ctx} />;
   else if (tab === 'upad' && owner) body = <UpadView ctx={ctx} />;
   else body = <MoreView ctx={ctx} />;
@@ -148,11 +153,11 @@ function Main({ user }) {
   return (
     <div class="shell">
       <div class="sb-shim" />
-      <div class={'top' + (tab === 'sheet' ? ' gone' : '')}>
-        <div class="apptitle">Salary · Jacquard Saree</div>
+      <div class={'top' + (tab === 'sheet' || tab === 'meter' ? ' gone' : '')}>
+        <div class="apptitle">{owner ? 'Salary' : 'Production'} · Jacquard Saree</div>
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
-          <span>{sal.mode === 'local' ? 'Trial' : name}{role === 'supervisor' ? ' · supervisor' : ''}</span>
+          <span>{sal.mode === 'local' ? 'Trial' : name}{!owner && role === 'supervisor' ? ' · supervisor' : ''}</span>
         </div>
       </div>
       {body}
@@ -169,11 +174,13 @@ function Main({ user }) {
   );
 }
 
-export function App() {
+// production: the supervisor's own link (/production/), always without anything about money.
+export function App({ production = false }) {
   const [user, setUser] = useState(undefined);
   useEffect(() => sal.onAuth(setUser), []);
   if (user === undefined) return <Loading />;
   if (user === null) {
+    if (production) return <Login title="Production" icon="production/icon-192.png" />;
     return (
       <div>
         <Login />
@@ -181,5 +188,5 @@ export function App() {
       </div>
     );
   }
-  return <Main user={user} />;
+  return <Main user={user} production={production} />;
 }

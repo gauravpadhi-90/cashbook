@@ -494,12 +494,14 @@ export function MoreView({ ctx }) {
         </div>
       )}
 
+      {owner && (
       <div class="card">
         <h2>Workers' job card</h2>
         <p class="small muted" style="margin:-4px 0 8px">Every worker opens this one link and types his own 4-digit PIN to see his meters and pay.</p>
         <p class="small" style="word-break:break-all;margin:0 0 10px"><b>{link}</b></p>
         <button class="btn alt" onClick={shareLink}>Share the link</button>
       </div>
+      )}
 
       {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../pnl/">Open the P&L</a>}
       {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../">Open the cashbook</a>}

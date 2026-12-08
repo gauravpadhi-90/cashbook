@@ -9,7 +9,7 @@ function nice(e) {
   return 'Could not sign in.';
 }
 
-export function Login() {
+export function Login({ title = 'Cashbook', icon = 'icon-192.png' } = {}) {
   const [email, setEmail] = useState('');
   const [pass, setPass] = useState('');
   const [err, setErr] = useState('');
@@ -29,8 +29,8 @@ export function Login() {
 
   return (
     <form class="center" onSubmit={go}>
-      <img class="logo" src={import.meta.env.BASE_URL + 'icon-192.png'} alt="" />
-      <h2 style="text-align:center">Cashbook</h2>
+      <img class="logo" src={import.meta.env.BASE_URL + icon} alt="" />
+      <h2 style="text-align:center">{title}</h2>
       <label class="f">Email
         <input type="email" value={email} onInput={(e) => setEmail(e.target.value)} autocomplete="username" required />
       </label>

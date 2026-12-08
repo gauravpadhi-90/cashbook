@@ -162,3 +162,4 @@ table.sgrid th.usedc { background: var(--bg); color: var(--primary); }
 table.sgrid td.usedc.neg { color: var(--bad); }
 table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .padnote { margin: -2px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.menubar .menu-title { font-weight: 800; font-size: 15px; color: var(--primary); padding: 0 4px; white-space: nowrap; }

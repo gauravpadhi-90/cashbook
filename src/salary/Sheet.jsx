@@ -12,8 +12,9 @@ import { Menu, MenuItem, MenuSep, Sheet, errorText } from '../app/ui.jsx';
 
 // The salary sheet, laid out like the folding register: one page per machine, dates down the side
 // (1–15, total, 16 to the month's end, total), the machine's workers across the top.
-// Also a Staff attendance page, a Meter reading page (the DGVCL reading typed each morning, for
-// the P&L app's electricity) and an All machines production page.
+// Also a Staff attendance page and an All machines production page.
+// mode="meter" (the Meter tab): only the Meter reading page, where the DGVCL reading is typed each
+// morning for the P&L app's electricity.
 
 const PAGE_KEY = 'salary-sheet-page';
 const HIDE_KEY = 'salary-sheet-hidden';
@@ -45,8 +46,9 @@ function keep(key, v) {
   }
 }
 
-export function SheetView({ ctx }) {
+export function SheetView({ ctx, mode }) {
   const { data, today, toast, name, owner } = ctx;
+  const meterOnly = mode === 'meter';
   const designNames = ctx.designNames || {};
   const thisMonth = monthKey(today);
 
@@ -108,9 +110,9 @@ export function SheetView({ ctx }) {
 
   const att = useMemo(() => attendanceTotals(days, month), [days, month]);
   const staff = sortByName(data.workerList.filter((w) => w.kind !== 'meter' && (w.active !== false || att.h1[w.id] || att.h2[w.id])));
-  const pages = machineList.map((m) => 'm:' + m.id).concat(staff.length ? ['staff'] : [], ['power', 'prod']);
+  const pages = meterOnly ? ['power'] : machineList.map((m) => 'm:' + m.id).concat(staff.length ? ['staff'] : [], ['prod']);
 
-  const [pageWanted, setPageWanted] = useState(() => load(PAGE_KEY, ''));
+  const [pageWanted, setPageWanted] = useState(() => (meterOnly ? 'power' : load(PAGE_KEY, '')));
   const page = pages.includes(pageWanted) ? pageWanted : pages[0];
   const mid = page.startsWith('m:') ? page.slice(2) : null;
   const machine = mid ? data.machines[mid] : null;
@@ -265,7 +267,7 @@ export function SheetView({ ctx }) {
 
   function setPage(pg) {
     setPageWanted(pg);
-    keep(PAGE_KEY, pg);
+    if (!meterOnly) keep(PAGE_KEY, pg);
   }
   function goPage(pg) {
     if (!commit()) return;
@@ -412,6 +414,7 @@ export function SheetView({ ctx }) {
 
   // ---- Excel: the whole month, one sheet per page ----
   function download() {
+    if (meterOnly) return downloadReadings();
     try {
       const used = new Set();
       const uniq = (n) => {
@@ -466,7 +469,17 @@ export function SheetView({ ctx }) {
           rows: [['Date', 'DGVCL reading', 'Used'], ...dates.map((d) => [ddmmyyyy(d), typeof (days[d] || {}).reading === 'number' ? days[d].reading : null, uses[d] === undefined ? null : uses[d]])],
         });
       }
-      shareOrDownload(buildXlsx(sheets), 'Salary sheet ' + monthLabel(month) + '.xlsx', XLSX_MIME);
+      shareOrDownload(buildXlsx(sheets), (owner ? 'Salary sheet ' : 'Production sheet ') + monthLabel(month) + '.xlsx', XLSX_MIME);
+    } catch (e) {
+      toast('Could not make the Excel file.');
+    }
+  }
+  function downloadReadings() {
+    try {
+      const dates = monthDays(month).filter((d) => d <= today);
+      const uses = readingUse(days, month);
+      const rows = [['Date', 'DGVCL reading', 'Used'], ...dates.map((d) => [ddmmyyyy(d), typeof (days[d] || {}).reading === 'number' ? days[d].reading : null, uses[d] === undefined ? null : uses[d]])];
+      shareOrDownload(buildXlsx([{ name: 'Meter reading', widths: [12, 16, 10], rows }]), 'Meter reading ' + monthLabel(month) + '.xlsx', XLSX_MIME);
     } catch (e) {
       toast('Could not make the Excel file.');
     }
@@ -765,7 +778,9 @@ export function SheetView({ ctx }) {
           </p>
         )}
         <h3 class="h3" style="margin-top:18px">Incentive meters</h3>
-        <p class="small muted" style="margin:-4px 0 8px">For a worker while this machine stood stopped. Paid at this machine's design rate. Not counted in production.</p>
+        <p class="small muted" style="margin:-4px 0 8px">
+          For a worker while this machine stood stopped.{owner ? " Paid at this machine's design rate." : ''} Not counted in production.
+        </p>
         <label class="f">
           Worker
           <select value={incW} onChange={(e) => setIncW(e.target.value)}>
@@ -896,17 +911,17 @@ export function SheetView({ ctx }) {
     <>
       <div class="sheetpage" style={{ bottom: (sel && selCol ? padH : tabsH) + 'px' }}>
         <div class="menubar">
-          <button class="menu-btn" disabled={pageIndex <= 0} onClick={() => goPage(pages[pageIndex - 1])} aria-label="Previous page">‹</button>
-          <Menu id="page" {...menus} label={pageName(page)} ariaLabel="Page">
+          {meterOnly && <span class="menu-title">⚡ Meter reading</span>}
+          {!meterOnly && <button class="menu-btn" disabled={pageIndex <= 0} onClick={() => goPage(pages[pageIndex - 1])} aria-label="Previous page">‹</button>}
+          {!meterOnly && <Menu id="page" {...menus} label={pageName(page)} ariaLabel="Page">
             {machineList.map((m) => (
               <MenuItem key={m.id} checked={page === 'm:' + m.id} onSelect={() => goPage('m:' + m.id)}>{m.name}</MenuItem>
             ))}
             {machineList.length > 0 && <MenuSep />}
             {staff.length > 0 && <MenuItem checked={page === 'staff'} onSelect={() => goPage('staff')}>Staff attendance</MenuItem>}
-            <MenuItem checked={page === 'power'} onSelect={() => goPage('power')}>Meter reading (DGVCL)</MenuItem>
             <MenuItem checked={page === 'prod'} onSelect={() => goPage('prod')}>All machines (production)</MenuItem>
-          </Menu>
-          <button class="menu-btn" disabled={pageIndex >= pages.length - 1} onClick={() => goPage(pages[pageIndex + 1])} aria-label="Next page">›</button>
+          </Menu>}
+          {!meterOnly && <button class="menu-btn" disabled={pageIndex >= pages.length - 1} onClick={() => goPage(pages[pageIndex + 1])} aria-label="Next page">›</button>}
           <span class={'grow sync ' + syncCls} role="status">{syncText}</span>
           <Menu id="month" {...menus} label={monthLabel(month)} align="right" ariaLabel="Month">
             {months.map((mk) => (
@@ -919,7 +934,7 @@ export function SheetView({ ctx }) {
             <MenuItem onSelect={() => goMonth(thisMonth)}>📅 Go to today</MenuItem>
             <MenuItem onSelect={download}>⬇️ Download Excel ({monthLabel(month)})</MenuItem>
             <MenuSep />
-            <div class="menu-note">Type 18+6 when a taka was cut in the shift: it counts 24 m.</div>
+            <div class="menu-note">{meterOnly ? 'Type the reading every morning at the same time.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.'}</div>
           </Menu>
         </div>
         <div class="sheetscroll" ref={scroller}>

@@ -339,7 +339,7 @@ function oneDay(input, prep, date, pw) {
       level: gap > 2 ? 'warn' : 'info',
       text: gap > 2 ? 'No meter reading since ' + pu.last + ': electricity is an estimate.' : 'Electricity is an estimate until the next morning’s reading.',
     });
-  } else if (pu.how === 'down') warnings.push({ level: 'warn', text: 'The meter reading on ' + pu.next + ' is lower than the one before it. Check it on the Salary Sheet.' });
+  } else if (pu.how === 'down') warnings.push({ level: 'warn', text: 'The meter reading on ' + pu.next + ' is lower than the one before it. Check it in the Salary app’s Meter tab.' });
 
   return { date, meters, earning, earnLines, groups, cost, result: earning - cost, power: { units: pu.units, how: pu.how, rate: prate }, warnings };
 }
