@@ -1,0 +1,7 @@
+State Bank of India
+Account Number,00000031234567890
+
+Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance
+1 Dec 2026,1 Dec 2026,BY TRANSFER-NEFT KRISHNA YARN,TX123,,"1,00,000.00","1,50,000.00"
+2 Dec 2026,2 Dec 2026,TO TRANSFER-UPI DGVCL,UP9,"12,340.50",,"1,37,659.50"
+2 Dec 2026,2 Dec 2026,SMS ALERT CHARGES,,17.70,,"1,37,641.80"

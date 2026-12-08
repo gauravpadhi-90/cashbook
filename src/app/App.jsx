@@ -9,6 +9,7 @@ import { Close } from './Close.jsx';
 import { Habit } from './Habit.jsx';
 import { Report } from './Report.jsx';
 import { More, Setup } from './More.jsx';
+import { Bank } from './Bank.jsx';
 
 const LAST_KEY = 'cashbook-last-unit';
 
@@ -63,13 +64,14 @@ function NameGate({ onPick }) {
 
 const TABS = [
   { id: 'book', icon: '📒', label: 'Book' },
+  { id: 'bank', icon: '🏦', label: 'Bank' },
   { id: 'close', icon: '🧮', label: 'Count' },
   { id: 'habit', icon: '🔥', label: 'Habit' },
   { id: 'report', icon: '📊', label: 'Report' },
   { id: 'more', icon: '⚙️', label: 'More' },
 ];
 
-function Main() {
+function Main({ user }) {
   const [unit, setUnit] = useState(lastUnit());
   const [tab, setTab] = useState('book');
   const [name, setName] = useState(storedName());
@@ -98,13 +100,14 @@ function Main() {
 
   const settings = data.settings;
   const needsCount = data.ready && settings && !isCounted(data.days, today);
-  const ctx = { unit, data, today, toast, name, setName: pickName };
+  const ctx = { unit, data, today, toast, name, setName: pickName, user };
 
   let body;
   if (data.error) body = <NoAccess code={data.error} />;
   else if (!data.ready) body = <Loading />;
   else if (!settings) body = <Setup ctx={ctx} />;
   else if (tab === 'book') body = <Book ctx={ctx} />;
+  else if (tab === 'bank') body = <Bank ctx={ctx} />;
   else if (tab === 'close') body = <Close ctx={ctx} />;
   else if (tab === 'habit') body = <Habit ctx={ctx} />;
   else if (tab === 'report') body = <Report ctx={ctx} />;
@@ -148,5 +151,5 @@ export function App() {
   useEffect(() => store.onAuth(setUser), []);
   if (user === undefined) return <Loading />;
   if (user === null) return <Login />;
-  return <Main />;
+  return <Main user={user} />;
 }

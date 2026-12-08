@@ -6,6 +6,7 @@ import { describeLog } from '../lib/history.js';
 import { categoryLists, withCategory, setActive } from '../lib/categories.js';
 import { APP_URL } from '../config.js';
 import { Sheet, NamePicker, run } from './ui.jsx';
+import { OwnLoginCard } from './OwnLogin.jsx';
 
 function SettingsForm({ ctx, initial, submitText, first }) {
   const { unit, today, toast, name } = ctx;
@@ -156,6 +157,8 @@ export function More({ ctx }) {
         <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>
         <button class="linkrow" onClick={() => setSheet('bin')}>🗑️ Bin ({data.binned.length}) <span>›</span></button>
       </div>
+
+      <OwnLoginCard ctx={ctx} />
 
       <h2>{UNITS[unit].name} settings</h2>
       <SettingsForm ctx={ctx} initial={data.settings} submitText="Save settings" />
