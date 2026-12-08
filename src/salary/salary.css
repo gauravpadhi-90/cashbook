@@ -148,3 +148,10 @@ table.jgrid td.atA { color: var(--bad); font-weight: 800; }
 .dchart .dval { font-size: 11px; font-weight: 800; fill: var(--ink); }
 .dchart .dhit { fill: transparent; cursor: pointer; }
 table.jgrid tr.picked td { background: #f3e2e8; }
+
+/* Office: machine and group pickers with arrows */
+.pickstep { margin-bottom: 12px; }
+.pickstep .small { margin: 0 0 4px 2px; }
+.pickrow { display: flex; gap: 8px; align-items: stretch; }
+.pickrow select { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; text-align: center; text-align-last: center; -webkit-appearance: none; appearance: none; }
+.pickrow .menu-btn { min-width: 52px; height: auto; min-height: 46px; justify-content: center; font-size: 22px; }

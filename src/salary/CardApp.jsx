@@ -224,6 +224,23 @@ function WorkerCard({ ids, onLeave, onMissing }) {
   );
 }
 
+// A drop-down with ‹ › on each side, to step to the previous or next machine or group.
+function Stepper({ label, items, value, onChange }) {
+  const i = items.indexOf(value);
+  return (
+    <div class="pickstep">
+      <div class="small muted">{label}</div>
+      <div class="pickrow">
+        <button class="menu-btn" disabled={i <= 0} onClick={() => onChange(items[i - 1])} aria-label={'Previous ' + label.toLowerCase()}>‹</button>
+        <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+          {items.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <button class="menu-btn" disabled={i < 0 || i >= items.length - 1} onClick={() => onChange(items[i + 1])} aria-label={'Next ' + label.toLowerCase()}>›</button>
+      </div>
+    </div>
+  );
+}
+
 // ---- The daily chart: meters woven each day by all machines (one series, so no legend) ----
 
 const BAR = '#a3324f'; // jacquard maroon one step lighter than the theme, checked for contrast on white
@@ -385,14 +402,7 @@ function Office({ list, onLock }) {
     const g = m ? machineGrid(od, m, from, to, today, names) : null;
     body = (
       <>
-        {machines.length > 0 && (
-          <label class="f">
-            Machine
-            <select value={m} onChange={(e) => setMachine(e.target.value)}>
-              {machines.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-        )}
+        {machines.length > 0 && <Stepper label="Machine" items={machines} value={m} onChange={setMachine} />}
         <div class="card jcard">
           {!m ? (
             <div class="empty">Nothing entered yet.</div>
@@ -411,12 +421,7 @@ function Office({ list, onLock }) {
       const g = groupGrid(od, grp.machines, from, to, today);
       body = (
         <>
-          <label class="f">
-            Group
-            <select value={grp.name} onChange={(e) => setGroup(e.target.value)}>
-              {groups.map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
-            </select>
-          </label>
+          <Stepper label="Group" items={groups.map((x) => x.name)} value={grp.name} onChange={setGroup} />
           <div class="card jcard">
             {grp.machines.length ? (
               <Grid cols={g.cols} head={(n) => n} rows={g.rows} totals={g.totals} grand={g.grand} today={today} totalLabel="Group" />
