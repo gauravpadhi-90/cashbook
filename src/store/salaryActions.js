@@ -4,6 +4,7 @@ import { NOW, DEL } from './now.js';
 import { todayIST } from '../lib/dates.js';
 import { entrySummary } from '../lib/history.js';
 import { cardDay, workersInDay, buildCardDays, cardIds, masterId, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
+import { HOW, HOW_UNIT, FROM_START } from '../lib/pnl.js';
 
 const UNIT = 'jacquard';
 
@@ -13,6 +14,13 @@ const UNIT = 'jacquard';
 export function cellChange(before, box, value) {
   const b = before || {};
   const after = JSON.parse(JSON.stringify({ meters: b.meters || {}, incentive: b.incentive || {}, attendance: b.attendance || {} }));
+  if (typeof b.reading === 'number') after.reading = b.reading;
+  // { kind: 'pwr' }: the DGVCL meter reading typed that morning (for the P&L app's electricity).
+  if (box.kind === 'pwr') {
+    if (value == null) delete after.reading;
+    else after.reading = value;
+    return { after, patch: { reading: value == null ? DEL : value } };
+  }
   const w = box.workerId;
   if (box.kind === 'm') {
     const cells = (after.meters[box.machineId] = after.meters[box.machineId] || {});
@@ -143,7 +151,14 @@ export function makeSalaryStore(backend) {
         {
           path: S('days', date),
           mode: 'set',
-          data: { meters: after.meters || {}, incentive: after.incentive || {}, attendance: after.attendance || {}, updatedBy: by, updatedAt: NOW },
+          data: {
+            meters: after.meters || {},
+            incentive: after.incentive || {},
+            attendance: after.attendance || {},
+            ...(typeof after.reading === 'number' ? { reading: after.reading } : {}),
+            updatedBy: by,
+            updatedAt: NOW,
+          },
         },
       ];
       const ids = new Set([...workersInDay(before), ...workersInDay(after)]);
@@ -337,7 +352,10 @@ export function makeSalaryStore(backend) {
   };
 }
 
-// Words for the salary history.
+const money = (rs) => '₹' + Number(rs || 0).toLocaleString('en-IN');
+const fromWords = (from) => (!from || from <= FROM_START ? ' from the start' : ' from ' + from);
+
+// Words for the salary history (the P&L app's changes are kept there too).
 export function describeSalaryLog(it) {
   const who = it.by || 'Someone';
   const r = (p) => '₹' + Math.round(p / 100).toLocaleString('en-IN');
@@ -379,6 +397,32 @@ export function describeSalaryLog(it) {
       return who + ' added supervisor login ' + it.email;
     case 'supervisor-remove':
       return who + ' removed supervisor login ' + it.email;
+    case 'pnl-price':
+      return who + ' set the P&L price of ' + it.name + ' to ₹' + it.amount + '/m' + fromWords(it.from);
+    case 'pnl-expense-add':
+      return who + ' added ' + it.name + ' to the P&L list (' + it.heading + ', ' + money(it.amount) + ' ' + (HOW_UNIT[it.how] || '') + fromWords(it.from) + ')';
+    case 'pnl-expense-edit':
+      return who + ' changed ' + it.name + ' in the P&L list (' + it.heading + ', ' + (HOW[it.how] || '').toLowerCase() + ')';
+    case 'pnl-expense-amount':
+      return who + ' changed ' + it.name + ' to ' + money(it.amount) + ' ' + (HOW_UNIT[it.how] || '') + fromWords(it.from);
+    case 'pnl-expense-stop':
+      return who + ' stopped ' + it.name + fromWords(it.from);
+    case 'pnl-expense-remove':
+      return who + ' removed ' + it.name + ' from the P&L list';
+    case 'pnl-list-start':
+      return who + ' started the P&L expense list ' + (it.source === 'august' ? 'from the August Excel (' + it.count + ' items)' : 'empty');
+    case 'pnl-list-checked':
+      return who + ' marked the P&L expense list as checked';
+    case 'pnl-bank-add':
+      return who + ' added a bank payment: ' + it.name + ' ' + money(it.amount) + ' on ' + it.date;
+    case 'pnl-bank-remove':
+      return who + ' removed the bank payment ' + it.name + ' ' + money(it.amount) + ' on ' + it.date;
+    case 'pnl-power':
+      return who + ' set electricity to ₹' + it.amount + ' for each 1 of the meter reading' + fromWords(it.from);
+    case 'pnl-category':
+      return who + (it.on ? ' counted' : ' stopped counting') + ' the cashbook category ' + it.name + ' in the P&L';
+    case 'pnl-start':
+      return who + ' set the P&L to start on ' + it.date;
     default:
       return who + ' made a change';
   }

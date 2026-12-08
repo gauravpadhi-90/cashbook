@@ -501,6 +501,7 @@ export function MoreView({ ctx }) {
         <button class="btn alt" onClick={shareLink}>Share the link</button>
       </div>
 
+      {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../pnl/">Open the P&L</a>}
       {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../">Open the cashbook</a>}
       {sal.mode === 'firebase' && <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>}
       {sal.mode === 'local' && <p class="small muted">Trial mode: data stays in this browser only.</p>}

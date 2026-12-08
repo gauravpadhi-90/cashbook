@@ -1,0 +1,450 @@
+// Daily P&L for the jacquard unit, put together from what is already typed elsewhere:
+// - the Salary app: meters on each machine, the design on it, wage rates, incentive, staff attendance
+// - the DGVCL meter reading the supervisor types each morning on the Salary Sheet
+// - the Cashbook: the jacquard unit's cash-outs, by category
+// - the P&L app's own settings: prices per meter, the expense list, payments made by bank.
+// Money is kept in paise while calculating, like the salary maths; people type rupees.
+import { addDays, daysBetween, monthDays, monthKey } from './dates.js';
+import { designOn, rateOn, meterValue, datesIn } from './salary.js';
+import { toPaise } from './ledger.js';
+
+export const HEADINGS = ['Fixed salary', 'Daily salary', 'Fixed expenses', 'EMI'];
+export const HOW = { month: 'Monthly', day: 'Daily', meter: 'Per meter', year: 'Yearly' };
+export const HOW_UNIT = { month: 'a month', day: 'a day', meter: 'per meter', year: 'a year' };
+export const HOW_NOTE = {
+  month: 'divided by the days in that month',
+  day: 'on each day the looms run',
+  meter: '× the meters woven that day',
+  year: 'divided by the days in that year',
+};
+// ₹ for each 1.0 the DGVCL reading goes up (from the August 2026 Excel: (next − this) × 200).
+export const POWER_RATE = 200;
+// A price or amount set "from the start" counts for every day.
+export const FROM_START = '2000-01-01';
+
+// Example items: the real list was taken out of this public code.
+export const AUGUST_LIST = [
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
+  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
+];
+
+const r2 = (n) => Math.round(n * 100) / 100;
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true });
+
+// The amount on a date from a list of changes [{ from, amount }]: the latest change on or before it.
+// null when nothing was set yet on that date.
+export function amountOn(history, date) {
+  let found = null;
+  for (const h of history || []) {
+    if (h && typeof h.from === 'string' && h.from <= date && (!found || h.from >= found.from)) found = h;
+  }
+  return found && typeof found.amount === 'number' && isFinite(found.amount) ? found.amount : null;
+}
+
+// The list with one more change (a change on the same date is replaced), oldest first.
+export function withChange(history, from, amount) {
+  const out = (history || []).filter((h) => h && h.from !== from).concat({ from, amount: Number(amount) });
+  out.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  return out;
+}
+
+// Meters woven in a day on every machine (incentive meters are not production).
+export function dayMeters(day) {
+  let m = 0;
+  for (const cells of Object.values((day && day.meters) || {})) for (const v of Object.values(cells || {})) m += meterValue(v);
+  return r2(m);
+}
+
+// The first day the Salary app has anything on (the P&L starts there unless another date is set).
+export function firstDataDate(days) {
+  let first = null;
+  for (const [date, day] of Object.entries(days || {})) {
+    const any = dayMeters(day) > 0 || Object.keys((day && day.attendance) || {}).length > 0 || typeof (day && day.reading) === 'number';
+    if (any && (!first || date < first)) first = date;
+  }
+  return first;
+}
+
+// Cashbook categories that are already counted elsewhere start switched off: pay and upad (the
+// Salary app), electricity (the meter reading), rent, EMI and loans (the expense list), and money
+// that only moves (bank deposits, party payments, transfers). Everything else counts.
+const OFF_BY_DEFAULT = /salary|wage|upad|advance|electric|dgvcl|light bill|bank|deposit|party|rent|\bemi\b|loan|transfer/i;
+export function categoryCounts(categories, name) {
+  const v = categories && categories[name];
+  if (typeof v === 'boolean') return v;
+  return !OFF_BY_DEFAULT.test(String(name || ''));
+}
+
+const daysInYear = (date) => {
+  const y = Number(date.slice(0, 4));
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
+};
+
+// Electricity units for each day from the DGVCL reading typed each morning (days[date].reading).
+// A day uses the next morning's reading minus its own. When readings are missing in between, the
+// units between two readings are spread evenly over those days. Days after the last reading get
+// an estimate (the average of up to 7 days before it) until the next reading comes.
+// { date: { units, how: 'reading' | 'spread' | 'estimate' | 'down' | 'none', next? } }
+export function powerUnits(days, from, to) {
+  const reads = Object.keys(days || {})
+    .filter((d) => typeof (days[d] || {}).reading === 'number' && isFinite(days[d].reading))
+    .sort()
+    .map((d) => ({ date: d, r: days[d].reading }));
+  const per = {};
+  for (let i = 0; i + 1 < reads.length; i++) {
+    const a = reads[i];
+    const b = reads[i + 1];
+    const n = daysBetween(a.date, b.date);
+    const diff = b.r - a.r;
+    for (let k = 0; k < n; k++) {
+      per[addDays(a.date, k)] = diff < 0 ? { units: 0, how: 'down', next: b.date } : { units: r2(diff / n), how: n === 1 ? 'reading' : 'spread', next: b.date };
+    }
+  }
+  const last = reads.length ? reads[reads.length - 1].date : null;
+  let avg = null;
+  if (last) {
+    const known = [];
+    for (let k = 1; k <= 7; k++) {
+      const p = per[addDays(last, -k)];
+      if (p && p.how !== 'down') known.push(p.units);
+    }
+    if (known.length) avg = r2(known.reduce((a, b) => a + b, 0) / known.length);
+  }
+  const out = {};
+  for (const d of datesIn(from, to)) {
+    if (per[d]) out[d] = per[d];
+    else if (last && d >= last) out[d] = avg !== null ? { units: avg, how: 'estimate', last } : { units: 0, how: 'none', last };
+    else out[d] = { units: 0, how: 'none' };
+  }
+  return out;
+}
+
+// The first and last date each worker has attendance marked. Someone whose marks start later than
+// everyone else's joined later, so his monthly salary counts from his first marked day; staff who
+// left (switched off in the Salary app) count up to their last marked day.
+function markRange(days) {
+  const first = {};
+  const last = {};
+  let firstAny = null;
+  for (const [date, day] of Object.entries(days || {})) {
+    for (const [w, a] of Object.entries((day && day.attendance) || {})) {
+      if (a !== 'P' && a !== 'H' && a !== 'A') continue;
+      if (!first[w] || date < first[w]) first[w] = date;
+      if (!last[w] || date > last[w]) last[w] = date;
+      if (!firstAny || date < firstAny) firstAny = date;
+    }
+  }
+  return { first, last, firstAny };
+}
+
+// The order the cost headings show in: meter wages, the list's headings (the usual four first),
+// electricity, cash expenses, payments by bank.
+export function headingOrder(expenses) {
+  const extra = new Set();
+  for (const it of expenses || []) if (it.heading && !HEADINGS.includes(it.heading)) extra.add(it.heading);
+  return HEADINGS.concat([...extra].sort((a, b) => a.localeCompare(b)));
+}
+
+function prepare(input) {
+  const workers = input.workers || [];
+  const workerById = {};
+  for (const w of workers) workerById[w.id] = w;
+  const cash = {};
+  for (const e of input.entries || []) {
+    if (e.type !== 'out' || e.deleted || e.transferId || !e.date) continue;
+    (cash[e.date] = cash[e.date] || []).push(e);
+  }
+  const bank = {};
+  for (const b of input.bank || []) if (b && b.date) (bank[b.date] = bank[b.date] || []).push(b);
+  return {
+    workerById,
+    cash,
+    bank,
+    marks: markRange(input.days),
+    headings: headingOrder(input.expenses),
+    activeMachines: Object.entries(input.machines || {})
+      .filter(([, m]) => m && m.active !== false)
+      .map(([id, m]) => ({ id, name: m.name })),
+  };
+}
+
+const machineName = (machines, id) => (machines[id] && machines[id].name) || '?';
+const designName = (designs, id) => (id && designs[id] ? designs[id].name : null);
+
+function oneDay(input, prep, date, pw) {
+  const machines = input.machines || {};
+  const designs = input.designs || {};
+  const day = (input.days || {})[date] || {};
+  const warnings = [];
+
+  // Production, earning and meter wages, machine by machine.
+  const earnLines = [];
+  const wageItems = {};
+  const incItems = [];
+  const noPrice = {};
+  const noRate = {};
+  const ran = new Set();
+  let meters = 0;
+  let earning = 0;
+  for (const [mid, cells] of Object.entries(day.meters || {})) {
+    let m = 0;
+    for (const v of Object.values(cells || {})) m += meterValue(v);
+    m = r2(m);
+    if (!m) continue;
+    ran.add(mid);
+    meters += m;
+    const did = designOn(machines[mid], date);
+    const dname = designName(designs, did);
+    const mname = machineName(machines, mid);
+    const price = did ? amountOn((input.prices || {})[did], date) : null;
+    const amount = price === null ? 0 : Math.round(m * price * 100);
+    if (price === null) (noPrice[dname || 'No design'] = noPrice[dname || 'No design'] || []).push(mname);
+    earning += amount;
+    earnLines.push({ machineId: mid, name: mname, design: dname, meters: m, price, amount });
+
+    const rate = rateOn(machines, designs, mid, date);
+    for (const [w, v] of Object.entries(cells || {})) {
+      const wm = meterValue(v);
+      const worker = prep.workerById[w];
+      if (!wm || !worker || worker.kind !== 'meter') continue; // paid like the Pay tab: per-meter workers only
+      if (rate === null) {
+        (noRate[dname || 'No design'] = noRate[dname || 'No design'] || []).push(mname);
+        continue;
+      }
+      const it = (wageItems[w] = wageItems[w] || { name: worker.name, meters: 0, amount: 0 });
+      it.meters = r2(it.meters + wm);
+      it.amount += Math.round(wm * rate * 100);
+    }
+  }
+  meters = r2(meters);
+  earnLines.sort(byName);
+  for (const [w, inc] of Object.entries(day.incentive || {})) {
+    const worker = prep.workerById[w];
+    const im = inc ? meterValue(inc.meters) : 0;
+    if (!im || !worker || worker.kind !== 'meter') continue;
+    const rate = rateOn(machines, designs, inc.machineId, date);
+    if (rate === null) {
+      const dn = designName(designs, designOn(machines[inc.machineId], date));
+      (noRate[dn || 'No design'] = noRate[dn || 'No design'] || []).push(machineName(machines, inc.machineId));
+      continue;
+    }
+    incItems.push({ name: 'Incentive · ' + worker.name, amount: Math.round(im * rate * 100), note: im + ' m on ' + machineName(machines, inc.machineId) + (inc.reason ? ' · ' + inc.reason : '') });
+  }
+
+  const groups = [];
+  const wageList = Object.values(wageItems)
+    .sort(byName)
+    .map((x) => ({ name: x.name, amount: x.amount, note: x.meters + ' m' }))
+    .concat(incItems);
+  if (wageList.length) groups.push({ key: 'wages', label: 'Meter wages', items: wageList });
+
+  // Staff from the Salary app, and the expense list, under their headings.
+  const dim = monthDays(monthKey(date)).length;
+  const under = {};
+  const put = (heading, item) => (under[heading] = under[heading] || []).push(item);
+  for (const w of input.workers || []) {
+    if (w.kind !== 'monthly' && w.kind !== 'daily') continue;
+    const amt = Number(((input.workerPay || {})[w.id] || {}).amount) || 0;
+    if (!amt) continue;
+    const a = ((day.attendance || {})[w.id]) || null;
+    if (w.kind === 'daily') {
+      const f = a === 'P' ? 1 : a === 'H' ? 0.5 : 0;
+      if (f) put('Daily salary', { name: w.name, amount: Math.round(toPaise(amt) * f), note: (f === 1 ? '' : 'half day · ') + 'Salary app', salary: true });
+    } else {
+      const { first, last, firstAny } = prep.marks;
+      if (first[w.id] && first[w.id] > firstAny && date < first[w.id]) continue;
+      if (w.active === false && !(last[w.id] && date <= last[w.id])) continue;
+      const f = a === 'A' ? 0 : a === 'H' ? 0.5 : 1;
+      if (f) put('Fixed salary', { name: w.name, amount: Math.round((toPaise(amt) / dim) * f), note: (f === 1 ? '' : 'half day · ') + 'Salary app', salary: true });
+    }
+  }
+  for (const it of input.expenses || []) {
+    const amt = amountOn(it.history, date);
+    if (!amt) continue;
+    let a = 0;
+    let note = '';
+    if (it.how === 'day') a = meters > 0 ? toPaise(amt) : 0;
+    else if (it.how === 'meter') {
+      a = Math.round(meters * amt * 100);
+      note = meters + ' m × ₹' + amt;
+    } else if (it.how === 'year') a = Math.round(toPaise(amt) / daysInYear(date));
+    else a = Math.round(toPaise(amt) / dim);
+    if (a) put(it.heading || 'Fixed expenses', { id: it.id, name: it.name, amount: a, note });
+  }
+  for (const h of prep.headings) {
+    if (!under[h]) continue;
+    const salaryFirst = under[h].filter((x) => x.salary).sort(byName).concat(under[h].filter((x) => !x.salary));
+    groups.push({ key: 'h:' + h, label: h, items: salaryFirst });
+  }
+
+  // Electricity from the meter reading.
+  const pu = pw[date] || { units: 0, how: 'none' };
+  const set = amountOn(input.powerRates, date);
+  const prate = set === null ? POWER_RATE : set;
+  const pAmount = Math.round(pu.units * prate * 100);
+  const how = { reading: 'from the readings', spread: 'spread over days without a reading', estimate: 'estimate until the next reading', down: 'reading went down', none: 'no reading yet' }[pu.how];
+  groups.push({
+    key: 'power',
+    label: 'Electricity',
+    items: [{ name: 'DGVCL', amount: pAmount, note: (pu.units ? r2(pu.units) + ' × ₹' + prate + ' · ' : '') + how }],
+    how: pu.how,
+  });
+
+  // Cash expenses from the jacquard cashbook, by category.
+  const cats = {};
+  for (const e of prep.cash[date] || []) {
+    if (!categoryCounts(input.categories, e.category)) continue;
+    const c = (cats[e.category] = cats[e.category] || { name: e.category, amount: 0, n: 0 });
+    c.amount += toPaise(e.amount);
+    c.n += 1;
+  }
+  const cashList = Object.values(cats)
+    .sort(byName)
+    .map((c) => ({ name: c.name, amount: c.amount, note: c.n > 1 ? c.n + ' entries' : '' }));
+  if (cashList.length) groups.push({ key: 'cash', label: 'Cash expenses', items: cashList });
+
+  // Payments made by bank, typed in the P&L app.
+  const bankList = (prep.bank[date] || [])
+    .map((b) => ({ id: b.id, name: b.name || 'Bank payment', amount: toPaise(b.amount), note: b.note || '' }))
+    .sort(byName);
+  if (bankList.length) groups.push({ key: 'bank', label: 'Paid by bank', items: bankList });
+
+  for (const g of groups) g.total = g.items.reduce((s, x) => s + x.amount, 0);
+  const cost = groups.reduce((s, g) => s + g.total, 0);
+
+  // What may make the day's number wrong.
+  if (!meters) warnings.push({ level: 'info', text: 'No meters entered for this day. If the looms ran, fill the Salary Sheet.' });
+  else {
+    const idle = prep.activeMachines.filter((m) => !ran.has(m.id)).map((m) => m.name).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    if (idle.length) warnings.push({ level: 'info', text: 'No meters for ' + idle.join(', ') + '. Stopped, or not entered yet?' });
+  }
+  for (const [d, ms] of Object.entries(noPrice)) {
+    warnings.push({ level: 'warn', text: (d === 'No design' ? 'No design set on ' + ms.join(', ') : 'No price for ' + d + ' (' + ms.join(', ') + ')') + ': those meters earn nothing here. Set it in Setup › Prices.' });
+  }
+  for (const [d, ms] of Object.entries(noRate)) {
+    warnings.push({ level: 'warn', text: (d === 'No design' ? 'No design set on ' + [...new Set(ms)].join(', ') : 'No wage rate for ' + d + ' (' + [...new Set(ms)].join(', ') + ')') + ' in the Salary app: those wages are missing.' });
+  }
+  if (pu.how === 'none') warnings.push({ level: 'warn', text: 'No meter reading for this day yet, so electricity isn’t counted.' });
+  else if (pu.how === 'estimate') {
+    const gap = daysBetween(pu.last, date);
+    warnings.push({
+      level: gap > 2 ? 'warn' : 'info',
+      text: gap > 2 ? 'No meter reading since ' + pu.last + ': electricity is an estimate.' : 'Electricity is an estimate until the next morning’s reading.',
+    });
+  } else if (pu.how === 'down') warnings.push({ level: 'warn', text: 'The meter reading on ' + pu.next + ' is lower than the one before it. Check it on the Salary Sheet.' });
+
+  return { date, meters, earning, earnLines, groups, cost, result: earning - cost, power: { units: pu.units, how: pu.how, rate: prate }, warnings };
+}
+
+// The P&L of every day from `from` to `to` (only days from the start date up to today), with a
+// running total, and the totals of the period by heading.
+export function pnlFor(input, from, to) {
+  const start = input.startDate || from;
+  const f = from < start ? start : from;
+  const t = input.today && to > input.today ? input.today : to;
+  const totals = { meters: 0, earning: 0, cost: 0, result: 0, groups: {} };
+  if (f > t) return { from: f, to: t, days: [], totals, order: [] };
+  const prep = prepare(input);
+  const pw = powerUnits(input.days, f, t);
+  let running = 0;
+  const order = [];
+  const days = datesIn(f, t).map((date) => {
+    const d = oneDay(input, prep, date, pw);
+    running += d.result;
+    d.running = running;
+    totals.meters = r2(totals.meters + d.meters);
+    totals.earning += d.earning;
+    totals.cost += d.cost;
+    for (const g of d.groups) {
+      if (!(g.label in totals.groups)) order.push(g.label);
+      totals.groups[g.label] = (totals.groups[g.label] || 0) + g.total;
+    }
+    return d;
+  });
+  totals.result = totals.earning - totals.cost;
+  const rank = (label) => {
+    if (label === 'Meter wages') return -1;
+    const i = prep.headings.indexOf(label);
+    if (i >= 0) return i;
+    return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102 }[label] || 50;
+  };
+  order.sort((a, b) => rank(a) - rank(b));
+  return { from: f, to: t, days, totals, order };
+}
+
+export function pnlDay(input, date) {
+  return pnlFor(input, date, date).days[0] || null;
+}
+
+// Each machine's earning minus its meter wages for a period: which loom pays for itself before
+// salaries, rent, electricity and the other costs. Active machines show even with nothing woven.
+export function machinesFor(input, from, to) {
+  const start = input.startDate || from;
+  const f = from < start ? start : from;
+  const t = input.today && to > input.today ? input.today : to;
+  const machines = input.machines || {};
+  const designs = input.designs || {};
+  const prep = prepare(input);
+  const rows = {};
+  const row = (mid) =>
+    (rows[mid] = rows[mid] || { machineId: mid, name: machineName(machines, mid), meters: 0, earning: 0, wages: 0, noPrice: 0, noRate: 0 });
+  for (const m of prep.activeMachines) row(m.id);
+  if (f <= t) {
+    for (const date of datesIn(f, t)) {
+      const day = (input.days || {})[date];
+      if (!day) continue;
+      for (const [mid, cells] of Object.entries(day.meters || {})) {
+        let m = 0;
+        for (const v of Object.values(cells || {})) m += meterValue(v);
+        m = r2(m);
+        if (!m) continue;
+        const r = row(mid);
+        r.meters = r2(r.meters + m);
+        const did = designOn(machines[mid], date);
+        const price = did ? amountOn((input.prices || {})[did], date) : null;
+        if (price === null) r.noPrice = r2(r.noPrice + m);
+        else r.earning += Math.round(m * price * 100);
+        const rate = rateOn(machines, designs, mid, date);
+        for (const [w, v] of Object.entries(cells || {})) {
+          const worker = prep.workerById[w];
+          const wm = meterValue(v);
+          if (!wm || !worker || worker.kind !== 'meter') continue;
+          if (rate === null) r.noRate = r2(r.noRate + wm);
+          else r.wages += Math.round(wm * rate * 100);
+        }
+      }
+      for (const [w, inc] of Object.entries(day.incentive || {})) {
+        const worker = prep.workerById[w];
+        const im = inc ? meterValue(inc.meters) : 0;
+        if (!im || !worker || worker.kind !== 'meter') continue;
+        const r = row(inc.machineId);
+        const rate = rateOn(machines, designs, inc.machineId, date);
+        if (rate === null) r.noRate = r2(r.noRate + im);
+        else r.wages += Math.round(im * rate * 100);
+      }
+    }
+  }
+  const list = Object.values(rows)
+    .map((r) => ({ ...r, left: r.earning - r.wages }))
+    .sort(byName);
+  const totals = list.reduce(
+    (s, r) => ({ meters: r2(s.meters + r.meters), earning: s.earning + r.earning, wages: s.wages + r.wages, left: s.left + r.left }),
+    { meters: 0, earning: 0, wages: 0, left: 0 },
+  );
+  return { from: f, to: t, rows: list, totals };
+}
+
+// The expense list kept in Firestore ({ items: { id: item } }) as a list in the order it was added.
+export function expenseList(doc) {
+  return Object.entries((doc && doc.items) || {})
+    .map(([id, it]) => ({ id, ...it }))
+    .sort((a, b) => (a.order || 0) - (b.order || 0) || byName(a, b));
+}

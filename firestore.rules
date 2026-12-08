@@ -9,6 +9,8 @@ rules_version = '2';
 // - The change history can only grow: nothing in it can be changed or deleted.
 // - Bill photos are kept small.
 // - Salary app: owner and supervisors (see below); workers read only their own job card with their PIN.
+// - P&L app: its prices, expense list and bank payments (salary/jacquard/pnl) are the owner's only;
+//   the DGVCL meter reading is typed by the supervisor on the day sheet (days.reading).
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -40,7 +42,8 @@ service cloud.firestore {
     }
 
     // Salary app: the owner sees everything; supervisors (emails listed on salary/jacquard)
-    // enter meters, incentive and attendance, and may change a machine's design from a date.
+    // enter meters, incentive, attendance and the morning's DGVCL meter reading, and may change
+    // a machine's design from a date.
     // Job cards are read with a PIN, without signing in.
     function isSupervisor() {
       return request.auth != null
@@ -68,7 +71,7 @@ service cloud.firestore {
         allow read: if isOwner() || isSupervisor();
         allow create, update: if (isOwner() || isSupervisor())
           && day.size() == 10
-          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'updatedBy', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'reading', 'updatedBy', 'updatedAt'])
           && request.resource.data.updatedAt == request.time;
         allow delete: if false;
       }
@@ -89,7 +92,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
       match /{other}/{id} {
-        allow read, write: if isOwner() && other in ['workerPay', 'designs', 'advances', 'pays'];
+        allow read, write: if isOwner() && other in ['workerPay', 'designs', 'advances', 'pays', 'pnl'];
       }
     }
 

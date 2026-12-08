@@ -1,0 +1,80 @@
+/* P&L app (uses the cashbook's and the salary app's styles too) */
+.steps { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+.steps li { margin-bottom: 8px; }
+.steps code { background: var(--soft); border-radius: 6px; padding: 1px 5px; font-size: 13px; word-break: break-word; }
+
+/* Date in the menu bar: tap it to pick a day */
+.datepick { position: relative; cursor: pointer; }
+.datepick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; }
+
+/* The result: profit or loss, big */
+.plcard { text-align: center; padding: 16px 14px; }
+.plcard .plk { font-size: 13px; font-weight: 700; color: var(--muted); }
+.plcard .plbig { font-size: 34px; font-weight: 800; margin: 2px 0 4px; }
+.plcard.profit { border-color: #bfe5cc; }
+.plcard.profit .plbig { color: var(--good); }
+.plcard.loss { border-color: #f3c3c8; }
+.plcard.loss .plbig { color: var(--bad); }
+.plsub { font-size: 14px; margin-bottom: 4px; }
+
+.tipbtn { width: 100%; border: 0; text-align: left; }
+.warns { padding: 10px 12px; }
+.wline { display: flex; gap: 8px; font-size: 14px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.wline:last-child { border-bottom: 0; }
+.wline.warn { color: #8a4b00; }
+.wline.info { color: var(--muted); }
+
+/* Headings that open to show their items */
+.hrow { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 11px 2px; font-size: 16px; color: var(--ink); text-align: left; }
+.hrow.static { padding-top: 2px; border-bottom: 2px solid var(--line); }
+.grp .hrow { border-bottom: 1px solid var(--line); }
+.grp:last-child .hrow { border-bottom: 0; }
+.hrow .amt { font-weight: 700; white-space: nowrap; }
+.hrow .caret, .xrow .caret { font-style: normal; color: var(--muted); font-size: 12px; width: 12px; text-align: center; }
+.items { background: var(--soft); border-radius: 10px; padding: 4px 10px; margin: 2px 0 8px; }
+.pline { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+.pline:last-of-type { border-bottom: 0; }
+.pline small { display: block; color: var(--muted); font-size: 12px; }
+.pline b { white-space: nowrap; }
+.x.mini { width: 26px; height: 26px; font-size: 15px; flex: none; }
+.hint { margin: 0 4px 12px; }
+
+/* Month chart: each day's profit or loss from the zero line */
+.pchartcard { padding: 12px 10px 8px; }
+.phead { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0 4px 4px; font-size: 14px; }
+.phead .linkbtn { padding: 0; }
+.pchart { display: block; width: 100%; height: auto; }
+.pchart .pgrid { stroke: var(--line); stroke-width: 1; }
+.pchart .pzero { stroke: var(--muted); stroke-width: 1; }
+.pchart .ptick { font-size: 10px; fill: var(--muted); }
+.pchart .ptoday { fill: var(--ink); font-weight: 800; }
+.pchart .pval { font-size: 11px; font-weight: 800; fill: var(--ink); }
+.pchart .phit { fill: transparent; cursor: pointer; }
+.pkey { display: flex; gap: 14px; justify-content: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.pkey i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+/* Day-by-day and machine tables */
+table.ptable { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.ptable th { color: var(--muted); font-weight: 600; text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.ptable td { text-align: right; padding: 9px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.ptable th:first-child, table.ptable td:first-child { text-align: left; }
+table.ptable tbody tr { cursor: pointer; }
+table.ptable tr.today td { background: var(--soft); }
+table.ptable tr.tot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink); }
+table.mtable tbody tr { cursor: default; }
+.pl.ptotal { border-top: 2px solid var(--line); margin-top: 4px; padding-top: 8px; font-weight: 800; }
+
+/* Setup */
+.linkrow span.needs { color: var(--bad); font-weight: 700; }
+a.linkbtnblock { display: block; text-align: center; text-decoration: none; margin-bottom: 10px; }
+.hcard { padding: 10px 12px; }
+.hcard .h3 { margin-bottom: 4px; }
+.xrow { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 9px 0; font-size: 15px; color: var(--ink); text-align: left; }
+.xrow:last-child { border-bottom: 0; }
+.xrow small { display: block; color: var(--muted); font-size: 12px; }
+.xrow b { white-space: nowrap; font-size: 14px; }
+.xrow.stopped { color: var(--muted); }
+.checkcard { background: #fff0d1; color: #6b4500; border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 14px; }
+.checkcard p { margin: 6px 0 10px; }
+.seg.seg4 button { padding: 10px 2px; font-size: 13px; }
+label.f small { display: block; margin-top: 4px; }

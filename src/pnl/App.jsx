@@ -1,0 +1,215 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { pnl, sal, backend } from './store.js';
+import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
+import { Login } from '../app/Login.jsx';
+import { prettyDay } from '../lib/dates.js';
+import { expenseList, firstDataDate } from '../lib/pnl.js';
+import { DayView } from './Day.jsx';
+import { MonthView } from './Month.jsx';
+import { MachinesView } from './Machines.jsx';
+import { SetupView } from './Setup.jsx';
+
+// The P&L app for the jacquard unit: owner only. Everything it shows is worked out from the
+// Salary app, the Cashbook and its own settings; nobody types anything here day to day.
+
+function useCol(name, on) {
+  const [st, setSt] = useState({ ready: !on, items: [] });
+  useEffect(() => (on ? sal.watchCol([name], setSt) : undefined), [on]);
+  return st;
+}
+
+const byId = (items) => {
+  const out = {};
+  for (const it of items) out[it.id] = it;
+  return out;
+};
+
+function useRole(user) {
+  const [cfg, setCfg] = useState({ ready: false, data: null });
+  useEffect(() => sal.watchDoc([], setCfg), []);
+  if (sal.mode === 'local') return { role: new URLSearchParams(location.search).get('role') === 'supervisor' ? 'supervisor' : 'owner', config: cfg.data || {} };
+  if (cfg.error) return { role: 'none', config: {} };
+  if (!cfg.ready) return { role: 'loading', config: {} };
+  const email = String((user && user.email) || '').toLowerCase();
+  return { role: cfg.data && (cfg.data.supervisors || []).includes(email) ? 'supervisor' : 'owner', config: cfg.data || {} };
+}
+
+// The P&L's own settings, prices, expense list and bank payments (salary/jacquard/pnl).
+function usePnlData(on) {
+  const [st, setSt] = useState({ ready: !on, items: [] });
+  useEffect(() => (on ? pnl.watchPnl(setSt) : undefined), [on]);
+  return useMemo(() => {
+    const docs = {};
+    const bank = [];
+    for (const it of st.items) {
+      if (it.kind === 'bank') bank.push(it);
+      else docs[it.id] = it;
+    }
+    const settings = docs.settings || {};
+    return {
+      ready: st.ready,
+      error: st.error,
+      settings,
+      prices: (docs.prices && docs.prices.designs) || {},
+      expenses: expenseList(docs.expenses),
+      bank,
+    };
+  }, [st]);
+}
+
+function useBook(on) {
+  const [st, setSt] = useState({ ready: !on, entries: [], categories: null });
+  useEffect(() => (on ? backend.watchBook('jacquard', setSt) : undefined), [on]);
+  return st;
+}
+
+const TABS = [
+  { id: 'day', icon: '📅', label: 'Day' },
+  { id: 'month', icon: '📊', label: 'Month' },
+  { id: 'machines', icon: '🧵', label: 'Machines' },
+  { id: 'setup', icon: '🛠️', label: 'Setup' },
+];
+
+// Shown until the Firebase safety rules have the P&L part (two small edits in the Rules tab).
+function RulesNeeded({ code }) {
+  return (
+    <div class="page">
+      <div class="card">
+        <h2>One step in Firebase first</h2>
+        <p class="small muted" style="margin-top:-4px">The P&L keeps its prices and expense list in Firebase, and the safety rules don't allow that yet ({code}).</p>
+        <ol class="steps">
+          <li>On the PC, open <b>console.firebase.google.com</b> › project <b>cashbook-8ca4d</b> › <b>Firestore Database</b> › <b>Rules</b>.</li>
+          <li>Find <code>'attendance', 'updatedBy'</code> and make it <code>'attendance', 'reading', 'updatedBy'</code>.</li>
+          <li>Find <code>'advances', 'pays']</code> and make it <code>'advances', 'pays', 'pnl']</code>.</li>
+          <li>Tap <b>Publish</b>, then reopen this app.</li>
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function Main({ user }) {
+  const { role, config } = useRole(user);
+  const owner = role === 'owner';
+  const workers = useCol('workers', owner);
+  const machines = useCol('machines', owner);
+  const days = useCol('days', owner);
+  const workerPay = useCol('workerPay', owner);
+  const designs = useCol('designs', owner);
+  const pd = usePnlData(owner);
+  const book = useBook(owner);
+  const [tab, setTab] = useState('day');
+  const [name, setName] = useState(storedName());
+  const today = useToday();
+  const [date, setDate] = useState(today);
+  const [toastEl, toast] = useToast();
+
+  useEffect(() => {
+    document.documentElement.dataset.unit = 'jacquard';
+  }, []);
+
+  const data = useMemo(() => {
+    const dayMap = {};
+    for (const d of days.items) dayMap[d.id] = d;
+    return {
+      workers: byId(workers.items),
+      workerList: workers.items,
+      machines: byId(machines.items),
+      machineList: machines.items,
+      days: dayMap,
+      workerPay: byId(workerPay.items),
+      designs: byId(designs.items),
+      designList: designs.items,
+      config,
+    };
+  }, [workers, machines, days, workerPay, designs, config]);
+
+  const start = pd.settings.startDate || firstDataDate(data.days) || today;
+  const input = useMemo(
+    () => ({
+      startDate: start,
+      today,
+      days: data.days,
+      machines: data.machines,
+      designs: data.designs,
+      workers: data.workerList,
+      workerPay: data.workerPay,
+      prices: pd.prices,
+      expenses: pd.expenses,
+      bank: pd.bank,
+      powerRates: pd.settings.power || [],
+      categories: pd.settings.categories || {},
+      entries: book.entries || [],
+    }),
+    [start, today, data, pd, book],
+  );
+
+  if (role === 'loading') return <Loading />;
+  if (role !== 'owner') {
+    return (
+      <div class="center">
+        <h2 style="text-align:center">Owner only</h2>
+        <p class="muted" style="text-align:center">The P&L opens only with the owner's login.</p>
+        <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>
+      </div>
+    );
+  }
+  if (!name) {
+    return (
+      <div class="center">
+        <h2 style="text-align:center">Who is using this phone?</h2>
+        <p class="muted" style="text-align:center;margin-top:0">Every change from this phone will show this name.</p>
+        <NamePicker current="" onPick={(n) => (storeName(n), setName(n))} />
+      </div>
+    );
+  }
+
+  const cols = [workers, machines, days, workerPay, designs];
+  const ready = cols.every((c) => c.ready) && pd.ready && book.ready;
+  const err = cols.find((c) => c.error) || (book.error ? { error: book.error } : null);
+  const pick = (d) => {
+    setDate(d);
+    setTab('day');
+  };
+  const ctx = { data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab };
+
+  let body;
+  if (pd.error) body = <RulesNeeded code={String(pd.error)} />;
+  else if (err) body = <div class="page"><div class="card">Can't open the salary or cashbook data ({String(err.error)}).</div></div>;
+  else if (!ready) body = <Loading />;
+  else if (tab === 'day') body = <DayView ctx={ctx} />;
+  else if (tab === 'month') body = <MonthView ctx={ctx} />;
+  else if (tab === 'machines') body = <MachinesView ctx={ctx} />;
+  else body = <SetupView ctx={ctx} />;
+
+  return (
+    <div class="shell">
+      <div class="sb-shim" />
+      <div class="top">
+        <div class="apptitle">P&L · Jacquard Saree</div>
+        <div class="top-sub">
+          <span>{prettyDay(today)}</span>
+          <span>{pnl.mode === 'local' ? 'Trial' : name}</span>
+        </div>
+      </div>
+      {body}
+      <div class="tabs">
+        {TABS.map((t) => (
+          <button key={t.id} class={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <span class="ic">{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {toastEl}
+    </div>
+  );
+}
+
+export function App() {
+  const [user, setUser] = useState(undefined);
+  useEffect(() => sal.onAuth(setUser), []);
+  if (user === undefined) return <Loading />;
+  if (user === null) return <Login />;
+  return <Main user={user} />;
+}

@@ -53,4 +53,23 @@ A second app for the jacquard unit's pay, on the same Firebase project and login
 - **Supervisors** sign in with their own login and can enter meters, incentive and attendance, and change a machine's design from a date (they see design names, not rates).
 - **Job card**: one link for all workers; each types his 4-digit PIN to see his 15 days as a grid (dates down, his machines across, totals) and his total pay once it is paid. Production only: no incentive meters, and a box typed 18+6 shows as 24. **Office** on the PIN pad takes the 6-digit master PIN and opens four views of every card put together, for 15 days or a whole month: Workers (anyone's card, with each half's pay), Machines (one machine: dates down, its workers across), Machine groups (a group: its machines across, group total) and Daily total (a bar chart of meters per day and the list). Production only.
 
+The Sheet also has a **Meter reading** page: the supervisor types the DGVCL meter reading every morning under that day's date (no +, up to 7 digits; a reading lower than the one before is flagged). Used = the next morning's reading minus this one. Saved on the day as `days/{date}.reading`; it feeds the P&L app's electricity.
+
 Data: `salary/jacquard` (supervisor emails, design names) with `workers`, `machines`, `days` (shared with supervisors), `workerPay`, `designs`, `advances`, `pays`, `log` (owner only), and `cards` / `cardPay` (read by a SHA-256 of the PIN). A job card day is `{ m: [{ n: machine, v: meters }], att }`; the office list is `cards/{SHA-256 of the master PIN}` `{ office: true, workers: [{ name, kind, active, cardId, payId }], groups: [{ name, machines: [names] }] }` (groups are kept in `salary/jacquard.machineGroups` and copied there by the owner's app), and the master PIN itself is in `workerPay/_master` (owner only). Firestore stores no list inside a list, so the store tests build every save as a real Firestore write batch (never sent) to catch data it would refuse.
+
+## P&L app (`/pnl/`)
+
+The jacquard unit's daily profit and loss, for the owner login only. Nothing is typed in it day to day: it is worked out from the Salary app, the Cashbook and its own settings.
+
+- **Earning** = meters woven on each machine × the price per meter of the design on it that day (Setup › Prices, from a date). Incentive meters are not production.
+- **Costs**, each under a heading:
+  - **Meter wages**: meters × the design's wage rate, incentive included (as the Pay tab works them out).
+  - **Fixed salary / Daily salary**: the Salary app's monthly staff (salary ÷ days in the month; nothing on a day marked A, half for H; someone whose marks start later counts from his first day; staff switched off count up to their last marked day) and daily staff (wage × P = 1, H = ½), plus the items of the expense list under those headings.
+  - **Expense list** (Setup): items under headings (Fixed salary, Daily salary, Fixed expenses, EMI, or new ones), each Monthly (÷ days in the month), Daily (on days the looms run), Per meter (× meters woven) or Yearly (÷ days in the year), with amounts from a date (0 stops it). It can start from the August 2026 Excel's fixed costs without the Rapier's own items. EMIs count in full.
+  - **Electricity**: (next morning's reading − this morning's) × ₹200 (Setup, from a date). Days between two readings share the units evenly; days after the last reading get the average of up to 7 days before it, marked as an estimate.
+  - **Cash expenses**: the jacquard cashbook's cash-outs of that day by category; categories counted elsewhere (salary, wages, upad, electricity, rent, EMI, loans, bank deposits, party payments, transfers) start switched off (Setup › Cashbook categories).
+  - **Paid by bank**: costs paid by bank or UPI, typed in the Day tab.
+- **Day**: the result, what may make it wrong (no meters, a loom without meters, no price or wage rate, no reading, an estimate), the earning by machine and the costs by heading. **Month**: each day's profit or loss as bars (profit blue, loss red), the costs by heading, the days with a running total, Excel. **Machines**: each loom's earning minus its meter wages for 1–15, 16 to the end, or the month.
+- Days before the start date (Setup; first day in the Salary app unless set) are not counted.
+
+Data: `salary/jacquard/pnl` (owner only): `settings` `{ startDate, power: [{ from, amount }], categories: { name: on }, listStart, listChecked }`, `prices` `{ designs: { designId: [{ from, amount }] } }`, `expenses` `{ items: { id: { name, heading, how, history: [{ from, amount }], order } } }`, and `b-<id>` `{ kind: 'bank', date, name, amount, note }`. Every change writes a line to `salary/jacquard/log`. The logic is in `src/lib/pnl.js` (tests in `tests/pnl.test.js`).

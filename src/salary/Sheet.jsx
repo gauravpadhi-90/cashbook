@@ -4,7 +4,7 @@ import { cellChange } from '../store/salaryActions.js';
 import { monthKey, shiftMonth, monthLabel, monthDays, shortDate, ddmmyyyy } from '../lib/dates.js';
 import {
   sortByName, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks, designOn,
-  parseMeters, meterText, meterValue, productionMonth,
+  parseMeters, meterText, meterValue, productionMonth, readingUse,
 } from '../lib/salary.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
@@ -12,14 +12,21 @@ import { Menu, MenuItem, MenuSep, Sheet, errorText } from '../app/ui.jsx';
 
 // The salary sheet, laid out like the folding register: one page per machine, dates down the side
 // (1–15, total, 16 to the month's end, total), the machine's workers across the top.
+// Also a Staff attendance page, a Meter reading page (the DGVCL reading typed each morning, for
+// the P&L app's electricity) and an All machines production page.
 
 const PAGE_KEY = 'salary-sheet-page';
 const HIDE_KEY = 'salary-sheet-hidden';
 const ATT = { P: 'Present', H: 'Half day', A: 'Absent' };
 const r2 = (n) => Math.round(n * 100) / 100;
 // One box of one date: where it waits while it uploads.
-const boxKey = (date, box) => date + '|' + box.kind + '|' + (box.kind === 'att' ? '' : box.machineId) + '|' + box.workerId;
-const boxOf = (col, onMachine) => (col.kind === 'att' ? { kind: 'att', workerId: col.workerId } : { kind: col.kind, machineId: onMachine, workerId: col.workerId });
+const boxKey = (date, box) => date + '|' + box.kind + '|' + (box.kind === 'att' || box.kind === 'pwr' ? '' : box.machineId) + '|' + (box.workerId || '');
+const boxOf = (col, onMachine) => {
+  if (col.kind === 'pwr') return { kind: 'pwr' };
+  if (col.kind === 'att') return { kind: 'att', workerId: col.workerId };
+  return { kind: col.kind, machineId: onMachine, workerId: col.workerId };
+};
+const READING = { key: 'r', kind: 'pwr', label: 'DGVCL reading' };
 const m2 = (v) => (v ? String(r2(v)) : '');
 
 function load(key, fallback) {
@@ -101,13 +108,13 @@ export function SheetView({ ctx }) {
 
   const att = useMemo(() => attendanceTotals(days, month), [days, month]);
   const staff = sortByName(data.workerList.filter((w) => w.kind !== 'meter' && (w.active !== false || att.h1[w.id] || att.h2[w.id])));
-  const pages = machineList.map((m) => 'm:' + m.id).concat(staff.length ? ['staff'] : [], ['prod']);
+  const pages = machineList.map((m) => 'm:' + m.id).concat(staff.length ? ['staff'] : [], ['power', 'prod']);
 
   const [pageWanted, setPageWanted] = useState(() => load(PAGE_KEY, ''));
   const page = pages.includes(pageWanted) ? pageWanted : pages[0];
   const mid = page.startsWith('m:') ? page.slice(2) : null;
   const machine = mid ? data.machines[mid] : null;
-  const pageName = (pg) => (pg === 'staff' ? 'Staff' : pg === 'prod' ? 'All machines' : mnames[pg.slice(2)] || 'Machine');
+  const pageName = (pg) => (pg === 'staff' ? 'Staff' : pg === 'prod' ? 'All machines' : pg === 'power' ? 'Meter reading' : mnames[pg.slice(2)] || 'Machine');
 
   const [openId, setOpenId] = useState('');
   const menus = { openId, setOpenId };
@@ -134,13 +141,23 @@ export function SheetView({ ctx }) {
       const inc = (day.incentive || {})[col.workerId];
       return inc && inc.machineId === onMachine ? inc.meters : undefined;
     }
+    if (col.kind === 'pwr') return day.reading;
     return (day.attendance || {})[col.workerId];
+  };
+  // The latest reading before a date (to catch a typo: a reading lower than the one before it).
+  const readingBefore = (date) => {
+    let found = null;
+    for (const [d, day] of Object.entries(days)) {
+      if (d < date && day && typeof day.reading === 'number' && (!found || d > found.date)) found = { date: d, r: day.reading };
+    }
+    return found;
   };
 
   // The columns of any page: workers who ran the machine (and its regular workers), added columns,
   // then incentive columns. Staff page: one column per fixed-pay worker.
   function colsFor(pg) {
     if (pg === 'staff') return staff.map((w) => ({ key: 'a:' + w.id, kind: 'att', workerId: w.id, label: w.name }));
+    if (pg === 'power') return [READING];
     if (!pg.startsWith('m:')) return [];
     const onMachine = pg.slice(2);
     const pm = onMachine + '|' + month;
@@ -169,6 +186,7 @@ export function SheetView({ ctx }) {
   const cols = colsFor(page);
   const selCol = sel ? cols.find((c) => c.key === sel.key) : null;
   const tot = useMemo(() => (mid ? sheetTotals(days, mid, month) : null), [days, mid, month]);
+  const use = useMemo(() => (page === 'power' ? readingUse(days, month) : {}), [days, month, page]);
   const marks = useMemo(() => (machine ? designMarks(machine, month) : {}), [machine, month]);
   const dname = (id) => (id && designNames[id] ? designNames[id].name : '');
   const lastDay = Number(monthDays(month).slice(-1)[0].slice(8));
@@ -212,6 +230,15 @@ export function SheetView({ ctx }) {
   // Saves what was typed in the open box. False when it isn't a number the sheet can take.
   function commit() {
     if (!sel || !selCol || selCol.kind === 'att' || fresh) return true;
+    if (selCol.kind === 'pwr') {
+      const r = parseMeters(buf);
+      if (!r.ok || buf.includes('+')) {
+        toast('Check the reading: ' + buf);
+        return false;
+      }
+      if (meterText(rawOf(sel.date, null, selCol)) !== meterText(r.value)) saveBox(sel.date, selCol, r.value, null);
+      return true;
+    }
     const p = parseMeters(buf);
     if (!p.ok) {
       toast('Check the meters: ' + buf);
@@ -286,11 +313,12 @@ export function SheetView({ ctx }) {
 
   // Number pad: the first number replaces the box, + adds a second taka, ⌫ edits.
   function press(k) {
+    const isReading = selCol && selCol.kind === 'pwr';
     let b = buf;
     if (k === 'clear') b = '';
     else if (k === 'back') b = buf.slice(0, -1);
     else if (k === '+') {
-      if (!b || /[+.]$/.test(b)) return;
+      if (isReading || !b || /[+.]$/.test(b)) return;
       b += '+';
     } else {
       if (fresh) b = '';
@@ -300,7 +328,7 @@ export function SheetView({ ctx }) {
         b += part === '' ? '0.' : '.';
       } else {
         const [whole, frac] = part.split('.');
-        if (frac !== undefined ? frac.length >= 2 : whole.length >= 3) return;
+        if (frac !== undefined ? frac.length >= 2 : whole.length >= (isReading ? 7 : 3)) return;
         if (part === '0') b = b.slice(0, -1);
         b += k;
       }
@@ -430,6 +458,14 @@ export function SheetView({ ctx }) {
         if (dates.length > 15) rows.push(totalRow(2));
         sheets.push({ name: uniq('Staff'), widths: [12].concat(staff.map(() => 12)), rows });
       }
+      const uses = readingUse(days, month);
+      if (dates.some((d) => typeof (days[d] || {}).reading === 'number')) {
+        sheets.push({
+          name: uniq('Meter reading'),
+          widths: [12, 16, 10],
+          rows: [['Date', 'DGVCL reading', 'Used'], ...dates.map((d) => [ddmmyyyy(d), typeof (days[d] || {}).reading === 'number' ? days[d].reading : null, uses[d] === undefined ? null : uses[d]])],
+        });
+      }
       shareOrDownload(buildXlsx(sheets), 'Salary sheet ' + monthLabel(month) + '.xlsx', XLSX_MIME);
     } catch (e) {
       toast('Could not make the Excel file.');
@@ -507,6 +543,7 @@ export function SheetView({ ctx }) {
         <td class="dcol">{label}</td>
         {mid && <td class="qcol">Total</td>}
         {cols.map((c) => {
+          if (c.kind === 'pwr') return <td key={c.key} />;
           if (c.kind === 'att') {
             const t = att['h' + h][c.workerId];
             return (
@@ -519,6 +556,7 @@ export function SheetView({ ctx }) {
           const v = c.kind === 'inc' ? tot['inc' + h][c.workerId] : tot['h' + h][c.workerId];
           return <td key={c.key} class={c.kind === 'inc' ? 'inc' : ''}>{m2(v)}</td>;
         })}
+        {page === 'power' && <td class="usedc">{m2(Object.entries(use).filter(([d]) => (Number(d.slice(8)) <= 15 ? 1 : 2) === h).reduce((a, [, v]) => a + v, 0))}</td>}
         {mid && <td class="addc" />}
       </tr>
     );
@@ -586,6 +624,7 @@ export function SheetView({ ctx }) {
             </td>
           )}
           {cols.map((c) => cellTd(date, c, future))}
+          {page === 'power' && <td class={'usedc' + (use[date] < 0 ? ' neg' : '')}>{use[date] === undefined ? '' : use[date] < 0 ? use[date] + ' !' : m2(use[date]) || '0'}</td>}
           {mid && <td class="addc" />}
         </tr>,
       );
@@ -605,7 +644,7 @@ export function SheetView({ ctx }) {
                   key={c.key}
                   class={c.kind === 'inc' ? 'inc' : ''}
                   onClick={() => {
-                    if (c.kind === 'att' || !commit()) return;
+                    if (c.kind === 'att' || c.kind === 'pwr' || !commit()) return;
                     close();
                     setReasonDraft(c.reason || '');
                     setSheet({ type: 'col', key: c.key });
@@ -620,6 +659,7 @@ export function SheetView({ ctx }) {
                   {c.label}
                 </th>
               ))}
+              {page === 'power' && <th class="usedc">Used</th>}
               {mid && (
                 <th
                   class="addc"
@@ -642,7 +682,9 @@ export function SheetView({ ctx }) {
         <p class="sheethint">
           {page === 'staff'
             ? 'Tap a box, then P, H or A. Totals show days present (a half day counts ½) and days absent.'
-            : 'Tap a box to type meters. When a taka was cut in the shift, type it like the book: 18+6. Tap a design box to change the design from that date. Tap a name for its totals.'}
+            : page === 'power'
+              ? 'Type the DGVCL meter reading every morning at the same time, under that day’s date. Used is the next morning’s reading minus this one. The P&L app works out the electricity from it.'
+              : 'Tap a box to type meters. When a taka was cut in the shift, type it like the book: 18+6. Tap a design box to change the design from that date. Tap a name for its totals.'}
         </p>
       </>
     );
@@ -756,7 +798,37 @@ export function SheetView({ ctx }) {
     const i = cols.findIndex((c) => c.key === sel.key);
     const last = i === cols.length - 1;
     const where = shortDate(sel.date) + (mid && machine ? ' · ' + machine.name : '');
-    if (selCol.kind === 'att') {
+    if (selCol.kind === 'pwr') {
+      const shown = fresh ? meterText(rawOf(sel.date, null, selCol)) : buf;
+      const p = parseMeters(shown);
+      const prev = readingBefore(sel.date);
+      const low = p.ok && p.total > 0 && prev && p.total < prev.r;
+      pad = (
+        <div class="numpad" ref={padRef}>
+          <div class="padinfo">
+            <div class="padwho">
+              <b>DGVCL reading</b> · {shortDate(sel.date)} morning
+              <br />
+              <span class={'sync ' + syncCls}>{syncText}</span>
+            </div>
+            <div class={'padval' + (fresh ? ' fresh' : '')}>{shown || '—'}</div>
+          </div>
+          {low && <div class="padwarn">Lower than the reading on {shortDate(prev.date)} ({prev.r}). Check it.</div>}
+          {!low && prev && p.ok && p.total > 0 && <div class="padnote">Used since {shortDate(prev.date)}: {r2(p.total - prev.r)}</div>}
+          <div class="padkeys">
+            {['7', '8', '9'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
+            <button class="op" aria-label="Delete" onClick={() => press('back')}>⌫</button>
+            {['4', '5', '6'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
+            <button class="op" onClick={() => press('.')}>.</button>
+            {['1', '2', '3'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
+            <button class="sm" onClick={() => press('clear')}>Clear</button>
+            <button onClick={() => press('0')}>0</button>
+            <button class="go" onClick={() => move('down')}>Next ↓</button>
+            <button class="sm" onClick={done}>Done</button>
+          </div>
+        </div>
+      );
+    } else if (selCol.kind === 'att') {
       const cur = rawOf(sel.date, null, selCol);
       pad = (
         <div class="numpad" ref={padRef}>
@@ -831,6 +903,7 @@ export function SheetView({ ctx }) {
             ))}
             {machineList.length > 0 && <MenuSep />}
             {staff.length > 0 && <MenuItem checked={page === 'staff'} onSelect={() => goPage('staff')}>Staff attendance</MenuItem>}
+            <MenuItem checked={page === 'power'} onSelect={() => goPage('power')}>Meter reading (DGVCL)</MenuItem>
             <MenuItem checked={page === 'prod'} onSelect={() => goPage('prod')}>All machines (production)</MenuItem>
           </Menu>
           <button class="menu-btn" disabled={pageIndex >= pages.length - 1} onClick={() => goPage(pages[pageIndex + 1])} aria-label="Next page">›</button>

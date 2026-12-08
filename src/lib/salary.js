@@ -379,6 +379,22 @@ export function dayChanges(before, after, names) {
   for (const w of new Set([...Object.keys(ba), ...Object.keys(aa)])) {
     if (ba[w] !== aa[w]) out.push('attendance · ' + n(w) + ' ' + (ba[w] || '–') + ' → ' + (aa[w] || '–'));
   }
+  const br = before && typeof before.reading === 'number' ? before.reading : undefined;
+  const ar = after && typeof after.reading === 'number' ? after.reading : undefined;
+  if (br !== ar) out.push('DGVCL reading ' + (br === undefined ? '–' : br) + ' → ' + (ar === undefined ? '–' : ar));
+  return out;
+}
+
+// The meter used each day on the reading page: the next morning's reading minus this one's.
+// { date: units } for days that have both readings (a lower next reading gives a negative number).
+export function readingUse(days, monthKeyStr) {
+  const out = {};
+  for (const date of monthDays(monthKeyStr)) {
+    const a = days[date] && days[date].reading;
+    const next = days[addDays(date, 1)];
+    const b = next && next.reading;
+    if (typeof a === 'number' && typeof b === 'number') out[date] = r2(b - a);
+  }
   return out;
 }
 
