@@ -1,44 +1,23 @@
 import { useState } from 'preact/hooks';
 import { machinesFor } from '../lib/pnl.js';
-import { monthKey, shiftMonth, monthLabel, lastDayOfMonth, shortDate } from '../lib/dates.js';
-import { Menu, MenuItem } from '../app/ui.jsx';
+import { monthKey, lastDayOfMonth, shortDate } from '../lib/dates.js';
 import { rs } from './fmt.js';
 
 // Each loom's earning minus its meter wages: which loom pays for itself before the salaries,
-// rent, electricity and the other costs.
-export function MachinesView({ ctx }) {
+// rent, electricity, loans and the other costs. Shown in the Month tab (Days | Machines).
+export function MachinesPanel({ ctx, month }) {
   const { input, today, start, goTab } = ctx;
   const thisMonth = monthKey(today);
-  const [month, setMonth] = useState(thisMonth);
-  const [half, setHalf] = useState(Number(today.slice(8)) <= 15 ? '1' : '2');
-  const [openId, setOpenId] = useState('');
+  const [half, setHalf] = useState(month === thisMonth ? (Number(today.slice(8)) <= 15 ? '1' : '2') : 'm');
   const last = lastDayOfMonth(month);
   const from = half === '2' ? month + '-16' : month + '-01';
   const to = half === '1' ? month + '-15' : last;
   const m = machinesFor(input, from, to);
-  const firstMonth = monthKey(start);
-  const months = [];
-  for (let i = 0; i < 12; i++) {
-    const mk = shiftMonth(thisMonth, -i);
-    if (mk >= firstMonth) months.push(mk);
-  }
   const anyMissing = m.rows.some((r) => r.noPrice || r.noRate);
   const empty = m.from > m.to;
 
   return (
-    <div class="page">
-      <div class="menubar">
-        <button class="menu-btn" disabled={month <= firstMonth} onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
-        <Menu id="month" openId={openId} setOpenId={setOpenId} label={monthLabel(month)} ariaLabel="Month">
-          {months.map((mk) => (
-            <MenuItem key={mk} checked={mk === month} onSelect={() => setMonth(mk)}>
-              {monthLabel(mk)}
-              {mk === thisMonth ? ' (this month)' : ''}
-            </MenuItem>
-          ))}
-        </Menu>
-        <button class="menu-btn" disabled={month >= thisMonth} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
-      </div>
+    <>
       <div class="seg">
         <button class={half === '1' ? 'on md' : ''} onClick={() => setHalf('1')}>1–15</button>
         <button class={half === '2' ? 'on md' : ''} onClick={() => setHalf('2')}>16–{Number(last.slice(8))}</button>
@@ -82,7 +61,7 @@ export function MachinesView({ ctx }) {
             </tbody>
           </table>
           <p class="small muted" style="margin:8px 4px 0">
-            {shortDate(m.from)} to {shortDate(m.to)}. Left = earning minus the meter wages (incentive included) on that loom, before salaries, rent, electricity and other costs. The Day and Month tabs have the full P&L.
+            {shortDate(m.from)} to {shortDate(m.to)}. Left = earning minus the meter wages (incentive included) on that loom, before salaries, rent, electricity, loans and other costs.
           </p>
           {anyMissing && (
             <button class="linkbtn" onClick={() => goTab('setup')}>
@@ -91,6 +70,6 @@ export function MachinesView({ ctx }) {
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }

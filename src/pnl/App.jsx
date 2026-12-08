@@ -3,10 +3,12 @@ import { pnl, sal, backend } from './store.js';
 import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
-import { expenseList, firstDataDate } from '../lib/pnl.js';
+import { expenseList, firstDataDate, LOAN_VIEWS } from '../lib/pnl.js';
+import { loanList } from '../lib/loans.js';
 import { DayView } from './Day.jsx';
 import { MonthView } from './Month.jsx';
-import { MachinesView } from './Machines.jsx';
+import { LoansView } from './Loans.jsx';
+import { LinksView } from './Links.jsx';
 import { SetupView } from './Setup.jsx';
 
 // The P&L app for the jacquard unit: owner only. Everything it shows is worked out from the
@@ -43,9 +45,12 @@ function usePnlData(on) {
     const bank = [];
     for (const it of st.items) {
       if (it.kind === 'bank') bank.push(it);
-      else docs[it.id] = it;
+      else if (it.kind !== 'loan') docs[it.id] = it;
     }
     const settings = docs.settings || {};
+    const links = Object.entries(settings.links || {})
+      .map(([id, l]) => ({ id, ...l }))
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
     return {
       ready: st.ready,
       error: st.error,
@@ -53,6 +58,8 @@ function usePnlData(on) {
       prices: (docs.prices && docs.prices.designs) || {},
       expenses: expenseList(docs.expenses),
       bank,
+      loans: loanList(st.items),
+      links,
     };
   }, [st]);
 }
@@ -66,9 +73,21 @@ function useBook(on) {
 const TABS = [
   { id: 'day', icon: '📅', label: 'Day' },
   { id: 'month', icon: '📊', label: 'Month' },
-  { id: 'machines', icon: '🧵', label: 'Machines' },
+  { id: 'loans', icon: '🏦', label: 'Loans' },
+  { id: 'links', icon: '🔗', label: 'Links' },
   { id: 'setup', icon: '🛠️', label: 'Setup' },
 ];
+
+// The P&L three ways (No loans · Interest · Interest + principal), remembered on this phone.
+const VIEW_KEY = 'pnl-loan-view';
+function storedView() {
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    return v in LOAN_VIEWS ? v : 'interest';
+  } catch (e) {
+    return 'interest';
+  }
+}
 
 // Shown until the Firebase safety rules have the P&L part (two small edits in the Rules tab).
 function RulesNeeded({ code }) {
@@ -102,6 +121,15 @@ function Main({ user }) {
   const [name, setName] = useState(storedName());
   const today = useToday();
   const [date, setDate] = useState(today);
+  const [loanView, setView] = useState(storedView);
+  const setLoanView = (v) => {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch (e) {
+      /* private browsing: kept for this visit */
+    }
+  };
   const [toastEl, toast] = useToast();
 
   useEffect(() => {
@@ -140,8 +168,10 @@ function Main({ user }) {
       powerRates: pd.settings.power || [],
       categories: pd.settings.categories || {},
       entries: book.entries || [],
+      loans: pd.loans,
+      loanView,
     }),
-    [start, today, data, pd, book],
+    [start, today, data, pd, book, loanView],
   );
 
   if (role === 'loading') return <Loading />;
@@ -171,7 +201,7 @@ function Main({ user }) {
     setDate(d);
     setTab('day');
   };
-  const ctx = { data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab };
+  const ctx = { data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView };
 
   let body;
   if (pd.error) body = <RulesNeeded code={String(pd.error)} />;
@@ -179,7 +209,8 @@ function Main({ user }) {
   else if (!ready) body = <Loading />;
   else if (tab === 'day') body = <DayView ctx={ctx} />;
   else if (tab === 'month') body = <MonthView ctx={ctx} />;
-  else if (tab === 'machines') body = <MachinesView ctx={ctx} />;
+  else if (tab === 'loans') body = <LoansView ctx={ctx} />;
+  else if (tab === 'links') body = <LinksView ctx={ctx} />;
   else body = <SetupView ctx={ctx} />;
 
   return (

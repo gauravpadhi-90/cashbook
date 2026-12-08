@@ -5,6 +5,7 @@ import { todayIST } from '../lib/dates.js';
 import { entrySummary } from '../lib/history.js';
 import { cardDay, workersInDay, buildCardDays, cardIds, masterId, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
 import { HOW, HOW_UNIT, FROM_START } from '../lib/pnl.js';
+import { LOAN_TYPES } from '../lib/loans.js';
 
 const UNIT = 'jacquard';
 
@@ -355,6 +356,32 @@ export function makeSalaryStore(backend) {
 const money = (rs) => '₹' + Number(rs || 0).toLocaleString('en-IN');
 const fromWords = (from) => (!from || from <= FROM_START ? ' from the start' : ' from ' + from);
 
+// What a loan entry was, in words (for the history).
+function loanEventWords(e, name) {
+  switch (e.type) {
+    case 'outstanding':
+      return 'updated the outstanding of ' + name + ' to ' + money(e.amount) + ' on ' + e.date + ' (difference into ' + (e.into === 'last' ? 'last' : 'this') + ' month’s interest)';
+    case 'part':
+      return 'added a part payment of ' + money(e.amount) + ' to ' + name + ' on ' + e.date;
+    case 'rate':
+      return 'changed the rate of ' + name + ' to ' + e.rate + '% from ' + e.date + (e.emi ? ' (EMI ' + money(e.emi) + ')' : '');
+    case 'bounce':
+      return 'marked the EMI of ' + e.date + ' of ' + name + ' as not paid';
+    case 'late':
+      return 'marked the EMI of ' + e.emi + ' of ' + name + ' as paid on ' + e.date;
+    case 'used':
+      return 'typed ' + name + ' used ' + money(e.amount) + ' on ' + e.date;
+    case 'interest':
+      return 'typed the interest of ' + name + ' for ' + e.month + ': ' + money(e.amount);
+    case 'pay':
+      return 'added a payment to ' + name + ' on ' + e.date + ': ' + money(e.principal || 0) + ' principal, ' + money(e.interest || 0) + ' interest';
+    case 'more':
+      return 'added ' + money(e.amount) + ' more taken on ' + name + ' on ' + e.date;
+    default:
+      return 'changed ' + name;
+  }
+}
+
 // Words for the salary history (the P&L app's changes are kept there too).
 export function describeSalaryLog(it) {
   const who = it.by || 'Someone';
@@ -423,6 +450,24 @@ export function describeSalaryLog(it) {
       return who + (it.on ? ' counted' : ' stopped counting') + ' the cashbook category ' + it.name + ' in the P&L';
     case 'pnl-start':
       return who + ' set the P&L to start on ' + it.date;
+    case 'pnl-loan-add':
+      return who + ' added the loan ' + it.name + ' (' + (LOAN_TYPES[it.type] || 'loan') + ')';
+    case 'pnl-loan-edit':
+      return who + ' changed the loan ' + it.name;
+    case 'pnl-loan-event':
+      return who + ' ' + loanEventWords(it.event || {}, it.name);
+    case 'pnl-loan-event-remove':
+      return who + ' removed an entry of ' + it.name + ' (' + loanEventWords(it.event || {}, it.name) + ')';
+    case 'pnl-loan-close':
+      return who + ' closed the loan ' + it.name + ' on ' + it.date;
+    case 'pnl-loan-reopen':
+      return who + ' opened the loan ' + it.name + ' again';
+    case 'pnl-loan-remove':
+      return who + ' removed the loan ' + it.name;
+    case 'pnl-link-add':
+      return who + ' added the link ' + it.name;
+    case 'pnl-link-remove':
+      return who + ' removed the link ' + it.name;
     default:
       return who + ' made a change';
   }

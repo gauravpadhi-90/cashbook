@@ -4,9 +4,14 @@
 // - the Cashbook: the jacquard unit's cash-outs, by category
 // - the P&L app's own settings: prices per meter, the expense list, payments made by bank.
 // Money is kept in paise while calculating, like the salary maths; people type rupees.
-import { addDays, daysBetween, monthDays, monthKey } from './dates.js';
+import { addDays, daysBetween, monthDays, monthKey, shiftMonth, shortDate } from './dates.js';
 import { designOn, rateOn, meterValue, datesIn } from './salary.js';
 import { toPaise } from './ledger.js';
+import { loanFigures, loanDay, dueSoon } from './loans.js';
+
+// The P&L three ways: without any loan amount, with the loans' interest, or with interest and
+// principal (the whole EMIs and repayments).
+export const LOAN_VIEWS = { none: 'No loans', interest: 'Interest', all: 'Interest + principal' };
 
 export const HEADINGS = ['Fixed salary', 'Daily salary', 'Fixed expenses', 'EMI'];
 export const HOW = { month: 'Monthly', day: 'Daily', meter: 'Per meter', year: 'Yearly' };
@@ -37,6 +42,7 @@ export const AUGUST_LIST = [
 ];
 
 const r2 = (n) => Math.round(n * 100) / 100;
+const shiftMonthKey = (mk, n) => shiftMonth(mk, n);
 const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true });
 
 // The amount on a date from a list of changes [{ from, amount }]: the latest change on or before it.
@@ -164,7 +170,10 @@ function prepare(input) {
   }
   const bank = {};
   for (const b of input.bank || []) if (b && b.date) (bank[b.date] = bank[b.date] || []).push(b);
+  const loans = input.loans || [];
   return {
+    loans,
+    loanFigs: loans.map((l) => loanFigures(l, input.today || '9999-12-31')),
     workerById,
     cash,
     bank,
@@ -318,7 +327,17 @@ function oneDay(input, prep, date, pw) {
   if (bankList.length) groups.push({ key: 'bank', label: 'Paid by bank', items: bankList });
 
   for (const g of groups) g.total = g.items.reduce((s, x) => s + x.amount, 0);
-  const cost = groups.reduce((s, g) => s + g.total, 0);
+  const baseCost = groups.reduce((s, g) => s + g.total, 0);
+
+  // Loans: their interest, and their principal (the rest of each EMI, and repayments).
+  const view = input.loanView || 'interest';
+  const ld = loanDay(prep.loans, prep.loanFigs, date);
+  const sum = (list) => list.reduce((s, x) => s + x.amount, 0);
+  const loan = { interest: sum(ld.interest), principal: sum(ld.principal) };
+  if (view !== 'none' && ld.interest.length) groups.push({ key: 'loanint', label: 'Loan interest', items: ld.interest, total: loan.interest });
+  if (view === 'all' && ld.principal.length) groups.push({ key: 'loanprin', label: 'Loan principal', items: ld.principal, total: loan.principal });
+  const results = { none: earning - baseCost, interest: earning - baseCost - loan.interest, all: earning - baseCost - loan.interest - loan.principal };
+  const cost = baseCost + (view !== 'none' ? loan.interest : 0) + (view === 'all' ? loan.principal : 0);
 
   // What may make the day's number wrong.
   if (!meters) warnings.push({ level: 'info', text: 'No meters entered for this day. If the looms ran, fill the Salary Sheet.' });
@@ -341,7 +360,29 @@ function oneDay(input, prep, date, pw) {
     });
   } else if (pu.how === 'down') warnings.push({ level: 'warn', text: 'The meter reading on ' + pu.next + ' is lower than the one before it. Check it in the Salary app’s Meter tab.' });
 
-  return { date, meters, earning, earnLines, groups, cost, result: earning - cost, power: { units: pu.units, how: pu.how, rate: prate }, warnings };
+  // Loan reminders, on today's page.
+  if (prep.loans.length && date === input.today) {
+    for (const d of dueSoon(prep.loans, prep.loanFigs, date, 15)) {
+      const days = Math.round((Date.parse(d.date) - Date.parse(date)) / 86400000);
+      const rs = '₹' + Math.round(d.amount / 100).toLocaleString('en-IN');
+      if (d.what === 'EMI not paid') warnings.push({ level: 'warn', text: 'EMI of ' + shortDate(d.date) + ' not paid: ' + d.loan.name + ' ' + rs + '. Mark it paid in the Loans tab once it is.' });
+      else if (d.what === 'EMI' && days <= 3) warnings.push({ level: 'info', text: 'EMI ' + (days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in ' + days + ' days') + ': ' + d.loan.name + ' ' + rs + ' on ' + shortDate(d.date) + '. Keep it in the bank.' });
+      else if (d.what !== 'EMI') warnings.push({ level: 'warn', text: d.loan.name + ': gold loan ' + (d.date < date ? 'was due on ' : 'due on ') + shortDate(d.date) + '. ' + rs + ' to release it.' });
+    }
+    if ((input.expenses || []).some((it) => it.heading === 'EMI' && amountOn(it.history, date))) {
+      warnings.push({ level: 'warn', text: 'The expense list still has EMIs. Delete them in Setup: the Loans tab counts the loans now.' });
+    }
+    if (view !== 'none') {
+      const last = shiftMonthKey(monthKey(date), -1);
+      prep.loans.forEach((l, i) => {
+        if (l.type === 'cc' && !(prep.loanFigs[i].interest[last] > 0) && (!l.asOf || l.asOf <= last + '-31')) {
+          warnings.push({ level: 'info', text: 'No interest typed for ' + l.name + ' for last month. Add it in the Loans tab.' });
+        }
+      });
+    }
+  }
+
+  return { date, meters, earning, earnLines, groups, cost, result: earning - cost, results, loan, power: { units: pu.units, how: pu.how, rate: prate }, warnings };
 }
 
 // The P&L of every day from `from` to `to` (only days from the start date up to today), with a
@@ -350,7 +391,7 @@ export function pnlFor(input, from, to) {
   const start = input.startDate || from;
   const f = from < start ? start : from;
   const t = input.today && to > input.today ? input.today : to;
-  const totals = { meters: 0, earning: 0, cost: 0, result: 0, groups: {} };
+  const totals = { meters: 0, earning: 0, cost: 0, result: 0, groups: {}, results: { none: 0, interest: 0, all: 0 }, loan: { interest: 0, principal: 0 } };
   if (f > t) return { from: f, to: t, days: [], totals, order: [] };
   const prep = prepare(input);
   const pw = powerUnits(input.days, f, t);
@@ -363,6 +404,9 @@ export function pnlFor(input, from, to) {
     totals.meters = r2(totals.meters + d.meters);
     totals.earning += d.earning;
     totals.cost += d.cost;
+    for (const k of ['none', 'interest', 'all']) totals.results[k] += d.results[k];
+    totals.loan.interest += d.loan.interest;
+    totals.loan.principal += d.loan.principal;
     for (const g of d.groups) {
       if (!(g.label in totals.groups)) order.push(g.label);
       totals.groups[g.label] = (totals.groups[g.label] || 0) + g.total;
@@ -374,7 +418,7 @@ export function pnlFor(input, from, to) {
     if (label === 'Meter wages') return -1;
     const i = prep.headings.indexOf(label);
     if (i >= 0) return i;
-    return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102 }[label] || 50;
+    return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102, 'Loan interest': 103, 'Loan principal': 104 }[label] || 50;
   };
   order.sort((a, b) => rank(a) - rank(b));
   return { from: f, to: t, days, totals, order };

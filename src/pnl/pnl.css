@@ -21,7 +21,7 @@
 .warns { padding: 10px 12px; }
 .wline { display: flex; gap: 8px; font-size: 14px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .wline:last-child { border-bottom: 0; }
-.wline.warn { color: #8a4b00; }
+.wline.warn { color: #8a4b00; margin: 4px 0; }
 .wline.info { color: var(--muted); }
 
 /* Headings that open to show their items */
@@ -78,3 +78,51 @@ a.linkbtnblock { display: block; text-align: center; text-decoration: none; marg
 .checkcard p { margin: 6px 0 10px; }
 .seg.seg4 button { padding: 10px 2px; font-size: 13px; }
 label.f small { display: block; margin-top: 4px; }
+
+/* The P&L three ways (No loans · Interest · Interest + principal) */
+.seg.seg3 button { padding: 9px 4px; font-size: 13px; }
+.loanseg { margin-bottom: 12px; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.three .tw { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 7px 4px; display: flex; flex-direction: column; gap: 2px; align-items: center; font-size: 11px; color: var(--muted); line-height: 1.2; }
+.three .tw b { font-size: 14px; }
+.three .tw.on { border-color: var(--primary); background: var(--soft); color: var(--primary); }
+
+/* Menu bar title (Loans, Links) */
+.menubar .menu-title { font-weight: 800; font-size: 16px; color: var(--primary); padding: 0 4px; white-space: nowrap; }
+
+/* Loans */
+.lh { margin: 6px 4px 8px; color: var(--muted); font-size: 14px; }
+.owecard { text-align: center; }
+.owecard .plk { font-size: 13px; font-weight: 700; color: var(--muted); }
+.owecard .plbig { font-size: 32px; font-weight: 800; color: var(--primary); margin: 2px 0 4px; }
+.owecard .pl { text-align: left; border-top: 1px solid var(--line); }
+.owecard .pl small { font-size: 12px; }
+.loancard { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; color: var(--ink); }
+.loancard .lc-top { display: flex; align-items: baseline; gap: 8px; }
+.loancard .lc-main { font-size: 22px; font-weight: 800; color: var(--primary); margin: 2px 0; }
+.loancard .lc-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+.closedlist { margin: 4px 0 12px; }
+.closedlist summary { padding: 8px 4px; color: var(--muted); font-weight: 700; cursor: pointer; }
+.closedlist .loancard { opacity: .7; }
+.lnums { margin-bottom: 12px; }
+.lnums .v.small2 { font-size: 15px; }
+.actgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.actgrid .btn.small { width: 100%; padding: 10px 6px; }
+.evcard { padding: 4px 10px; }
+.evrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.evrow:last-child { border-bottom: 0; }
+.evrow .evd { width: 52px; flex: none; color: var(--muted); font-weight: 700; font-size: 13px; }
+.evrow small { display: block; color: var(--muted); font-size: 12px; }
+.evrow b { white-space: nowrap; }
+.evrow.fut { color: var(--muted); }
+.evrow.bad { color: var(--bad); }
+.evrow .linkbtn { padding: 2px 0 0; font-size: 13px; }
+.x.mini.sure { width: auto; border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 700; background: #fde8ea; color: var(--bad); }
+
+/* Links */
+.linkcard { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; }
+.lk-top { display: flex; gap: 10px; align-items: flex-start; }
+.lk-ic { font-size: 22px; line-height: 1.2; }
+.lk-url { margin: 6px 0 8px; font-size: 12px; color: var(--primary); word-break: break-all; -webkit-user-select: all; user-select: all; }
+.lk-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.lk-btns .btn.small { text-decoration: none; text-align: center; min-width: 72px; }

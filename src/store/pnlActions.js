@@ -6,6 +6,9 @@
 //   pnl/prices     { designs: { designId: [{ from, amount }] } }   ₹ earned per meter of a design
 //   pnl/expenses   { items: { id: { name, heading, how, history: [{ from, amount }], order } } }
 //   pnl/b-<id>     { kind: 'bank', date, name, amount, note, by, at }   a payment made by bank
+//   pnl/l-<id>     { kind: 'loan', type: 'emi'|'cc'|'gold'|'hand', name, lender, ...its figures,
+//                    events: { id: { type, date, ... } }, order, closed?, removed? }   a loan (src/lib/loans.js)
+//   settings.links { id: { name, url, order } }   your own links on the Links tab
 import { NOW, DEL } from './now.js';
 import { withChange, AUGUST_LIST } from '../lib/pnl.js';
 
@@ -116,6 +119,68 @@ export function makePnlStore(backend) {
 
     setStartDate(date, by) {
       return commit([{ path: P('settings'), mode: 'merge', data: { startDate: date } }, log({ action: 'pnl-start', date, by })]);
+    },
+
+    // ---- Loans ----
+    addLoan(fields, by) {
+      const id = 'l-' + backend.newId();
+      return commit([
+        { path: P(id), mode: 'set', data: { ...fields, kind: 'loan', events: {}, order: Date.now(), by, at: NOW } },
+        log({ action: 'pnl-loan-add', name: fields.name, type: fields.type, by }),
+      ]).then(() => id);
+    },
+
+    editLoan(loan, fields, by) {
+      return commit([
+        { path: P(loan.id), mode: 'merge', data: fields },
+        log({ action: 'pnl-loan-edit', name: fields.name || loan.name, by }),
+      ]);
+    },
+
+    // An EMI bounce or late payment, part payment, rate change, the bank's outstanding, the amount
+    // used or a month's interest (CC/OD), a payment or more money taken (gold and hand loans).
+    addLoanEvent(loan, event, by) {
+      const eid = backend.newId();
+      return commit([
+        { path: P(loan.id), mode: 'merge', data: { events: { [eid]: { ...event, by } } } },
+        log({ action: 'pnl-loan-event', name: loan.name, event, by }),
+      ]);
+    },
+
+    removeLoanEvent(loan, eid, by) {
+      const event = ((loan.events || {})[eid]) || {};
+      return commit([
+        { path: P(loan.id), mode: 'merge', data: { events: { [eid]: DEL } } },
+        log({ action: 'pnl-loan-event-remove', name: loan.name, event, by }),
+      ]);
+    },
+
+    closeLoan(loan, date, by) {
+      return commit([{ path: P(loan.id), mode: 'merge', data: { closed: date } }, log({ action: 'pnl-loan-close', name: loan.name, date, by })]);
+    },
+
+    reopenLoan(loan, by) {
+      return commit([{ path: P(loan.id), mode: 'merge', data: { closed: DEL } }, log({ action: 'pnl-loan-reopen', name: loan.name, by })]);
+    },
+
+    // Taken off the Loans tab and the P&L (kept, marked removed, so the history stays readable).
+    removeLoan(loan, by) {
+      return commit([{ path: P(loan.id), mode: 'merge', data: { removed: true } }, log({ action: 'pnl-loan-remove', name: loan.name, by })]);
+    },
+
+    // ---- Your own links on the Links tab ----
+    addLink({ name, url }, by) {
+      const id = backend.newId();
+      let u = String(url || '').trim();
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'http://' + u;
+      return commit([
+        { path: P('settings'), mode: 'merge', data: { links: { [id]: { name: String(name).trim(), url: u, order: Date.now() } } } },
+        log({ action: 'pnl-link-add', name: String(name).trim(), by }),
+      ]);
+    },
+
+    removeLink(link, by) {
+      return commit([{ path: P('settings'), mode: 'merge', data: { links: { [link.id]: DEL } } }, log({ action: 'pnl-link-remove', name: link.name, by })]);
     },
   };
 }

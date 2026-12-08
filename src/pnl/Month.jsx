@@ -5,6 +5,8 @@ import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
 import { Menu, MenuItem } from '../app/ui.jsx';
 import { rs, short, plWord } from './fmt.js';
+import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
+import { MachinesPanel } from './Machines.jsx';
 
 // Profit bars blue, loss bars red: a diverging pair that colour-blind readers can still tell
 // apart (green and red can't be), and each bar also sits on its own side of the zero line.
@@ -107,6 +109,8 @@ export function MonthView({ ctx }) {
   const [month, setMonth] = useState(thisMonth);
   const [openId, setOpenId] = useState('');
   const [picked, setPicked] = useState('');
+  const [part, setPart] = useState('days');
+  const hasLoans = ctx.pd.loans.length > 0;
   const r = pnlFor(input, month + '-01', lastDayOfMonth(month));
   const months = [];
   for (let i = 0; i < 12; i++) {
@@ -122,37 +126,45 @@ export function MonthView({ ctx }) {
 
   function download() {
     try {
-      const heads = r.order;
+      // Every cost heading but the loans', then the loans' interest and principal, and the P&L
+      // three ways, whichever way the screen shows.
+      const heads = r.order.filter((h) => h !== 'Loan interest' && h !== 'Loan principal');
       const money = [];
-      for (let i = 2; i < 6 + heads.length; i++) money.push(i);
+      for (let i = 2; i < 9 + heads.length; i++) money.push(i);
       const days = r.days.map((d) => {
         const by = {};
         for (const g of d.groups) by[g.label] = g.total;
-        return [ddmmyyyy(d.date), d.meters || null, d.earning / 100, ...heads.map((h) => (by[h] ? by[h] / 100 : null)), d.cost / 100, d.result / 100, d.running / 100];
+        const base = d.earning - d.results.none;
+        return [ddmmyyyy(d.date), d.meters || null, d.earning / 100, ...heads.map((h) => (by[h] ? by[h] / 100 : null)), base / 100, d.loan.interest / 100 || null, d.loan.principal / 100 || null, d.results.none / 100, d.results.interest / 100, d.results.all / 100];
       });
       const t = r.totals;
+      const b = (v) => ({ v, bold: true });
       const sheets = [
         {
           name: 'Days',
-          widths: [12, 9, 12, ...heads.map(() => 14), 12, 12, 13],
+          widths: [12, 9, 12, ...heads.map(() => 14), 13, 12, 13, 14, 14, 16],
           money,
           rows: [
-            ['Date', 'Meters', 'Earning', ...heads, 'Total costs', 'Profit or loss', 'Month so far'],
+            ['Date', 'Meters', 'Earning', ...heads, 'Costs without loans', 'Loan interest', 'Loan principal', 'P&L without loans', 'P&L after interest', 'P&L after interest + principal'],
             ...days,
-            [{ v: 'Total', bold: true }, { v: t.meters, bold: true }, { v: t.earning / 100, bold: true }, ...heads.map((h) => ({ v: (t.groups[h] || 0) / 100, bold: true })), { v: t.cost / 100, bold: true }, { v: t.result / 100, bold: true }, ''],
+            [b('Total'), b(t.meters), b(t.earning / 100), ...heads.map((h) => b((t.groups[h] || 0) / 100)), b((t.earning - t.results.none) / 100), b(t.loan.interest / 100), b(t.loan.principal / 100), b(t.results.none / 100), b(t.results.interest / 100), b(t.results.all / 100)],
           ],
         },
         {
           name: 'Costs',
-          widths: [28, 14],
+          widths: [30, 14],
           money: [1],
           rows: [
             ['Heading', 'Amount'],
             ...heads.map((h) => [h, (t.groups[h] || 0) / 100]),
-            [{ v: 'Total costs', bold: true }, { v: t.cost / 100, bold: true }],
+            [b('Costs without loans'), b((t.earning - t.results.none) / 100)],
+            ['Loan interest', t.loan.interest / 100],
+            ['Loan principal', t.loan.principal / 100],
             [],
             ['Earning', t.earning / 100],
-            [{ v: 'Profit or loss', bold: true }, { v: t.result / 100, bold: true }],
+            [b('P&L without loans'), b(t.results.none / 100)],
+            [b('P&L after interest'), b(t.results.interest / 100)],
+            [b('P&L after interest + principal'), b(t.results.all / 100)],
           ],
         },
       ];
@@ -181,9 +193,18 @@ export function MonthView({ ctx }) {
         </Menu>
       </div>
 
-      {!r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
+      <div class="seg">
+        <button class={part === 'days' ? 'on md' : ''} onClick={() => setPart('days')}>Days</button>
+        <button class={part === 'machines' ? 'on md' : ''} onClick={() => setPart('machines')}>Machines</button>
+      </div>
 
-      {r.days.length > 0 && (
+      {part === 'machines' && <MachinesPanel key={month} ctx={ctx} month={month} />}
+
+      {part === 'days' && <LoanSwitch ctx={ctx} />}
+
+      {part === 'days' && !r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
+
+      {part === 'days' && r.days.length > 0 && (
         <>
           <div class={'card plcard ' + (r.totals.result < 0 ? 'loss' : 'profit')}>
             <div class="plk">
@@ -195,8 +216,22 @@ export function MonthView({ ctx }) {
               Earning <b>{rs(r.totals.earning)}</b> · Costs <b>{rs(r.totals.cost)}</b>
             </div>
             <div class="small muted">
-              {shortDate(r.from)} to {shortDate(r.to)} · {r.totals.meters} m woven
+              {shortDate(r.from)} to {shortDate(r.to)} · {r.totals.meters} m woven{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
             </div>
+            {hasLoans && (
+              <div class="three">
+                {[
+                  ['none', 'Without loans'],
+                  ['interest', 'After interest'],
+                  ['all', 'After interest + principal'],
+                ].map(([k, label]) => (
+                  <button key={k} class={'tw' + (ctx.loanView === k ? ' on' : '')} onClick={() => ctx.setLoanView(k)}>
+                    <span>{label}</span>
+                    <b class={r.totals.results[k] < 0 ? 'out' : 'in'}>{rs(r.totals.results[k])}</b>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div class="card pchartcard">

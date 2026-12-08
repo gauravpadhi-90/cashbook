@@ -4,6 +4,7 @@ import { pnlDay } from '../lib/pnl.js';
 import { addDays, shortDate, dayShort, isDate } from '../lib/dates.js';
 import { Menu, MenuItem, Sheet, errorText } from '../app/ui.jsx';
 import { rs, plWord } from './fmt.js';
+import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
 
 // One day's profit or loss: the result first, then what may make it wrong, then the earning and
 // every cost under its heading (tap a heading to see what's in it).
@@ -38,6 +39,8 @@ export function DayView({ ctx }) {
         </Menu>
       </div>
 
+      <LoanSwitch ctx={ctx} />
+
       {!d && (
         <div class="card">
           <p style="margin:0">The P&L starts on <b>{shortDate(start)}</b>. Earlier days aren't counted.</p>
@@ -53,7 +56,10 @@ export function DayView({ ctx }) {
             <div class="plsub">
               Earning <b>{rs(d.earning)}</b> · Costs <b>{rs(d.cost)}</b>
             </div>
-            <div class="small muted">{d.meters ? d.meters + ' m woven' : 'Nothing woven'}</div>
+            <div class="small muted">
+              {d.meters ? d.meters + ' m woven' : 'Nothing woven'}
+              {pd.loans.length ? ' · ' + viewWords(ctx.loanView) : ''}
+            </div>
           </div>
 
           {listNote && (
