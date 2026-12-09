@@ -1,8 +1,9 @@
 // Beam passing for the jacquard unit.
 // - A beam quality has a pattern (yarn and ends, e.g. 40 kota 1,800 · Zari 3,200 · 40 kota 2,600)
 //   and the colours it comes in. Its ends are the pattern's total.
-// - Each machine has its own beams (machines/{id}.beams: beam quality ids, Beam 1 first); that list
-//   decides how many beams the machine has.
+// - A machine has up to two beams: the Gada beam and the Pattern beam (machines/{id}.beams: the beam
+//   quality ids, Gada beam first, '' for none). A passing's slot is 1 for the Gada beam, 2 for the
+//   Pattern beam. Each beam quality says which kind it is (type: gada or pattern).
 // - A passing: one record per beam passed (beams/{id}): machine, beam number on the machine (slot),
 //   the beam quality with its ends and pattern as they were that day, colour, beam no., meters,
 //   date, passing worker, card photo, and when it finished.
@@ -13,6 +14,18 @@ import { monthKey } from './dates.js';
 import { toPaise } from './ledger.js';
 
 export const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+// The two kinds of beam, by slot.
+export const BEAM_TYPES = [
+  { slot: 1, type: 'gada', name: 'Gada beam' },
+  { slot: 2, type: 'pattern', name: 'Pattern beam' },
+];
+export const TYPE_NAMES = { gada: 'Gada beam', pattern: 'Pattern beam' };
+
+export function beamName(slot) {
+  const t = BEAM_TYPES.find((x) => x.slot === Number(slot));
+  return t ? t.name : 'Beam ' + slot;
+}
 
 export function patternEnds(pattern) {
   let n = 0;
@@ -51,9 +64,36 @@ export function cleanColours(text) {
   return out;
 }
 
-// A machine's beams: [{ slot: 1, qualityId, quality }].
+// A machine's beams that are set: [{ slot, type, name, qualityId, quality }] (Gada beam first).
 export function machineBeams(machine, qualities) {
-  return ((machine && machine.beams) || []).map((qid, i) => ({ slot: i + 1, qualityId: qid, quality: (qualities || {})[qid] || null }));
+  const ids = (machine && machine.beams) || [];
+  const out = [];
+  ids.forEach((qid, i) => {
+    if (!qid) return;
+    const t = BEAM_TYPES[i] || { slot: i + 1, type: '', name: 'Beam ' + (i + 1) };
+    out.push({ slot: t.slot, type: t.type, name: t.name, qualityId: qid, quality: (qualities || {})[qid] || null });
+  });
+  return out;
+}
+
+export function hasBeams(machine) {
+  return ((machine && machine.beams) || []).some(Boolean);
+}
+
+// The machines (and which of their beams) that use a beam quality: [{ machine, name }].
+export function machinesUsing(machineList, qualityId) {
+  const out = [];
+  for (const m of machineList || []) {
+    ((m && m.beams) || []).forEach((qid, i) => {
+      if (qid && qid === qualityId) out.push({ machine: m, name: beamName(i + 1) });
+    });
+  }
+  return out;
+}
+
+// The beam qualities a machine's Gada or Pattern row can choose (its own kind, or not yet set).
+export function qualitiesFor(qualityList, type, keepId) {
+  return (qualityList || []).filter((q) => (q.active !== false && (!q.type || q.type === type)) || q.id === keepId);
 }
 
 // Older passings first.
@@ -169,13 +209,23 @@ export function monthPassings(beams, month) {
   return (beams || []).filter((b) => monthKey(b.date) === month).sort((a, b) => byWhen(b, a));
 }
 
-// What the job card shows for Beam finished: running machines that have beams.
+// What the job card shows for Beam finished: running machines that have beams, and which beams.
 export function publicMachines(machineList) {
-  return sortByName((machineList || []).filter((m) => m.active !== false && (m.beams || []).length)).map((m) => ({ id: m.id, name: m.name, beams: m.beams.length }));
+  return sortByName((machineList || []).filter((m) => m.active !== false && hasBeams(m))).map((m) => {
+    const slots = [];
+    (m.beams || []).forEach((qid, i) => qid && slots.push(i + 1));
+    return { id: m.id, name: m.name, slots, beams: slots.length };
+  });
+}
+
+// The beams of a machine in the job card's list (older lists only had how many).
+export function publicSlots(m) {
+  if (m && Array.isArray(m.slots)) return m.slots;
+  return Array.from({ length: (m && m.beams) || 0 }, (_, i) => i + 1);
 }
 
 export function slotsText(slots) {
-  return (slots || []).map((s) => 'Beam ' + s).join(' & ');
+  return (slots || []).map(beamName).join(' & ');
 }
 
 // For a new passing: which beams to tick (all, since they are mostly passed the same day).
@@ -192,10 +242,11 @@ export function checkPassing({ machine, date, today, items }) {
   const ticked = (items || []).filter((i) => i.on);
   if (!ticked.length) return { error: 'Tick at least one beam.' };
   for (const i of ticked) {
-    if (!i.quality) return { error: 'Beam ' + i.slot + ' has no beam quality. Set the machine\'s beams in More › Machines.' };
-    if (!String(i.beamNo || '').trim()) return { error: 'Type the beam no. of Beam ' + i.slot + '.' };
-    if (!(Number(i.meters) > 0)) return { error: 'Type the meters of Beam ' + i.slot + '.' };
-    if ((i.quality.colours || []).length && !i.colour) return { error: 'Choose the colour of Beam ' + i.slot + '.' };
+    const n = 'the ' + beamName(i.slot);
+    if (!i.quality) return { error: 'The ' + beamName(i.slot) + ' has no beam quality. Set the machine\'s beams in More › Machines.' };
+    if (!String(i.beamNo || '').trim()) return { error: 'Type the beam no. of ' + n + '.' };
+    if (!(Number(i.meters) > 0)) return { error: 'Type the meters of ' + n + '.' };
+    if ((i.quality.colours || []).length && !i.colour) return { error: 'Choose the colour of ' + n + '.' };
   }
   return { ok: true };
 }
@@ -210,7 +261,7 @@ export function beamRows(list, { days, today, workers, rates, withPay }) {
     const row = [
       b.date,
       b.machineName || '',
-      b.slot,
+      beamName(b.slot),
       b.qualityName || '',
       b.ends || null,
       patternText(b.pattern),

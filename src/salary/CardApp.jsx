@@ -9,6 +9,7 @@ import { todayIST, ddmm, shortDate } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
 import { Menu, MenuItem, Sheet } from '../app/ui.jsx';
 import { machinesListId } from '../lib/salary.js';
+import { publicSlots, beamName, slotsText } from '../lib/beams.js';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -209,18 +210,20 @@ function BeamFinished({ ids, workerName, onClose }) {
   const [ticks, setTicks] = useState({});
   const [state, setState] = useState(''); // '' | 'sending' | 'sent' | error text
   const machine = machines.find((m) => m.id === mid) || null;
+  const slots = machine ? publicSlots(machine) : [];
+  // A machine with one beam: that one. With both: the worker taps which finished.
   const pickMachine = (m) => {
     setMid(m.id);
-    const t = {};
-    for (let i = 1; i <= m.beams; i++) t[i] = true;
-    setTicks(t);
+    const s = publicSlots(m);
+    setTicks(s.length === 1 ? { [s[0]]: true } : {});
+    setState('');
   };
+  const chosen = Object.keys(ticks).filter((k) => ticks[k]).map(Number).sort((a, b) => a - b);
   function send() {
-    const slots = Object.keys(ticks).filter((k) => ticks[k]).map(Number).sort((a, b) => a - b);
-    if (!slots.length) return setState('Tick the beam that finished.');
+    if (!chosen.length) return setState('Tap the beam that finished.');
     setState('sending');
     beamStore
-      .sendReport({ card: ids.cardId, worker: workerName, machine, slots })
+      .sendReport({ card: ids.cardId, worker: workerName, machine, slots: chosen })
       .then((id) => {
         setState('sent');
         files.notify(list.data && list.data.drive, id).catch(() => {});
@@ -231,7 +234,7 @@ function BeamFinished({ ids, workerName, onClose }) {
     <Sheet title="Beam finished" onClose={onClose}>
       {state === 'sent' ? (
         <>
-          <p><b>Sent.</b> The supervisor will check {machine ? machine.name : 'the loom'} and confirm it.</p>
+          <p><b>Sent.</b> The supervisor will check {machine ? machine.name + ' (' + slotsText(chosen) + ')' : 'the loom'} and confirm it.</p>
           <button class="btn" onClick={onClose}>Done</button>
         </>
       ) : !list.ready ? (
@@ -246,18 +249,19 @@ function BeamFinished({ ids, workerName, onClose }) {
               <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => pickMachine(m)}>{m.name}</button>
             ))}
           </div>
-          {machine && machine.beams > 1 && (
-            <div style="margin:12px 0">
-              {Array.from({ length: machine.beams }, (_, i) => i + 1).map((n) => (
-                <label class="row" style="gap:10px;margin-bottom:8px" key={n}>
-                  <input type="checkbox" checked={!!ticks[n]} onChange={(e) => setTicks({ ...ticks, [n]: e.target.checked })} /> Beam {n}
-                </label>
-              ))}
-            </div>
+          {machine && slots.length > 1 && (
+            <>
+              <p class="small muted" style="margin:14px 0 6px">Which beam finished? Tap one, or both.</p>
+              <div class="machinegrid beamgrid">
+                {slots.map((n) => (
+                  <button key={n} class={ticks[n] ? 'on' : ''} onClick={() => setTicks({ ...ticks, [n]: !ticks[n] })}>{beamName(n)}</button>
+                ))}
+              </div>
+            </>
           )}
           {state && state !== 'sending' && <p class="small out">{state}</p>}
-          <button class="btn" style="margin-top:12px" disabled={!machine || state === 'sending'} onClick={send}>
-            {state === 'sending' ? 'Sending…' : machine ? 'Send: ' + machine.name + ' beam finished' : 'Choose the machine'}
+          <button class="btn" style="margin-top:12px" disabled={!machine || !chosen.length || state === 'sending'} onClick={send}>
+            {state === 'sending' ? 'Sending…' : !machine ? 'Choose the machine' : !chosen.length ? 'Tap the beam that finished' : 'Send: ' + machine.name + ' ' + slotsText(chosen) + ' finished'}
           </button>
         </>
       )}

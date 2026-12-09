@@ -181,3 +181,4 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .machinegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
 .machinegrid button { border: 1px solid var(--line); background: var(--card); padding: 14px 4px; border-radius: 12px; font-weight: 800; font-size: 16px; color: var(--ink, inherit); }
 .machinegrid button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.machinegrid.beamgrid { grid-template-columns: 1fr 1fr; }

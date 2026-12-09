@@ -8,9 +8,10 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 1;
+var VERSION = 2;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
+var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
 
 // The records a file can belong to.
 var PATHS = {
@@ -255,7 +256,7 @@ function notify(req) {
   if (!rep || rep.state !== 'new') throw new Error('not-found');
   if (!(rep.at > Date.now() - 30 * 60 * 1000)) throw new Error('too-late');
   cache.put('n:' + id, '1', 21600);
-  var slots = (rep.slots || []).map(function (s) { return 'Beam ' + s; }).join(' & ');
+  var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
   var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
   return send(phones(), 'Beam finished?', body, 'beam-' + id);
 }

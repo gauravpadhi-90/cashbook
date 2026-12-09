@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
 import { workerPay, advanceBalance, periodOf, periodLabel, shiftPeriod, sortByName, KINDS } from '../lib/salary.js';
-import { passingPay, fmtInt } from '../lib/beams.js';
+import { passingPay, fmtInt, beamName } from '../lib/beams.js';
 import { monthLabel } from '../lib/dates.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { ddmm, ddmmyyyy, shortDate } from '../lib/dates.js';
@@ -201,7 +201,7 @@ export function PayView({ ctx }) {
               <div class="details">
                 {calc.beamLines.map((b) => (
                   <div class="pl small" key={b.id}>
-                    <span>{ddmm(b.date)} · {b.machineName} Beam {b.slot} · {fmtInt(b.ends)} ends</span>
+                    <span>{ddmm(b.date)} · {b.machineName} {beamName(b.slot)} · {fmtInt(b.ends)} ends</span>
                     <b>{b.charge === null ? '—' : rupees(b.charge)}</b>
                   </div>
                 ))}

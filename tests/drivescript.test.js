@@ -235,7 +235,7 @@ test('phone notifications: register with the Beams tick, one notification per ne
   assert.equal(r.failed, 1);
   const msg = w.sent[0].body.message;
   assert.equal(msg.data.title, 'Beam finished?');
-  assert.equal(msg.data.body, 'M3 · Beam 1 & Beam 2, sent by Ramesh Shah. Tap to check.');
+  assert.equal(msg.data.body, 'M3 · Gada beam & Pattern beam, sent by Ramesh Shah. Tap to check.');
   assert.equal(msg.data.link, 'https://example.github.io/cashbook/production/#beams');
   assert.equal(w.sent[0].headers['x-goog-user-project'], 'demo-cashbook');
   assert.equal(w.sent[0].headers.Authorization, 'Bearer oauth-token');

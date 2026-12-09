@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {

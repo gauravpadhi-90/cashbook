@@ -2,7 +2,7 @@
 // passings (one record per beam passed), beam finished reports from the job cards, the passing
 // charges (pay side) and the machine list the job cards read.
 import { NOW, DEL } from './now.js';
-import { patternEnds, slotsText } from '../lib/beams.js';
+import { patternEnds, slotsText, beamName } from '../lib/beams.js';
 
 export function makeBeamStore(backend) {
   const S = (...r) => ['salary', 'jacquard', ...r];
@@ -11,11 +11,20 @@ export function makeBeamStore(backend) {
   return {
     mode: backend.mode,
 
-    saveQuality({ id, name, pattern, colours, active }, by) {
+    // type: 'gada' or 'pattern' (which beam of a machine it can be).
+    saveQuality({ id, name, type, pattern, colours }, by) {
       const qid = id || backend.newId();
       return backend.commit([
-        { path: S('beamQualities', qid), mode: 'set', data: { name, pattern, colours, active: active !== false } },
+        { path: S('beamQualities', qid), mode: 'set', data: { name, type: type || '', pattern, colours, active: true } },
         log({ action: id ? 'beamq-edit' : 'beamq-add', name, ends: patternEnds(pattern), by }),
+      ]);
+    },
+
+    // Deleted: kept but hidden (old passings have their own copy). Only when no machine uses it.
+    deleteQuality(quality, by) {
+      return backend.commit([
+        { path: S('beamQualities', quality.id), mode: 'update', data: { active: false } },
+        log({ action: 'beamq-delete', name: quality.name, by }),
       ]);
     },
 
@@ -67,14 +76,14 @@ export function makeBeamStore(backend) {
     editBeam(beam, changes, by) {
       return backend.commit([
         { path: S('beams', beam.id), mode: 'update', data: changes },
-        log({ action: 'beam-edit', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+        log({ action: 'beam-edit', name: beam.machineName, beams: beamName(beam.slot), date: beam.date, by }),
       ]);
     },
 
     deleteBeam(beam, by) {
       return backend.commit([
         { path: S('beams', beam.id), mode: 'delete' },
-        log({ action: 'beam-delete', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+        log({ action: 'beam-delete', name: beam.machineName, beams: beamName(beam.slot), date: beam.date, by }),
       ]);
     },
 
@@ -105,7 +114,7 @@ export function makeBeamStore(backend) {
     unfinishBeam(beam, by) {
       return backend.commit([
         { path: S('beams', beam.id), mode: 'update', data: { finished: DEL } },
-        log({ action: 'beam-unfinish', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+        log({ action: 'beam-unfinish', name: beam.machineName, beams: beamName(beam.slot), date: beam.date, by }),
       ]);
     },
 

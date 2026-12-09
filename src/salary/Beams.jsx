@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { beamStore, files } from './store.js';
 import {
   machineBeams, currentBeams, beamStatus, patternText, patternEnds, fmtInt, openReports, monthPassings, slotsText,
-  checkPassing, beamRows,
+  checkPassing, beamRows, beamName, hasBeams,
 } from '../lib/beams.js';
 import { sortByName } from '../lib/salary.js';
 import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
@@ -89,7 +89,7 @@ function useWaiting() {
   return ids;
 }
 
-const photoName = (machine, date, slot, beamNo) => date + ' ' + machine.name + ' Beam ' + slot + (beamNo ? ' No ' + beamNo : '') + '.jpg';
+const photoName = (machine, date, slot, beamNo) => date + ' ' + machine.name + ' ' + beamName(slot) + (beamNo ? ' No ' + beamNo : '') + '.jpg';
 
 async function queuePhoto({ beamId, machineName, date, slot, beamNo, blob, oldId }) {
   await waitAdd({
@@ -160,7 +160,7 @@ export function ReportPopup({ ctx }) {
 
 function PassingForm({ ctx, machineId, onClose }) {
   const { data, today, toast, name } = ctx;
-  const machines = sortByName(data.machineList.filter((m) => m.active !== false && (m.beams || []).length));
+  const machines = sortByName(data.machineList.filter((m) => m.active !== false && hasBeams(m)));
   const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && w.active !== false));
   const [mid, setMid] = useState(machineId || (machines[0] ? machines[0].id : ''));
   const [date, setDate] = useState(today);
@@ -249,7 +249,7 @@ function PassingForm({ ctx, machineId, onClose }) {
           <div class={'card beamform' + (it.on ? '' : ' off')} key={s.slot}>
             <label class="row" style="gap:10px">
               <input type="checkbox" checked={!!it.on} onChange={(e) => set(s.slot, { on: e.target.checked })} />
-              <span class="grow"><b>Beam {s.slot}</b> · {q ? q.name + ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : 'no beam quality'}</span>
+              <span class="grow"><b>{s.name}</b> · {q ? q.name + ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : 'no beam quality'}</span>
             </label>
             {q && <div class="small muted" style="margin:4px 0 8px">{patternText(q.pattern)}</div>}
             {it.on && q && (
@@ -270,7 +270,7 @@ function PassingForm({ ctx, machineId, onClose }) {
                   </div>
                 )}
                 <div class="photo-row">
-                  {it.url && <img class="thumb" src={it.url} alt={'Beam ' + s.slot + ' card'} />}
+                  {it.url && <img class="thumb" src={it.url} alt={s.name + ' card'} />}
                   <label class="btn alt small" style="flex:1;text-align:center">
                     📷 {it.blob ? 'Take again' : 'Photo of the beam card'}
                     <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(s.slot, e.target.files && e.target.files[0])} />
@@ -308,7 +308,7 @@ function FinishForm({ ctx, machine, onClose }) {
       {running.map((b) => (
         <label class="row" style="gap:10px;margin-bottom:10px" key={b.id}>
           <input type="checkbox" checked={!!on[b.id]} onChange={(e) => setOn({ ...on, [b.id]: e.target.checked })} />
-          <span>Beam {b.slot} · No. {b.beamNo} · passed {shortDate(b.date)}</span>
+          <span>{beamName(b.slot)} · No. {b.beamNo} · passed {shortDate(b.date)}</span>
         </label>
       ))}
       {running.length > 0 && (
@@ -396,7 +396,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
   }
 
   return (
-    <Sheet title={beam.machineName + ' · Beam ' + beam.slot} onClose={onClose}>
+    <Sheet title={beam.machineName + ' · ' + beamName(beam.slot)} onClose={onClose}>
       <div class="card">
         <div class="pl"><span>Beam quality</span><b>{beam.qualityName} · {fmtInt(beam.ends)} ends</b></div>
         <div class="small muted" style="margin:2px 0 8px">{patternText(beam.pattern)}</div>
@@ -526,8 +526,8 @@ export function BeamsView({ ctx }) {
   const waiting = useWaiting();
 
   const machines = sortByName(data.machineList.filter((m) => m.active !== false));
-  const withBeams = machines.filter((m) => (m.beams || []).length);
-  const without = machines.filter((m) => !(m.beams || []).length);
+  const withBeams = machines.filter(hasBeams);
+  const without = machines.filter((m) => !hasBeams(m));
   const reports = openReports(data.beamReports);
   const list = useMemo(() => monthPassings(data.beams, month), [data.beams, month]);
 
@@ -597,7 +597,7 @@ export function BeamsView({ ctx }) {
               const st = beamStatus(b, data.days, today);
               return (
                 <button class={'beamline ' + st.state} key={s.slot} disabled={!b} onClick={() => b && setDetail(b.id)}>
-                  <div><b>Beam {s.slot}</b> · {s.quality ? s.quality.name + ' · ' + fmtInt(patternEnds(s.quality.pattern)) + ' ends' : 'no beam quality'}</div>
+                  <div><b>{s.name}</b> · {s.quality ? s.quality.name + ' · ' + fmtInt(patternEnds(s.quality.pattern)) + ' ends' : 'no beam quality'}</div>
                   <div class="small">
                     {!b && <span class="muted">No passing saved yet</span>}
                     {b && st.state === 'finished' && <span><span class="chip warn">Waiting for passing</span> finished {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
@@ -627,7 +627,7 @@ export function BeamsView({ ctx }) {
         {list.map((b) => (
           <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
             <div class="grow">
-              <div class="cat">{b.machineName} · Beam {b.slot} · No. {b.beamNo}</div>
+              <div class="cat">{b.machineName} · {beamName(b.slot)} · No. {b.beamNo}</div>
               <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
             </div>
             <span>{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : ''}</span>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sal, beamStore } from './store.js';
-import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate } from '../lib/beams.js';
+import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
 import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
@@ -322,41 +322,43 @@ function MachineForm({ ctx, machine, onClose }) {
   );
 }
 
-// How many beams a machine has and the beam quality of each (its ends come from the beam quality).
+// A machine's two beams, the Gada beam and the Pattern beam, each with its beam quality or none
+// (its ends come from the beam quality).
 function MachineBeams({ ctx, machine }) {
   const { data, toast, name } = ctx;
   const canEdit = ctx.can('sal_staff', 'edit');
-  const qualities = sortByName((data.beamQualityList || []).filter((q) => q.active !== false || (machine.beams || []).includes(q.id)));
-  const [list, setList] = useState(machine.beams || []);
-  const changed = JSON.stringify(list) !== JSON.stringify(machine.beams || []);
+  const saved = machine.beams || [];
+  const [list, setList] = useState(() => BEAM_TYPES.map((t) => saved[t.slot - 1] || ''));
+  const tidy = (l) => {
+    const out = l.slice();
+    while (out.length && !out[out.length - 1]) out.pop();
+    return out;
+  };
+  const changed = JSON.stringify(tidy(list)) !== JSON.stringify(tidy(saved));
+  const anyQuality = (data.beamQualityList || []).some((q) => q.active !== false);
   function save() {
-    if (list.some((x) => !x)) return toast('Choose a beam quality for each beam.');
-    const names = list.map((id) => (data.beamQualities[id] ? data.beamQualities[id].name : '?'));
-    run(beamStore.setMachineBeams(machine, list, names, name), toast, 'Beams saved.');
+    const beams = tidy(list);
+    const names = BEAM_TYPES.filter((t) => beams[t.slot - 1]).map((t) => t.name + ': ' + (data.beamQualities[beams[t.slot - 1]] || { name: '?' }).name);
+    run(beamStore.setMachineBeams(machine, beams, names, name), toast, 'Beams saved.');
   }
   return (
     <div class="card" style="margin-top:14px">
       <h3 class="h3">Beams on this machine</h3>
-      <p class="small muted" style="margin:-4px 0 8px">How many beams it has and the beam quality of each. Change them only after a major change to the loom.</p>
-      {!qualities.length && <p class="small">First add the beam qualities in More › Beam qualities.</p>}
-      {list.map((qid, i) => {
+      <p class="small muted" style="margin:-4px 0 8px">The beam quality of its Gada beam and its Pattern beam. Change them only after a major change to the loom.</p>
+      {!anyQuality && <p class="small">First add the beam qualities in More › Beam qualities.</p>}
+      {BEAM_TYPES.map((t) => {
+        const qid = list[t.slot - 1];
         const q = data.beamQualities[qid];
+        const choices = sortByName(qualitiesFor(data.beamQualityList, t.type, qid));
         return (
-          <label class="f" key={i}>Beam {i + 1}{q ? ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : ''}
-            <select value={qid} disabled={!canEdit} onChange={(e) => setList(list.map((x, j) => (j === i ? e.target.value : x)))}>
-              <option value="">Choose a beam quality</option>
-              {qualities.map((x) => <option key={x.id} value={x.id}>{x.name} · {fmtInt(patternEnds(x.pattern))} ends</option>)}
+          <label class="f" key={t.slot}>{t.name}{q ? ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : ''}
+            <select value={qid} disabled={!canEdit} onChange={(e) => setList(list.map((x, j) => (j === t.slot - 1 ? e.target.value : x)))}>
+              <option value="">None</option>
+              {choices.map((x) => <option key={x.id} value={x.id}>{x.name} · {fmtInt(patternEnds(x.pattern))} ends{x.type ? '' : ' (choose its beam)'}</option>)}
             </select>
           </label>
         );
       })}
-      {!list.length && <p class="small muted">No beams set.</p>}
-      {canEdit && qualities.length > 0 && (
-        <div class="row" style="gap:8px;margin-bottom:10px">
-          <button class="btn small alt" onClick={() => setList(list.concat(''))}>+ Add a beam</button>
-          {list.length > 0 && <button class="btn small alt" onClick={() => setList(list.slice(0, -1))}>Remove the last</button>}
-        </div>
-      )}
       {canEdit && changed && <button class="btn" onClick={save}>Save beams</button>}
     </div>
   );
@@ -366,29 +368,42 @@ function MachineBeams({ ctx, machine }) {
 function BeamQualityForm({ ctx, quality, onClose }) {
   const { data, toast, name } = ctx;
   const edit = quality ? ctx.can('sal_staff', 'edit') : ctx.can('sal_staff', 'add');
-  const canOff = edit || (quality && ctx.can('sal_staff', 'delete'));
+  const canDelete = quality && (ctx.can('sal_staff', 'edit') || ctx.can('sal_staff', 'delete'));
   const [qname, setQname] = useState(quality ? quality.name : '');
+  const [type, setType] = useState(quality ? quality.type || '' : '');
+  const [armed, setArmed] = useState(false);
   const [lines, setLines] = useState(() =>
     quality && (quality.pattern || []).length
       ? quality.pattern.map((p) => ({ yarn: p.yarn || '', ends: String(p.ends || '') }))
       : [{ yarn: '', ends: '' }, { yarn: '', ends: '' }, { yarn: '', ends: '' }]
   );
   const [colours, setColours] = useState(quality ? (quality.colours || []).join(', ') : '');
-  const [active, setActive] = useState(quality ? quality.active !== false : true);
   const pattern = cleanPattern(lines);
-  const usedOn = quality
-    ? sortByName(data.machineList.filter((m) => (m.beams || []).includes(quality.id))).map((m) => m.name + ' (Beam ' + ((m.beams || []).indexOf(quality.id) + 1) + ')')
-    : [];
+  const usedOn = quality ? machinesUsing(sortByName(data.machineList), quality.id).map((u) => u.machine.name + ' (' + u.name + ')') : [];
   const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   function save() {
+    if (!type) return toast('Choose the beam: Gada beam or Pattern beam.');
     if (!qname.trim()) return toast('Enter a name for the beam quality.');
     if (!pattern.length || pattern.some((p) => !p.yarn || !p.ends)) return toast('Each pattern line needs the yarn and its ends.');
-    run(beamStore.saveQuality({ id: quality ? quality.id : undefined, name: qname.trim(), pattern, colours: cleanColours(colours), active }, name), toast, 'Saved.');
+    if (quality && quality.type && type !== quality.type && usedOn.length) return toast('It is on ' + usedOn.join(', ') + ': take it off first to change its beam.');
+    run(beamStore.saveQuality({ id: quality ? quality.id : undefined, name: qname.trim(), type, pattern, colours: cleanColours(colours) }, name), toast, 'Saved.');
+    onClose();
+  }
+  function remove() {
+    if (usedOn.length) return toast('It is on ' + usedOn.join(', ') + ': take it off first.');
+    if (!armed) return setArmed(true);
+    run(beamStore.deleteQuality(quality, name), toast, 'Deleted.');
     onClose();
   }
   return (
     <Sheet title={quality ? quality.name : 'New beam quality'} onClose={onClose}>
       <fieldset class="plainset" disabled={!edit}>
+        <label class="f">Beam
+          <select value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="">Choose</option>
+            {BEAM_TYPES.map((t) => <option key={t.type} value={t.type}>{t.name}</option>)}
+          </select>
+        </label>
         <label class="f">Name
           <input value={qname} onInput={(e) => setQname(e.target.value)} placeholder="Kota zari" />
         </label>
@@ -410,19 +425,21 @@ function BeamQualityForm({ ctx, quality, onClose }) {
           <input value={colours} onInput={(e) => setColours(e.target.value)} placeholder="Red, White, Blue" />
         </label>
       </fieldset>
-      {quality && (
-        <label class="row" style="gap:10px;margin-bottom:12px">
-          <input type="checkbox" checked={active} disabled={!canOff} onChange={(e) => setActive(e.target.checked)} /> In use
-        </label>
-      )}
       {usedOn.length > 0 && <p class="small muted">On {usedOn.join(', ')}. A change here applies to new passings; old passings keep their pattern.</p>}
-      {(edit || canOff) && <button class="btn" onClick={save}>Save</button>}
+      {edit && <button class="btn" onClick={save}>Save</button>}
+      {canDelete && (
+        usedOn.length ? (
+          <p class="small muted" style="margin-top:12px">To delete it, first take it off {usedOn.join(', ')}.</p>
+        ) : (
+          <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed ? 'Tap again to delete this beam quality' : 'Delete this beam quality'}</button>
+        )
+      )}
     </Sheet>
   );
 }
 
 function BeamQualitiesSheet({ ctx, onClose }) {
-  const list = sortByName(ctx.data.beamQualityList || []);
+  const list = sortByName((ctx.data.beamQualityList || []).filter((q) => q.active !== false));
   const [form, setForm] = useState(null);
   return (
     <Sheet title="Beam qualities" onClose={onClose}>
@@ -433,7 +450,7 @@ function BeamQualitiesSheet({ ctx, onClose }) {
         {list.map((q) => (
           <button class="entry" key={q.id} onClick={() => setForm({ quality: q })}>
             <div class="grow">
-              <div class="cat">{q.name} · {fmtInt(patternEnds(q.pattern))} ends{q.active === false ? ' (not in use)' : ''}</div>
+              <div class="cat">{q.type ? TYPE_NAMES[q.type] : 'Beam not chosen'} · {q.name} · {fmtInt(patternEnds(q.pattern))} ends</div>
               <div class="meta">{patternText(q.pattern)}{(q.colours || []).length ? ' · ' + q.colours.join(', ') : ''}</div>
             </div>
             <span class="muted">›</span>

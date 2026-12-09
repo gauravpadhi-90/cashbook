@@ -9,7 +9,7 @@ import { designOn, rateOn, meterValue, datesIn } from './salary.js';
 import { toPaise } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
 import { emiSeen } from './passbook.js';
-import { passingOn, fmtInt } from './beams.js';
+import { passingOn, fmtInt, beamName } from './beams.js';
 
 // The P&L three ways: without any loan amount, with the loans' interest, or with interest and
 // principal (the whole EMIs and repayments).
@@ -249,7 +249,7 @@ function oneDay(input, prep, date, pw) {
     groups.push({
       key: 'passing',
       label: 'Beam passing',
-      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · Beam ' + beam.slot, amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
+      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot), amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
     });
   }
   if (passing.missing.length) {

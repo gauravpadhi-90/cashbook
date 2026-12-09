@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   patternEnds, patternText, cleanPattern, cleanColours, machineBeams, currentBeams, metersOn, beamStatus, beamCharge,
   endsInUse, ratesFor, withRate, passingPay, passingOn, openReports, monthPassings, publicMachines, checkPassing, beamRows,
+  beamName, slotsText, hasBeams, machinesUsing, qualitiesFor, publicSlots,
 } from '../src/lib/beams.js';
 import { workerPay, KINDS } from '../src/lib/salary.js';
 import { pnlDay, machinesFor } from '../src/lib/pnl.js';
@@ -13,8 +14,8 @@ import { checked, closeCheck } from './firestore-check.js';
 after(() => closeCheck());
 
 // Made-up beam qualities, machines and workers (never real business figures).
-const KZ = { id: 'kz', name: 'Kota zari', pattern: [{ yarn: '40 kota', ends: 1800 }, { yarn: 'Zari', ends: 3200 }, { yarn: '40 kota', ends: 2600 }], colours: ['Red', 'White', 'Blue'] };
-const BD = { id: 'bd', name: 'Border', pattern: [{ yarn: '40 viscose', ends: 1200 }], colours: [] };
+const KZ = { id: 'kz', name: 'Kota zari', type: 'gada', pattern: [{ yarn: '40 kota', ends: 1800 }, { yarn: 'Zari', ends: 3200 }, { yarn: '40 kota', ends: 2600 }], colours: ['Red', 'White', 'Blue'] };
+const BD = { id: 'bd', name: 'Border', type: 'pattern', pattern: [{ yarn: '40 viscose', ends: 1200 }], colours: [] };
 const Q = { kz: KZ, bd: BD };
 const M3 = { id: 'm3', name: 'M3', active: true, beams: ['kz', 'bd'] };
 
@@ -25,6 +26,23 @@ test('patterns: ends, words, tidy lines and colours', () => {
   assert.deepEqual(cleanColours('red, white / Blue,red'), ['Red', 'White', 'Blue']);
   assert.deepEqual(machineBeams(M3, Q).map((s) => [s.slot, s.quality.name]), [[1, 'Kota zari'], [2, 'Border']]);
   assert.deepEqual(machineBeams({ id: 'm9' }, Q), []);
+  // Gada beam is the first, Pattern beam the second; '' = none.
+  assert.deepEqual(machineBeams(M3, Q).map((s) => s.name), ['Gada beam', 'Pattern beam']);
+  const onlyPattern = { id: 'm5', name: 'M5', beams: ['', 'bd'] };
+  assert.deepEqual(machineBeams(onlyPattern, Q).map((s) => [s.slot, s.type, s.name]), [[2, 'pattern', 'Pattern beam']]);
+  assert.equal(hasBeams(onlyPattern), true);
+  assert.equal(hasBeams({ beams: ['', ''] }), false);
+  assert.equal(beamName(1), 'Gada beam');
+  assert.equal(beamName(2), 'Pattern beam');
+  assert.equal(slotsText([1, 2]), 'Gada beam & Pattern beam');
+  assert.deepEqual(machinesUsing([M3, onlyPattern], 'bd').map((u) => [u.machine.name, u.name]), [['M3', 'Pattern beam'], ['M5', 'Pattern beam']]);
+  assert.deepEqual(machinesUsing([M3], 'zz'), []);
+  const untyped = { id: 'u1', name: 'Old', pattern: [] };
+  const off = { id: 'o1', name: 'Gone', type: 'gada', active: false };
+  assert.deepEqual(qualitiesFor([KZ, BD, untyped, off], 'gada').map((q) => q.id), ['kz', 'u1']);
+  assert.deepEqual(qualitiesFor([KZ, BD, untyped, off], 'pattern', 'o1').map((q) => q.id), ['bd', 'u1', 'o1']);
+  assert.deepEqual(publicSlots({ slots: [2] }), [2]);
+  assert.deepEqual(publicSlots({ beams: 2 }), [1, 2]);
 });
 
 const beams = [
@@ -89,7 +107,7 @@ test('passing charges by ends and date, the monthly pay and the P&L day', () => 
   const d = pnlDay(input, '2026-12-02');
   const g = d.groups.find((x) => x.label === 'Beam passing');
   assert.equal(g.total, 155000);
-  assert.equal(g.items[0].name, 'M3 · Beam 1');
+  assert.equal(g.items[0].name, 'M3 · Gada beam');
   const d3 = pnlDay(input, '2026-12-03');
   assert.ok(d3.warnings.some((x) => /No passing charge for 9,000 ends/.test(x.text)));
   const mf = machinesFor(input, '2026-12-01', '2026-12-09');
@@ -106,7 +124,10 @@ test('reports, month lists, the job card machine list, the form check, Excel', (
   ];
   assert.deepEqual(openReports(reps).map((r) => r.id), ['r1', 'r2']);
   assert.deepEqual(monthPassings(beams, '2026-12').map((b) => b.id), ['d', 'c', 'b']);
-  assert.deepEqual(publicMachines([M3, { id: 'm1', name: 'M1', beams: [] }, { id: 'm2', name: 'M2', active: false, beams: ['kz'] }]), [{ id: 'm3', name: 'M3', beams: 2 }]);
+  assert.deepEqual(publicMachines([M3, { id: 'm1', name: 'M1', beams: [] }, { id: 'm2', name: 'M2', active: false, beams: ['kz'] }, { id: 'm5', name: 'M5', beams: ['', 'bd'] }]), [
+    { id: 'm3', name: 'M3', slots: [1, 2], beams: 2 },
+    { id: 'm5', name: 'M5', slots: [2], beams: 1 },
+  ]);
   assert.deepEqual(endsInUse([KZ, BD, { name: 'Off', active: false, pattern: [{ yarn: 'a', ends: 5 }] }]), [{ ends: 7600, names: ['Kota zari'] }, { ends: 1200, names: ['Border'] }]);
 
   const base = { machine: M3, date: '2026-12-09', today: '2026-12-09' };
@@ -121,7 +142,7 @@ test('reports, month lists, the job card machine list, the form check, Excel', (
 
   const rows = beamRows([{ ...beams[1], qualityName: 'Kota zari', pattern: KZ.pattern, colour: 'Red', beamNo: '245', meters: 1200 }], { days, today: '2026-12-09', workers: { w1: { name: 'Suresh Patel' } }, rates: withRate([], 7600, '2026-12-01', 1200), withPay: true });
   assert.equal(rows[0].length, 13);
-  assert.deepEqual(rows[1].slice(0, 3), ['2026-12-02', 'M3', 1]);
+  assert.deepEqual(rows[1].slice(0, 3), ['2026-12-02', 'M3', 'Gada beam']);
   assert.equal(rows[1][9], 'Suresh Patel');
   assert.equal(rows[1][12], 1200);
 });
@@ -129,7 +150,13 @@ test('reports, month lists, the job card machine list, the form check, Excel', (
 test('beam store: passing, photo, finished from a report, not finished, job card report', async () => {
   const backend = checked(createLocalBackend());
   const b = makeBeamStore(backend);
-  await b.saveQuality({ name: 'Kota zari', pattern: KZ.pattern, colours: KZ.colours }, 'Office');
+  await b.saveQuality({ name: 'Kota zari', type: 'gada', pattern: KZ.pattern, colours: KZ.colours }, 'Office');
+  await b.saveQuality({ id: 'q9', name: 'Made by mistake', type: 'pattern', pattern: BD.pattern, colours: [] }, 'Office');
+  assert.equal((await backend.read(['salary', 'jacquard', 'beamQualities', 'q9'])).type, 'pattern');
+  await b.deleteQuality({ id: 'q9', name: 'Made by mistake' }, 'Office');
+  const gone = await backend.read(['salary', 'jacquard', 'beamQualities', 'q9']);
+  assert.equal(gone.active, false);
+  assert.equal(gone.name, 'Made by mistake');
   const { ids, done } = b.savePassing({
     machine: M3,
     date: '2026-12-09',

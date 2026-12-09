@@ -150,7 +150,9 @@ function Main({ user, production }) {
     if (!mayList || !listId || !pubList.ready || pubList.error || !machines.ready || !drive.ready) return;
     const want = publicMachines(machines.items);
     const have = pubList.data || {};
-    if (JSON.stringify(have.machines || []) !== JSON.stringify(want) || (have.drive || '') !== driveUrl) {
+    // Firebase may hand the list back with its fields in another order, so compare the values only.
+    const same = (list) => JSON.stringify((list || []).map((m) => [m.id, m.name, m.slots || null, m.beams]));
+    if (same(have.machines) !== same(want) || (have.drive || '') !== driveUrl) {
       beamStore.syncMachinesList(listId, want, driveUrl).catch(() => {});
     }
   }, [mayList, listId, pubList, machines, drive]);

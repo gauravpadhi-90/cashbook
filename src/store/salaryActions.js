@@ -429,6 +429,8 @@ export function describeSalaryLog(it) {
     case 'beamq-add':
     case 'beamq-edit':
       return who + (it.action === 'beamq-add' ? ' added beam quality ' : ' changed beam quality ') + it.name + ' (' + Number(it.ends || 0).toLocaleString('en-IN') + ' ends)';
+    case 'beamq-delete':
+      return who + ' deleted beam quality ' + it.name;
     case 'machine-beams':
       return who + ' set the beams of ' + it.name + ': ' + it.beams;
     case 'beam-pass':
