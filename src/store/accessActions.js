@@ -57,6 +57,14 @@ export function makeAccessStore(backend) {
       return backend.commit(writes);
     },
 
+    // Which email is the master (yours) and which the shared login (Dad's phone), kept on the jacquard
+    // book: the rules copied from the apps are filled in from it.
+    recordLogins(fields) {
+      const logins = {};
+      for (const [k, v] of Object.entries(fields)) if (v) logins[k] = String(v).trim().toLowerCase();
+      return backend.commit([{ path: ['books', 'jacquard'], mode: 'merge', data: { logins } }]);
+    },
+
     // The logins made before the logins page (the shared login and the supervisors) come in with
     // exactly what they could do. have: emails that already have a document. Returns how many came in.
     async bringIn({ shared, supervisors, have }, by) {

@@ -90,10 +90,16 @@ export function legacyAreas({ ownerReadable, supervisor }) {
 // A login's access, worked out from what it could read: its own access document, the jacquard book
 // (its logins record names the master; only owners could read it before the logins page) and the
 // salary settings (the old supervisors list). Each is { ready, data, error } as watchDoc gives it.
-export function accessFrom({ email, own, book, config }) {
+// personal: the personal and trading passbook (bank/personal), which Firebase's rules open only to the
+// master. A login Firebase lets in there is the master, whatever email the logins record holds (it
+// may be an older one); a login Firebase refuses there is not, even if the record names it.
+export function accessFrom({ email, own, book, config, personal }) {
   const me = String(email || '').toLowerCase();
   const logins = book && !book.error && book.data ? book.data.logins : null;
-  const master = !!(me && logins && logins.me && String(logins.me).toLowerCase() === me);
+  const opensPersonal = !!(personal && personal.ready && !personal.error && !personal.fromCache);
+  const refusedPersonal = !!(personal && personal.error);
+  const recorded = !!(me && logins && logins.me && String(logins.me).toLowerCase() === me);
+  const master = opensPersonal || (recorded && !refusedPersonal);
   // The old rules refuse to read the access documents at all; the new ones let a login read its own.
   const newRules = !!(own && own.ready && !own.error);
   if (master) return makeAccess({ master: true, newRules, email: me });

@@ -16,28 +16,59 @@ export function LoginsSheet({ ctx, onClose }) {
   const [st, setSt] = useState({ ready: false, items: [] });
   const [form, setForm] = useState(null); // null | 'new' | a login
   const [rules, setRules] = useState(false);
-  const brought = useRef(false);
+  const [sharedDraft, setSharedDraft] = useState('');
+  const brought = useRef('');
   const logins = access.logins || {};
   useEffect(() => acc.watchAll(setSt), []);
 
-  // The logins made before ticks (the shared login and the supervisors) come in once, with exactly
-  // what they could do, as soon as Firebase has the new rules.
+  // Firebase has just shown this login is the master: keep the record right (the rules copied from
+  // the apps are filled in from it), also when it still held an older email.
   useEffect(() => {
-    if (!access.master || !st.ready || st.error || brought.current) return;
-    brought.current = true;
+    if (access.master && access.email && access.email !== 'trial' && logins.me !== access.email) acc.recordLogins({ me: access.email }).catch(() => {});
+  }, [access.master, access.email, logins.me]);
+
+  // The logins made before ticks (the shared login and the supervisors) come in with exactly what they
+  // could do, as soon as Firebase has the new rules (and again when the shared login's email is given).
+  const before = [logins.shared || '', ...(access.supervisors || [])].join(',');
+  useEffect(() => {
+    if (!access.master || !st.ready || st.error || brought.current === before) return;
+    brought.current = before;
     acc
       .bringIn({ shared: logins.shared, supervisors: access.supervisors, have: st.items.map((x) => x.id) }, name)
       .then((n) => n && toast(n + (n === 1 ? ' login' : ' logins') + ' from before came in with what they could do.'))
       .catch((e) => toast(errorText(e)));
-  }, [st.ready, st.error]);
+  }, [st.ready, st.error, before]);
 
   if (!access.master) {
+    // No master yet: make your own login. Otherwise this is another login (the shared one, say).
     return (
       <Sheet title="Logins" onClose={onClose}>
-        <p class="small muted" style="margin-top:-6px">Logins are managed by the master login: your own. Make it first:</p>
-        <OwnLoginCard ctx={ctx} />
+        {!logins.me ? (
+          <>
+            <p class="small muted" style="margin-top:-6px">Logins are managed by the master login: your own. Make it first:</p>
+            <OwnLoginCard ctx={ctx} />
+          </>
+        ) : (
+          <div class="card">
+            <p style="margin-top:0">Logins open only with your own login, the master. This app is signed in as <b>{access.email || 'another login'}</b>.</p>
+            <p class="small muted" style="margin-bottom:0">Tap Sign out at the bottom of Setup, then sign in here with your own email and password.</p>
+          </div>
+        )}
       </Sheet>
     );
+  }
+
+  async function saveShared() {
+    const e = sharedDraft.trim().toLowerCase();
+    if (!validEmail(e)) return toast('Type the email the shared login uses.');
+    if (e === access.email) return toast('That is your own login. Type the email Dad’s phone signs in with.');
+    try {
+      await acc.recordLogins({ me: access.email, shared: e });
+      setSharedDraft('');
+      toast('Saved.');
+    } catch (x) {
+      toast(errorText(x));
+    }
   }
 
   const mine = access.email;
@@ -58,6 +89,17 @@ export function LoginsSheet({ ctx, onClose }) {
           </span>
         </div>
       </div>
+
+      {!logins.shared && (
+        <div class="card">
+          <h2>The shared login</h2>
+          <p class="small muted" style="margin-top:-4px">Which email does Dad's phone sign in with? It brings that login in here, and goes into the safety rules.</p>
+          <div class="row" style="gap:8px">
+            <input class="grow plain" type="email" autocapitalize="off" placeholder="name@example.com" value={sharedDraft} onInput={(e) => setSharedDraft(e.target.value)} />
+            <button class="btn small" onClick={saveShared}>Save</button>
+          </div>
+        </div>
+      )}
 
       {refused && (
         <div class="card">

@@ -23,6 +23,9 @@ export function useAccess(user) {
   const [own, setOwn] = useState({ ready: false });
   const [book, setBook] = useState({ ready: false });
   const [config, setConfig] = useState({ ready: false });
+  // Firebase opens the personal and trading passbook only to the master: that tells who the master is.
+  const [personal, setPersonal] = useState({ ready: local });
+  useEffect(() => (local || !user ? undefined : backend.watchDoc(['bank', 'personal'], setPersonal, { server: true })), [email]);
   useEffect(() => {
     setOwn({ ready: false });
     if (!email) {
@@ -39,8 +42,8 @@ export function useAccess(user) {
     const supervisors = (config.data && config.data.supervisors) || [];
     let a;
     if (local) a = trialAccess(own, params);
-    else if (!own.ready || !book.ready || !config.ready) a = makeAccess({ ready: false });
-    else a = accessFrom({ email, own, book, config });
+    else if (!own.ready || !book.ready || !config.ready || !personal.ready) a = makeAccess({ ready: false });
+    else a = accessFrom({ email, own, book, config, personal });
     return { ...a, logins, supervisors };
-  }, [local, email, own, book, config]);
+  }, [local, email, own, book, config, personal]);
 }

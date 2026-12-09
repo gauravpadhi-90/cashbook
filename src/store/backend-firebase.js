@@ -141,10 +141,13 @@ export function createFirebaseBackend(config) {
         (err) => cb({ ready: true, items: [], error: (err && err.code) || 'error' })
       );
     },
-    watchDoc(path, cb) {
+    // fromCache: true until Firebase itself has answered (offline, the phone's copy answers first).
+    // opts.server: also tell when Firebase's own answer arrives (it may not change the data).
+    watchDoc(path, cb, opts = {}) {
       return onSnapshot(
         doc(db, ...path),
-        (snap) => cb({ ready: true, data: snap.exists() ? plain(snap.data(est)) : null }),
+        { includeMetadataChanges: !!opts.server },
+        (snap) => cb({ ready: true, data: snap.exists() ? plain(snap.data(est)) : null, fromCache: snap.metadata.fromCache }),
         (err) => cb({ ready: true, data: null, error: (err && err.code) || 'error' })
       );
     },

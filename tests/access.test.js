@@ -71,6 +71,25 @@ test('who is who, from what a login could read', () => {
   assert.deepEqual(accessFrom({ email: 'new@x.app', own: ok(null), book: refused, config: refused }).areas, {});
 });
 
+test('the master is whoever Firebase lets into the personal accounts', () => {
+  const ok = (data, fromCache = false) => ({ ready: true, data, fromCache });
+  const refused = { ready: true, data: null, error: 'permission-denied' };
+  const old = ok({ logins: { shared: 'shared@x.app', me: 'first@x.app' } }); // an older own login on record
+  const config = ok({});
+  // A new own login that the rules know: master, although the record names an older email.
+  assert.equal(accessFrom({ email: 'me@x.app', own: refused, book: old, config, personal: ok(null) }).master, true);
+  // Offline the phone's copy answers first: that alone doesn't make a master...
+  assert.equal(accessFrom({ email: 'shared@x.app', own: refused, book: old, config, personal: ok(null, true) }).master, false);
+  // ...but the record still does, until Firebase says otherwise.
+  assert.equal(accessFrom({ email: 'first@x.app', own: refused, book: old, config, personal: ok(null, true) }).master, true);
+  assert.equal(accessFrom({ email: 'first@x.app', own: refused, book: old, config, personal: refused }).master, false);
+  // The shared login: refused there, so not the master; before the logins page it keeps everything.
+  const shared = accessFrom({ email: 'shared@x.app', own: refused, book: old, config, personal: refused });
+  assert.equal(shared.master, false);
+  assert.equal(shared.legacy, true);
+  assert.ok(sameAreas(shared.areas, EVERYTHING));
+});
+
 test('in a few words, and what a box change is', () => {
   assert.equal(rightsSummary(EVERYTHING), 'Everything');
   assert.equal(rightsSummary({}), 'Nothing');

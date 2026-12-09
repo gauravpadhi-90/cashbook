@@ -62,7 +62,7 @@ export function SetupView({ ctx }) {
         </button>
       </div>
 
-      {(access.master || (!(access.logins && access.logins.me) && access.legacy && access.can('pnl', 'edit'))) && (
+      {(access.master || access.legacy) && (
         <div class="card">
           <button class="linkrow" onClick={() => setSheet('logins')}>
             🔐 Logins <span>who may see, add, edit or delete ›</span>

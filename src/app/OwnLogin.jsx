@@ -29,7 +29,8 @@ function copyText(text, toast) {
 // The rules to paste, with the steps. shared: the cashbook login's email when known.
 export function RulesSteps({ ctx, logins, why }) {
   const email = ctx.user && ctx.user.email ? ctx.user.email.toLowerCase() : '';
-  const me = logins && logins.me;
+  // The master's own email goes in as yours, even when the logins record still holds an older one.
+  const me = (ctx.access && ctx.access.master && email) || (logins && logins.me);
   const shared = (logins && logins.shared) || (email && email !== me ? email : '');
   const text = rulesText(shared, me);
   const [show, setShow] = useState(false);
