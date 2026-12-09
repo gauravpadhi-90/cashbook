@@ -19,8 +19,8 @@ export function DayView({ ctx }) {
   const notes = d ? (date === today ? [{ level: 'info', text: 'Today isn’t over yet: the costs are for the whole day, the meters only as far as they’re typed in.' }] : []).concat(d.warnings) : [];
   const listNote = !pd.settings.listStart && !pd.expenses.length
     ? 'Start your expense list in Setup: rent, fixed salaries, EMIs and the rest.'
-    : pd.settings.listStart === 'august' && !pd.settings.listChecked
-      ? 'Check your expense list in Setup: it was started from the August Excel.'
+    : pd.settings.listStart && pd.settings.listStart !== 'empty' && !pd.settings.listChecked
+      ? 'Check your expense list in Setup: it was started from your old Excel.'
       : '';
 
   return (

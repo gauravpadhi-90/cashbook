@@ -2,7 +2,7 @@
 // where only the owner login can read or write. Every change also writes a line to the salary
 // app's change history.
 //   pnl/settings   { startDate, power: [{ from, amount }], categories: { name: true|false },
-//                    listStart: 'august'|'empty', listChecked }
+//                    listStart: 'empty' or the old file it came from, listChecked }
 //   pnl/prices     { designs: { designId: [{ from, amount }] } }   ₹ earned per meter of a design
 //   pnl/expenses   { items: { id: { name, heading, how, history: [{ from, amount }], order } } }
 //   pnl/b-<id>     { kind: 'bank', date, name, amount, note, by, at }   a payment made by bank
@@ -10,7 +10,7 @@
 //                    events: { id: { type, date, ... } }, order, closed?, removed? }   a loan (src/lib/loans.js)
 //   settings.links { id: { name, url, order } }   your own links on the Links tab
 import { NOW, DEL } from './now.js';
-import { withChange, AUGUST_LIST } from '../lib/pnl.js';
+import { withChange } from '../lib/pnl.js';
 
 export function makePnlStore(backend) {
   const S = (...rest) => ['salary', 'jacquard', ...rest];
@@ -67,19 +67,12 @@ export function makePnlStore(backend) {
       ]);
     },
 
-    // Starts the expense list: from the August Excel (without the Rapier's items), or empty.
-    startList(source, from, by) {
-      const items = {};
-      const writes = [];
-      if (source === 'august') {
-        AUGUST_LIST.forEach((x, i) => {
-          items[backend.newId()] = { name: x.name, heading: x.heading, how: x.how, history: [{ from, amount: x.amount }], order: Date.now() + i };
-        });
-        writes.push({ path: P('expenses'), mode: 'merge', data: { items } });
-      }
-      writes.push({ path: P('settings'), mode: 'merge', data: { listStart: source, listChecked: false } });
-      writes.push(log({ action: 'pnl-list-start', source, count: Object.keys(items).length, by }));
-      return commit(writes);
+    // Starts an empty expense list; the items are then added one by one.
+    startList(by) {
+      return commit([
+        { path: P('settings'), mode: 'merge', data: { listStart: 'empty', listChecked: false } },
+        log({ action: 'pnl-list-start', source: 'empty', count: 0, by }),
+      ]);
     },
 
     markListChecked(by) {

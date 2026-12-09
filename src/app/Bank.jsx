@@ -967,7 +967,7 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   async function save() {
     const name = String(f.name || '').trim().slice(0, 40);
-    if (!name) return ctx.toast('Give the account a name, like TMB Sunrise Weaves.');
+    if (!name) return ctx.toast('Give the account a name, like SBI Current.');
     const last4 = String(f.last4 || '').replace(/\D/g, '').slice(-4);
     const fields = { name, bank: String(f.bank || '').trim().slice(0, 30), last4, kind: f.kind };
     if (editing && group === 'jacquard' && f.kind === 'od') fields.loan = f.loan || '';
@@ -990,7 +990,7 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
     <div>
       <label class="f">
         Name
-        <input value={f.name} maxLength={40} onInput={set('name')} placeholder="TMB Sunrise Weaves" />
+        <input value={f.name} maxLength={40} onInput={set('name')} placeholder="SBI Current" />
       </label>
       <label class="f">
         Bank

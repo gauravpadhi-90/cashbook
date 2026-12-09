@@ -437,7 +437,7 @@ export function describeSalaryLog(it) {
     case 'pnl-expense-remove':
       return who + ' removed ' + it.name + ' from the P&L list';
     case 'pnl-list-start':
-      return who + ' started the P&L expense list ' + (it.source === 'august' ? 'from the August Excel (' + it.count + ' items)' : 'empty');
+      return who + ' started the P&L expense list ' + (it.source === 'empty' ? 'empty' : 'from the old Excel (' + it.count + ' items)');
     case 'pnl-list-checked':
       return who + ' marked the P&L expense list as checked';
     case 'pnl-bank-add':

@@ -28,20 +28,6 @@ export const POWER_RATE = 200;
 // A price or amount set "from the start" counts for every day.
 export const FROM_START = '2000-01-01';
 
-// Example items: the real list was taken out of this public code.
-export const AUGUST_LIST = [
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed salary', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
-  { name: 'Example', heading: 'Fixed expenses', how: 'month', amount: 1000 },
-];
-
 const r2 = (n) => Math.round(n * 100) / 100;
 const shiftMonthKey = (mk, n) => shiftMonth(mk, n);
 const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true });

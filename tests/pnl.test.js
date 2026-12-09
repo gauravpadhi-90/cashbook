@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   amountOn, withChange, dayMeters, firstDataDate, categoryCounts, powerUnits, pnlFor, pnlDay, machinesFor,
-  headingOrder, expenseList, AUGUST_LIST, FROM_START, POWER_RATE,
+  headingOrder, expenseList, FROM_START, POWER_RATE,
 } from '../src/lib/pnl.js';
 import { readingUse, dayChanges } from '../src/lib/salary.js';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -184,8 +184,6 @@ test('small helpers', () => {
   assert.equal(firstDataDate({}), null);
   assert.deepEqual(headingOrder([{ heading: 'Repairs' }, { heading: 'EMI' }, { heading: 'Insurance' }]), ['Fixed salary', 'Daily salary', 'Fixed expenses', 'EMI', 'Insurance', 'Repairs']);
   assert.deepEqual(expenseList({ items: { b: { name: 'B', order: 2 }, a: { name: 'A', order: 1 } } }).map((x) => x.id), ['a', 'b']);
-  assert.ok(!AUGUST_LIST.some((x) => /rapier|wireman/i.test(x.name)));
-  assert.equal(AUGUST_LIST.length, 10);
 });
 
 test('P&L store: prices, the expense list, bank payments and settings, each with a history line', async () => {
@@ -216,11 +214,9 @@ test('P&L store: prices, the expense list, bank payments and settings, each with
   await p.removeExpense(item, 'Gaurav');
   assert.equal(expenseList(docs.expenses).length, 0);
 
-  await p.startList('august', '2026-12-07', 'Gaurav');
-  const list = expenseList(docs.expenses);
-  assert.equal(list.length, AUGUST_LIST.length);
-  assert.ok(list.every((x) => x.history[0].from === '2026-12-07'));
-  assert.equal(docs.settings.listStart, 'august');
+  await p.startList('Gaurav');
+  assert.equal(expenseList(docs.expenses).length, 0);
+  assert.equal(docs.settings.listStart, 'empty');
   assert.equal(docs.settings.listChecked, false);
   await p.markListChecked('Gaurav');
   assert.equal(docs.settings.listChecked, true);
@@ -244,7 +240,9 @@ test('P&L store: prices, the expense list, bank payments and settings, each with
   assert.equal(log.length, 15);
   assert.ok(words.every((w) => !w.endsWith('made a change')), words.join('\n'));
   assert.ok(words.includes('Gaurav set the P&L price of Butta to ₹42/m from 2026-12-10'));
-  assert.ok(words.includes('Gaurav started the P&L expense list from the August Excel (10 items)'));
+  assert.ok(words.includes('Gaurav started the P&L expense list empty'));
+  // A list started earlier from the old Excel still reads well in the history.
+  assert.equal(describeSalaryLog({ action: 'pnl-list-start', source: 'august', count: 10, by: 'Gaurav' }), 'Gaurav started the P&L expense list from the old Excel (10 items)');
   assert.ok(words.includes('Gaurav stopped Shed rent from 2027-02-01'));
 });
 

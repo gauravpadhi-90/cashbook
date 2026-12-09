@@ -12,7 +12,7 @@ test('bank store: an account, an upload over two months, names, a party, a row, 
   const backend = checked(createLocalBackend());
   backend._reset();
   const bank = makeBankStore(backend);
-  const acct = await bank.addAccount('jacquard', { name: 'TMB Sunrise Weaves', bank: 'TMB', last4: '2345', kind: 'bank' }, 'Gaurav');
+  const acct = await bank.addAccount('jacquard', { name: 'TMB Current', bank: 'TMB', last4: '2345', kind: 'bank' }, 'Gaurav');
   const rows = withIds(acct, [
     { date: '2026-11-30', text: 'UPI/DR/1234567/DGVCL', dr: 50000, cr: 0, bal: 950000, seq: 0 },
     { date: '2026-12-01', text: 'NEFT KRISHNA YARN', dr: 0, cr: 100000, bal: 1050000, seq: 1 },

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { pnl, sal } from './store.js';
 import {
-  amountOn, headingOrder, firstDataDate, categoryCounts, HOW, HOW_UNIT, HOW_NOTE, POWER_RATE, FROM_START, AUGUST_LIST,
+  amountOn, headingOrder, firstDataDate, categoryCounts, HOW, HOW_UNIT, HOW_NOTE, POWER_RATE, FROM_START,
 } from '../lib/pnl.js';
 import { sortByName } from '../lib/salary.js';
 import { categoryLists } from '../lib/categories.js';
@@ -16,6 +16,8 @@ import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
 
 const money = (rs) => '₹' + Number(rs || 0).toLocaleString('en-IN');
 const fromText = (from) => (!from || from <= FROM_START ? 'from the start' : 'from ' + shortDate(from));
+// A list started from an old file (not empty) asks once to be checked.
+const fromFile = (s) => !!s.listStart && s.listStart !== 'empty';
 const historyText = (h, unit) => h.map((x) => (x.amount === 0 ? 'stopped ' + fromText(x.from) : money(x.amount) + (unit ? ' ' + unit : '') + ' ' + fromText(x.from))).join(' · ');
 
 export function SetupView({ ctx }) {
@@ -25,7 +27,7 @@ export function SetupView({ ctx }) {
   const designs = data.designList.filter((d) => d.active !== false);
   const priced = designs.filter((d) => amountOn(pd.prices[d.id], today) !== null).length;
   const s = pd.settings;
-  const listBadge = !s.listStart && !pd.expenses.length ? 'Start it' : s.listStart === 'august' && !s.listChecked ? 'Check it' : pd.expenses.length + ' items';
+  const listBadge = !s.listStart && !pd.expenses.length ? 'Start it' : fromFile(s) && !s.listChecked ? 'Check it' : pd.expenses.length + ' items';
   const rate = amountOn(s.power, today);
   const close = () => setSheet('');
 
@@ -161,7 +163,7 @@ function PriceForm({ ctx, design, onBack, onClose }) {
 // ---- Expense list ----
 
 function ExpensesSheet({ ctx, onClose }) {
-  const { pd, data, today, start, toast, name } = ctx;
+  const { pd, data, today, toast, name } = ctx;
   const [edit, setEdit] = useState(null);
   const [busy, setBusy] = useState(false);
   if (edit) return <ExpenseForm ctx={ctx} item={edit === 'new' ? null : edit} onBack={() => setEdit(null)} onClose={onClose} />;
@@ -182,21 +184,17 @@ function ExpensesSheet({ ctx, onClose }) {
     return (
       <Sheet title="Expense list" onClose={onClose}>
         <p style="margin-top:0">Your regular costs: fixed salaries, daily salaries, rent, EMIs and the rest. Each one counts on every day, worked out from how often it's paid.</p>
-        <button class="btn" disabled={busy} onClick={() => run(pnl.startList('august', start, name), 'List started.')}>Start from my August Excel</button>
-        <p class="small muted">
-          Adds {AUGUST_LIST.length} items from {shortDate(start)}: {AUGUST_LIST.map((x) => x.name + ' ' + money(x.amount)).join(', ')}. The Rapier's own items are left out; rent and the supervisor count in full.
-        </p>
-        <button class="btn alt" disabled={busy} onClick={() => run(pnl.startList('empty', start, name), 'List started.')}>Start empty</button>
+        <button class="btn" disabled={busy} onClick={() => run(pnl.startList(name), 'List started.')}>Start the list</button>
       </Sheet>
     );
   }
 
   return (
     <Sheet title="Expense list" onClose={onClose}>
-      {s.listStart === 'august' && !s.listChecked && (
+      {fromFile(s) && !s.listChecked && (
         <div class="checkcard">
           <b>Check this list</b>
-          <p>It was started from your August Excel without the Rapier's items. Check each amount, remove anyone who is also in the Salary app (they're counted from there), and add your EMIs. Then tap List checked.</p>
+          <p>It was started from your old Excel. Check each amount, remove anyone who is also in the Salary app (they're counted from there), and add your EMIs. Then tap List checked.</p>
           <button class="btn small" disabled={busy} onClick={() => run(pnl.markListChecked(name), 'Marked as checked.')}>List checked</button>
         </div>
       )}
