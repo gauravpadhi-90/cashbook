@@ -5,6 +5,9 @@ import code from '../../drive-script/Code.gs?raw';
 import manifest from '../../drive-script/appsscript.json?raw';
 import { scriptText, validScriptUrl, fileErrorText, sizeText, SCRIPT_VERSION } from '../lib/files.js';
 import { Sheet, errorText } from '../app/ui.jsx';
+import { forgetGoogleStatus } from '../app/OneTap.jsx';
+
+const USER_SETTINGS = 'https://script.google.com/home/usersettings';
 
 // P&L › Setup › Google Drive (the master only): sets up the small Google script in the other Gmail
 // that keeps beam card photos and statement files in its Google Drive and sends the Production
@@ -16,10 +19,15 @@ export function DriveSheet({ ctx, onClose }) {
   const saved = (st.data && st.data.url) || '';
   const [url, setUrl] = useState('');
   useEffect(() => {
-    if (st.ready) setUrl(saved);
+    if (st.ready) setUrl((u) => u || saved); // a link already typed or pasted stays
   }, [st.ready, saved]);
   const [check, setCheck] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  // Opened with the script set up: check it at once, so an update shows without a tap.
+  useEffect(() => {
+    if (st.ready && saved && !check && !busy) test(saved);
+  }, [st.ready, saved]);
   const app = location.origin + import.meta.env.BASE_URL;
   const project = (firebaseConfig && firebaseConfig.projectId) || 'trial';
 
@@ -54,7 +62,28 @@ export function DriveSheet({ ctx, onClose }) {
     await test(u);
   }
 
+  // Update script: the script takes its new code from the app's website (the master only).
+  async function update() {
+    setUpdating(true);
+    try {
+      const r = await files.update(saved);
+      toast(r.same ? 'The script is already up to date.' : 'Script updated.');
+      forgetGoogleStatus();
+      await new Promise((ok) => setTimeout(ok, 2000)); // Google takes a moment to switch versions
+      await test(saved);
+    } catch (e) {
+      setCheck({ ...check, updateError: fileErrorText(e) });
+    }
+    setUpdating(false);
+  }
+
   const old = check && !check.error && (check.version || 0) < SCRIPT_VERSION;
+  const copyButtons = (
+    <div class="row" style="gap:8px;margin:6px 0">
+      <button class="btn small alt" onClick={() => copy(scriptText(code, { project, app }), 'The script')}>Copy script</button>
+      <button class="btn small alt" onClick={() => copy(manifest, 'The settings')}>Copy settings</button>
+    </div>
+  );
   return (
     <Sheet title="Google Drive" onClose={onClose}>
       <p class="small" style="margin-top:-6px">Beam card photos and bank statement files are kept in your other Gmail's Google Drive, in a folder called <b>Tashi files</b>, through a small Google script in that Gmail. It also sends the Production app's Beam finished notifications.</p>
@@ -74,13 +103,37 @@ export function DriveSheet({ ctx, onClose }) {
             ✓ Working. It keeps files in <b>{check.email}</b>'s Drive: {sizeText(check.used)} of {sizeText(check.limit)} used (shared with that Gmail's mail and Photos).
           </p>
         )}
-        {old && <div class="warn" style="margin:10px 0 0">The script in Google is older than the app. Copy it again (step 2) and deploy a new version (last step).</div>}
+        {old && check.canUpdate && (
+          <div class="warn" style="margin:10px 0 0">
+            A newer script is ready.
+            <button class="btn" style="margin-top:8px" disabled={updating || busy} onClick={update}>{updating ? 'Updating…' : 'Update script'}</button>
+            {check.updateError && <p class="small" style="margin:8px 0 0">{check.updateError}</p>}
+          </div>
+        )}
+        {old && !check.canUpdate && (
+          <div class="warn" style="margin:10px 0 0">
+            The script in Google is older than the app. Update it once by hand, on a computer; after that, updates take one tap here.
+            <ol class="small steps" style="margin-top:8px">
+              <li>
+                In the other Gmail, open <a href={USER_SETTINGS} target="_blank" rel="noopener">script.google.com/home/usersettings</a> and turn on <b>Google Apps Script API</b>.
+              </li>
+              <li>
+                Open your script. Paste the script over <b>Code.gs</b> and the settings over <b>appsscript.json</b>, then Save (💾).
+                {copyButtons}
+              </li>
+              <li>Deploy › Manage deployments › ✏️ › Version: <b>New version</b> › Deploy, and allow the new permissions. If Google doesn't ask, tap Run ▶ once and allow.</li>
+            </ol>
+          </div>
+        )}
       </div>
 
       <div class="card">
         <h3 class="h3">Set it up once (easiest on a computer)</h3>
         <ol class="small steps">
           <li>Sign in to the other Gmail and open <b>script.google.com</b> › New project.</li>
+          <li>
+            Open <a href={USER_SETTINGS} target="_blank" rel="noopener">script.google.com/home/usersettings</a> and turn on <b>Google Apps Script API</b>, so the script can update itself later.
+          </li>
           <li>
             In <b>Code.gs</b>, select everything and paste the script over it.
             <button class="btn small alt" style="display:block;margin-top:6px" onClick={() => copy(scriptText(code, { project, app }), 'The script')}>Copy script</button>
@@ -98,7 +151,7 @@ export function DriveSheet({ ctx, onClose }) {
           <input value={url} onInput={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" />
         </label>
         <button class="btn" disabled={busy} onClick={save}>Save and check</button>
-        <p class="small muted" style="margin-bottom:0">When the app asks for a new script later: copy it again, paste it over Code.gs, then Deploy › Manage deployments › ✏️ › Version: New version › Deploy. The link stays the same.</p>
+        <p class="small muted" style="margin-bottom:0">Later updates: tap <b>Update script</b> when it shows here. Only when an update needs a new Google permission, the app says so: then paste the script and settings again and deploy a new version (Deploy › Manage deployments › ✏️ › Version: New version › Deploy). The link stays the same.</p>
       </div>
     </Sheet>
   );

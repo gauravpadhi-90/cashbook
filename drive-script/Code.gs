@@ -5,13 +5,29 @@
 // Every request from the apps carries the person's app login. Before keeping, opening or binning a
 // file, the script asks Firebase, with that same login, for the record the file belongs to, so
 // Firebase's safety rules decide: a login that may not see the record gets nothing.
+//
+// For the master login only, it also updates itself and Firebase's safety rules (P&L › Setup). The
+// new code and rules come only from the app's own website, never from the phone that asks; the
+// rules there carry placeholders, and the two login emails are filled in here.
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 2;
+var VERSION = 3;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
+// The Google permissions this script has (the same list as appsscript.json). An update that needs
+// more can't be done from the app: it is pasted once more by hand, so Google can ask.
+var SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/script.external_request',
+  'https://www.googleapis.com/auth/firebase.messaging',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/script.projects',
+  'https://www.googleapis.com/auth/script.deployments',
+  'https://www.googleapis.com/auth/firebase',
+];
+var EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,24}$/;
 
 // The records a file can belong to.
 var PATHS = {
@@ -28,6 +44,10 @@ var ACTIONS = {
   unregister: unregister,
   notify: notify,
   testPush: testPush,
+  update: selfUpdate,
+  rules: rulesStatus,
+  rulesUpdate: rulesUpdate,
+  rulesBack: rulesBack,
 };
 
 function doGet() {
@@ -117,7 +137,7 @@ function fileRef(doc, kind) {
 
 function ping(req) {
   readDoc('settings/drive', req.token); // any real app login may read it
-  return { email: Session.getEffectiveUser().getEmail(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit() };
+  return { email: Session.getEffectiveUser().getEmail(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit(), canUpdate: true };
 }
 
 function filePut(req) {
@@ -207,11 +227,12 @@ function checkBeams(token) {
   if (code !== 200) throw new Error('not-allowed');
 }
 
+function hex(bytes) {
+  return bytes.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
 function shortHash(s) {
-  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s)
-    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); })
-    .join('')
-    .slice(0, 32);
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s)).slice(0, 32);
 }
 
 function register(req) {
@@ -299,4 +320,154 @@ function send(list, title, body, tag) {
   });
   if (!sent && errors.length) throw new Error('push-failed ' + errors[0]);
   return { sent: sent, failed: errors.length };
+}
+
+// ---- Updates from the app (the master login only) ----
+
+// Only the master may list the logins (access/), so Firebase's answer tells the master apart.
+function checkMaster(token) {
+  if (!token) throw new Error('not-master');
+  var r = UrlFetchApp.fetch(docUrl('access') + '?pageSize=1', { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+  var code = r.getResponseCode();
+  if (code === 401) throw new Error('login-expired');
+  if (code !== 200) throw new Error('not-master');
+  return tokenEmail(token);
+}
+
+// A file from the app's own website (published with the app), never from the caller.
+function fromApp(path) {
+  var r = UrlFetchApp.fetch(APP + path + '?t=' + Date.now(), { muteHttpExceptions: true, followRedirects: true });
+  if (r.getResponseCode() !== 200) throw new Error('not-ready');
+  return r.getContentText('UTF-8');
+}
+
+function shortError(text) {
+  try {
+    var j = JSON.parse(text);
+    return String((j.error && j.error.message) || text).slice(0, 200);
+  } catch (x) {
+    return String(text).slice(0, 200);
+  }
+}
+
+function apiResult(r, api) {
+  var code = r.getResponseCode();
+  var text = r.getContentText();
+  if (code >= 200 && code < 300) return text ? JSON.parse(text) : {};
+  if (/has not enabled the Apps Script API/i.test(text)) throw new Error('script-api-off');
+  if (/SERVICE_DISABLED|has not been used in project|it is disabled/i.test(text)) throw new Error(api + '-api-off');
+  if (code === 401 || code === 403) throw new Error(api + '-refused ' + shortError(text));
+  throw new Error(api + '-' + code + ' ' + shortError(text));
+}
+
+function googleApi(api, method, url, body) {
+  var opts = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } };
+  // Firebase's Rules API is counted on the Firebase project (this Gmail is an Owner of it).
+  if (api === 'rules') opts.headers['x-goog-user-project'] = PROJECT;
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  return apiResult(UrlFetchApp.fetch(url, opts), api);
+}
+
+// Update script: the new code and settings from the app's website, put in this script, then the
+// web app link moves to that version (the link stays the same).
+function selfUpdate(req) {
+  checkMaster(req.token);
+  var want = Number(req.want) || 0;
+  if (want <= VERSION) return { same: true };
+  var m = String(req.url || '').match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,})\/exec$/);
+  if (!m) throw new Error('bad-url');
+  var code = fromApp('drive-script/Code.gs');
+  var v = code.match(/var VERSION = (\d+);/);
+  // The placeholders are spelled in pieces here, so filling them in doesn't touch these lines.
+  var project = '%' + '%PROJECT%' + '%';
+  var app = '%' + '%APP%' + '%';
+  if (!v || Number(v[1]) !== want || code.indexOf("'" + project + "'") < 0 || code.indexOf("'" + app + "'") < 0) throw new Error('not-ready');
+  var settings = fromApp('drive-script/appsscript.json');
+  var extra = (JSON.parse(settings).oauthScopes || []).filter(function (s) { return SCOPES.indexOf(s) < 0; });
+  if (extra.length) throw new Error('needs-permission');
+  var source = code.split(project).join(PROJECT).split(app).join(APP);
+  var base = 'https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId();
+  googleApi('script', 'put', base + '/content', {
+    files: [
+      { name: 'Code', type: 'SERVER_JS', source: source },
+      { name: 'appsscript', type: 'JSON', source: settings },
+    ],
+  });
+  var made = googleApi('script', 'post', base + '/versions', { description: 'Tashi files ' + want });
+  googleApi('script', 'put', base + '/deployments/' + m[1], {
+    deploymentConfig: { scriptId: ScriptApp.getScriptId(), versionNumber: made.versionNumber, manifestFileName: 'appsscript', description: 'Tashi files ' + want },
+  });
+  return { updated: true, to: want };
+}
+
+// The rules compared by their words: spaces and line breaks don't count.
+function rulesHash(text) {
+  var plain = String(text || '').replace(/\s+/g, ' ').trim();
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, plain, Utilities.Charset.UTF_8)).slice(0, 32);
+}
+
+var RULES_API = 'https://firebaserules.googleapis.com/v1/';
+
+function releasePath() {
+  return 'projects/' + PROJECT + '/releases/cloud.firestore';
+}
+
+// The rules Firebase uses now.
+function liveRules() {
+  var rel = googleApi('rules', 'get', RULES_API + releasePath());
+  var name = String(rel.rulesetName || '');
+  if (!/^projects\/[^/]+\/rulesets\/[A-Za-z0-9-]+$/.test(name)) throw new Error('rules-unknown');
+  var set = googleApi('rules', 'get', RULES_API + name);
+  var files = (set.source && set.source.files) || [];
+  return { name: name, text: files.map(function (f) { return f.content || ''; }).join('\n') };
+}
+
+function release(name) {
+  googleApi('rules', 'patch', RULES_API + releasePath(), { release: { name: releasePath(), rulesetName: name } });
+}
+
+// Whether the rules in Firebase are the app's (the app compares the words' hash with its own).
+function rulesStatus(req) {
+  checkMaster(req.token);
+  var live = liveRules();
+  var props = PropertiesService.getScriptProperties();
+  return { hash: rulesHash(live.text), back: !!props.getProperty('rules:prev') && props.getProperty('rules:mine') === live.name };
+}
+
+// Update safety rules: the rules from the app's website with the two login emails filled in.
+// Google checks them before they go live; the rules they replace are kept for Put back.
+function rulesUpdate(req) {
+  var caller = checkMaster(req.token);
+  var me = String(req.me || '').toLowerCase();
+  var shared = String(req.shared || '').toLowerCase();
+  if (me !== caller) throw new Error('not-master'); // the login that asks stays the master
+  if (!EMAIL.test(me) || !EMAIL.test(shared) || shared === me) throw new Error('bad-email');
+  var template = fromApp('firestore.rules');
+  if (rulesHash(template) !== String(req.want || '')) throw new Error('not-ready');
+  if (template.indexOf("'replace-with-your-email'") < 0 || template.indexOf("'replace-with-cashbook-email'") < 0) throw new Error('not-ready');
+  var text = template.replace(/replace-with-cashbook-email/g, shared).replace(/replace-with-your-email/g, me);
+  if (rulesHash(text) !== String(req.hash || '')) throw new Error('not-ready');
+  var live = liveRules();
+  if (rulesHash(live.text) === rulesHash(text)) return { same: true };
+  var made = googleApi('rules', 'post', RULES_API + 'projects/' + PROJECT + '/rulesets', { source: { files: [{ name: 'firestore.rules', content: text }] } });
+  release(made.name);
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('rules:prev', live.name);
+  props.setProperty('rules:mine', made.name);
+  return { updated: true };
+}
+
+// Put back the old rules: the ones the last update replaced, while that update is still the live one.
+function rulesBack(req) {
+  checkMaster(req.token);
+  var props = PropertiesService.getScriptProperties();
+  var prev = props.getProperty('rules:prev');
+  if (!prev || props.getProperty('rules:mine') !== liveRules().name) throw new Error('nothing-to-put-back');
+  release(prev);
+  props.deleteProperty('rules:prev');
+  props.deleteProperty('rules:mine');
+  return { back: true };
 }

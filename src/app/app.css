@@ -287,6 +287,8 @@ table.ledger td:last-child, table.ledger th:last-child { padding-right: 8px; }
 
 /* Shared by the Bank tab and Your own login */
 .linkbtn { background: none; border: 0; color: var(--primary); font-weight: 700; padding: 8px 0; font-size: 14px; text-align: left; }
+.onetap { margin: 0 0 10px; }
+.onetap .btn { margin-top: 4px; }
 .steps { padding-left: 20px; margin: 0 0 10px; }
 .steps li { margin-bottom: 4px; }
 .rulestext { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 11px; margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }

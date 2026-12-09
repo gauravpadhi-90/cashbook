@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -28,8 +28,20 @@ export async function callScript(url, body, fetchFn = fetch) {
   } catch (e) {
     throw codeError(res.status === 404 ? 'script-missing' : 'script-not-web-app');
   }
-  if (!j || !j.ok) throw codeError((j && j.error) || 'script-error');
+  if (!j || !j.ok) {
+    const e = codeError((j && j.error) || 'script-error');
+    e.version = (j && j.version) || 0; // an old script still says which version it is
+    throw e;
+  }
   return j;
+}
+
+// The safety rules compared by their words (spaces and line breaks don't count), the same way the
+// script does, so the app can tell whether Firebase has its rules.
+export async function rulesHash(text) {
+  const plain = new TextEncoder().encode(String(text || '').replace(/\s+/g, ' ').trim());
+  const buf = await crypto.subtle.digest('SHA-256', plain);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
 
 export function codeError(code) {
@@ -75,6 +87,18 @@ export function fileErrorText(e) {
   if (code === 'script-not-web-app') return 'The script is not shared as a web app for Anyone. Deploy it again.';
   if (code === 'unknown-action') return 'The Google script is old. Copy it again from P&L › Setup › Google Drive.';
   if (code === 'no-phone') return 'Turn on notifications on this phone first.';
+  if (code === 'not-master') return 'Only your own (master) login can do this.';
+  if (code === 'not-ready') return "The app and its website don't match yet. Close and reopen the app, or try again in a few minutes.";
+  if (code === 'needs-permission') return 'This update needs a new Google permission. Paste the script and settings once more on a computer (P&L › Setup › Google Drive).';
+  if (code === 'script-api-off') return 'Turn on Google Apps Script API in the other Gmail (script.google.com/home/usersettings), then try again.';
+  if (code === 'rules-api-off') return 'Firebase Rules API is turned off for your Firebase project in Google Cloud. Turn it on, then try again.';
+  if (code === 'bad-email') return "Set the shared login's email first (P&L › Setup › Logins).";
+  if (code === 'bad-url') return 'The Google Drive link is wrong. Paste it again in P&L › Setup › Google Drive.';
+  if (code === 'nothing-to-put-back') return 'There are no older rules to put back.';
+  if (code.startsWith('rules-400')) return 'Google found a problem in the new rules, so nothing changed: ' + code.slice(10, 160);
+  if (code.startsWith('rules-refused')) return 'Google refused (' + code.slice(14, 140) + '). The other Gmail must be an Owner of the Firebase project.';
+  if (code.startsWith('script-refused')) return 'Google refused the update (' + code.slice(15, 140) + ').';
+  if (/^(rules|script)-\d{3}/.test(code)) return 'Google said: ' + code.slice(0, 160);
   if (code.startsWith('push-failed')) {
     if (/403|PERMISSION/.test(code)) return 'Google refused the notification: make the other Gmail an Owner of the Firebase project, then try again.';
     return 'The notification could not be sent: ' + code.slice(12, 120);
@@ -102,9 +126,46 @@ function trialKeep(files) {
     // full: the trial just forgets
   }
 }
+const TRIAL_GOOGLE = 'cashbook-trial-google';
+function trialGoogle() {
+  try {
+    return JSON.parse(localStorage.getItem(TRIAL_GOOGLE)) || {};
+  } catch (e) {
+    return {};
+  }
+}
 export async function trialScript(body) {
   const files = trialFiles();
-  if (body.action === 'ping') return { ok: true, version: SCRIPT_VERSION, email: 'trial@gmail.com', used: JSON.stringify(files).length, limit: 15 * 1024 * 1024 * 1024 };
+  const g = trialGoogle();
+  const version = g.version || SCRIPT_VERSION;
+  const keep = (out) => {
+    try {
+      localStorage.setItem(TRIAL_GOOGLE, JSON.stringify(g));
+    } catch (e) {
+      // the trial just forgets
+    }
+    return { ok: true, version: g.version || SCRIPT_VERSION, ...out };
+  };
+  if (body.action === 'ping') return { ok: true, version, canUpdate: g.canUpdate !== false, email: 'trial@gmail.com', used: JSON.stringify(files).length, limit: 15 * 1024 * 1024 * 1024 };
+  if (body.action === 'update') {
+    if (!(body.want > version)) return keep({ same: true });
+    g.version = body.want;
+    return keep({ updated: true, to: body.want });
+  }
+  if (body.action === 'rules') return keep({ hash: g.rules || '', back: !!g.prev });
+  if (body.action === 'rulesUpdate') {
+    if (!body.shared || body.shared === body.me) throw codeError('bad-email');
+    if (g.rules === body.hash) return keep({ same: true });
+    g.prev = g.rules || 'none';
+    g.rules = body.hash;
+    return keep({ updated: true });
+  }
+  if (body.action === 'rulesBack') {
+    if (!g.prev) throw codeError('nothing-to-put-back');
+    g.rules = g.prev === 'none' ? '' : g.prev;
+    delete g.prev;
+    return keep({ back: true });
+  }
   if (body.action === 'put') {
     const id = 'trial' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     files[id] = { path: body.path, name: body.name, mime: body.mime, data: body.data };

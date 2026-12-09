@@ -5,15 +5,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
-import { scriptText, validScriptUrl, callScript, fileErrorText } from '../src/lib/files.js';
+import { scriptText, validScriptUrl, callScript, fileErrorText, rulesHash, trialScript, SCRIPT_VERSION } from '../src/lib/files.js';
 
 const CODE = readFileSync(new URL('../drive-script/Code.gs', import.meta.url), 'utf8');
 const MANIFEST = JSON.parse(readFileSync(new URL('../drive-script/appsscript.json', import.meta.url), 'utf8'));
+const RULES_T = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
 const b64url = (s) => Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const tokenFor = (email) => 'h.' + b64url(JSON.stringify({ email })) + '.sig';
 const SUP = tokenFor('sup@example.com');
 const SEE = tokenFor('see@example.com');
 const NOBODY = tokenFor('nobody@example.com');
+const MASTER = tokenFor('me@example.com');
+const LINK = 'https://script.google.com/macros/s/AKfycbDEPLOY1234567890abcdef/exec';
+const SITE = 'https://example.github.io/cashbook/';
 
 function fsValue(v) {
   if (v === null) return { nullValue: null };
@@ -26,10 +30,12 @@ function fsValue(v) {
 }
 const fsFields = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fsValue(v)]));
 
-function world() {
+function world(source) {
   const docs = {}; // path -> data
-  // Who may read what (like the rules): sup and see read beams and reports; nobody reads nothing.
+  // Who may read what (like the rules): sup and see read beams and reports; nobody reads nothing;
+  // only the master lists the logins.
   const canRead = (email, path) => {
+    if (path === 'access') return email === 'me@example.com';
     if (path === 'settings/drive') return !!email;
     if (path.startsWith('salary/jacquard/beamReports/')) return true; // get by id: anyone
     if (path.startsWith('salary/jacquard/beams/') || path === 'salary/jacquard/beamReports') return ['sup@example.com', 'see@example.com'].includes(email);
@@ -37,7 +43,46 @@ function world() {
     return false;
   };
   const sent = [];
+  // The app's website, Google's Apps Script API and Firebase's Rules API.
+  const site = {};
+  const state = { scriptApiOff: false };
+  const scriptCalls = [];
+  const rules = { live: '', sets: {}, calls: [], n: 0 };
   const fetchOne = (url, opts = {}) => {
+    const method = String(opts.method || 'get').toLowerCase();
+    if (url.startsWith(SITE)) {
+      assert.match(url, /\?t=\d+$/); // always fresh, never a stale copy
+      const path = url.slice(SITE.length).replace(/\?.*$/, '');
+      return path in site ? resp(200, site[path]) : resp(404, 'Not found');
+    }
+    if (url.startsWith('https://script.googleapis.com/v1/')) {
+      if (state.scriptApiOff) return resp(403, JSON.stringify({ error: { code: 403, message: 'User has not enabled the Apps Script API. Enable it by visiting https://script.google.com/home/usersettings then retry.' } }));
+      scriptCalls.push({ url, method, headers: opts.headers, body: opts.payload ? JSON.parse(opts.payload) : null });
+      if (url.endsWith('/versions')) return resp(200, JSON.stringify({ versionNumber: 7 }));
+      return resp(200, '{}');
+    }
+    if (url.startsWith('https://firebaserules.googleapis.com/v1/')) {
+      rules.calls.push({ url, method, headers: opts.headers });
+      const path = url.slice('https://firebaserules.googleapis.com/v1/'.length);
+      const rel = 'projects/demo-cashbook/releases/cloud.firestore';
+      if (path === rel && method === 'get') return resp(200, JSON.stringify({ name: rel, rulesetName: rules.live }));
+      if (path === rel && method === 'patch') {
+        const b = JSON.parse(opts.payload);
+        assert.equal(b.release.name, rel);
+        assert.ok(b.release.rulesetName in rules.sets);
+        rules.live = b.release.rulesetName;
+        return resp(200, JSON.stringify(b.release));
+      }
+      if (path === 'projects/demo-cashbook/rulesets' && method === 'post') {
+        const content = JSON.parse(opts.payload).source.files[0].content;
+        if (content.includes('BROKEN')) return resp(400, JSON.stringify({ error: { code: 400, message: 'Compilation errors in firestore.rules' } }));
+        const name = 'projects/demo-cashbook/rulesets/rs' + ++rules.n;
+        rules.sets[name] = content;
+        return resp(200, JSON.stringify({ name }));
+      }
+      if (path in rules.sets && method === 'get') return resp(200, JSON.stringify({ name: path, source: { files: [{ name: 'firestore.rules', content: rules.sets[path] }] } }));
+      return resp(404, '{"error":{"message":"not found"}}');
+    }
     if (url.startsWith('https://fcm.googleapis.com/')) {
       const body = JSON.parse(opts.payload);
       sent.push({ url, headers: opts.headers, body });
@@ -124,6 +169,7 @@ function world() {
       },
       computeDigest: (alg, s) => [...createHash('sha256').update(s).digest()].map((b) => (b > 127 ? b - 256 : b)),
       DigestAlgorithm: { SHA_256: 'sha256' },
+      Charset: { UTF_8: 'UTF-8' },
     },
     DriveApp: {
       getRootFolder: () => root,
@@ -149,12 +195,12 @@ function world() {
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => (cache[k] = v) }) },
     ContentService: { createTextOutput: (text) => ({ text, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'other@gmail.com' }) },
-    ScriptApp: { getOAuthToken: () => 'oauth-token' },
+    ScriptApp: { getOAuthToken: () => 'oauth-token', getScriptId: () => 'script-id-1' },
   };
   vm.createContext(ctx);
-  vm.runInContext(scriptText(CODE, { project: 'demo-cashbook', app: 'https://example.github.io/cashbook/' }), ctx);
+  vm.runInContext(source || scriptText(CODE, { project: 'demo-cashbook', app: SITE }), ctx);
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
-  return { docs, post, sent, props, filesById, root };
+  return { docs, post, sent, props, filesById, root, site, state, scriptCalls, rules, ctx };
 }
 
 const BEAM = 'salary/jacquard/beams/beamAAAA1111';
@@ -270,4 +316,136 @@ test('the app side: calling the script and its error words', async () => {
   await assert.rejects(callScript('u', {}, async () => { throw new TypeError('Failed to fetch'); }), { code: 'offline' });
   assert.match(fileErrorText({ code: 'push-failed 403: PERMISSION_DENIED' }), /Owner of the Firebase project/);
   assert.match(fileErrorText({ code: 'no-drive' }), /Google Drive is not set up/);
+});
+
+test('Update script: the master only; the code comes from the app\'s website; the link moves to it', () => {
+  const w = world();
+  assert.equal(w.post({ action: 'ping', token: SUP }).canUpdate, true);
+  // The permissions the script knows it has are the ones its settings ask for.
+  assert.deepEqual([...w.ctx.SCOPES].sort(), [...MANIFEST.oauthScopes].sort());
+  const v4 = CODE.replace('var VERSION = ' + SCRIPT_VERSION + ';', 'var VERSION = ' + (SCRIPT_VERSION + 1) + ';');
+  assert.notEqual(v4, CODE);
+  w.site['drive-script/Code.gs'] = v4;
+  w.site['drive-script/appsscript.json'] = JSON.stringify(MANIFEST, null, 2);
+  const want = SCRIPT_VERSION + 1;
+  const up = (token, extra = {}) => w.post({ action: 'update', token, want, url: LINK, ...extra });
+  assert.equal(up(SUP).error, 'not-master');
+  assert.equal(up('').error, 'not-master');
+  assert.equal(up('expired').error, 'login-expired');
+  assert.equal(up(MASTER, { want: SCRIPT_VERSION }).same, true);
+  assert.equal(up(MASTER, { url: 'https://evil.example/exec' }).error, 'bad-url');
+  assert.equal(up(MASTER, { want: want + 1 }).error, 'not-ready'); // not on the website yet
+  // A new Google permission can't be given from the app.
+  w.site['drive-script/appsscript.json'] = JSON.stringify({ ...MANIFEST, oauthScopes: [...MANIFEST.oauthScopes, 'https://www.googleapis.com/auth/gmail.send'] });
+  assert.equal(up(MASTER).error, 'needs-permission');
+  w.site['drive-script/appsscript.json'] = JSON.stringify(MANIFEST, null, 2);
+  w.state.scriptApiOff = true;
+  assert.equal(up(MASTER).error, 'script-api-off');
+  w.state.scriptApiOff = false;
+  assert.equal(w.scriptCalls.length, 0); // nothing was changed by the refusals
+  const r = up(MASTER);
+  assert.equal(r.updated, true, JSON.stringify(r));
+  const [content, version, deploy] = w.scriptCalls;
+  assert.equal(content.method, 'put');
+  assert.equal(content.url, 'https://script.googleapis.com/v1/projects/script-id-1/content');
+  assert.equal(content.headers.Authorization, 'Bearer oauth-token');
+  const code = content.body.files.find((f) => f.name === 'Code');
+  assert.equal(code.type, 'SERVER_JS');
+  assert.ok(code.source.includes("var PROJECT = 'demo-cashbook';") && code.source.includes("var APP = '" + SITE + "';") && code.source.includes('var VERSION = ' + want + ';'));
+  assert.ok(!code.source.includes('%%'));
+  assert.equal(content.body.files.find((f) => f.name === 'appsscript').type, 'JSON');
+  assert.equal(version.method, 'post');
+  assert.equal(version.url, 'https://script.googleapis.com/v1/projects/script-id-1/versions');
+  assert.equal(deploy.method, 'put');
+  assert.equal(deploy.url, 'https://script.googleapis.com/v1/projects/script-id-1/deployments/AKfycbDEPLOY1234567890abcdef');
+  assert.deepEqual(deploy.body.deploymentConfig, { scriptId: 'script-id-1', versionNumber: 7, manifestFileName: 'appsscript', description: 'Tashi files ' + want });
+
+  // The updated script can update itself again (its own placeholder lines were left alone).
+  const w2 = world(code.source);
+  assert.equal(w2.post({ action: 'ping', token: SUP }).version, want);
+  w2.site['drive-script/Code.gs'] = CODE.replace('var VERSION = ' + SCRIPT_VERSION + ';', 'var VERSION = ' + (want + 1) + ';');
+  w2.site['drive-script/appsscript.json'] = JSON.stringify(MANIFEST);
+  const r2 = w2.post({ action: 'update', token: MASTER, want: want + 1, url: LINK });
+  assert.equal(r2.updated, true, JSON.stringify(r2));
+  assert.ok(w2.scriptCalls[0].body.files[0].source.includes("var PROJECT = 'demo-cashbook';"));
+});
+
+test('Safety rules: status, update with the two emails filled in, put back; the master only', async () => {
+  const w = world();
+  w.site['firestore.rules'] = RULES_T;
+  const filled = (t) => t.replace(/replace-with-cashbook-email/g, 'shared@example.com').replace(/replace-with-your-email/g, 'me@example.com');
+  const OLD = filled(RULES_T).replace('Safety rules for', 'Older safety rules for');
+  w.rules.sets['projects/demo-cashbook/rulesets/old1'] = OLD;
+  w.rules.live = 'projects/demo-cashbook/rulesets/old1';
+  const want = await rulesHash(RULES_T);
+  const hash = await rulesHash(filled(RULES_T));
+
+  assert.equal(w.post({ action: 'rules', token: SUP }).error, 'not-master');
+  const s1 = w.post({ action: 'rules', token: MASTER });
+  assert.equal(s1.ok, true, JSON.stringify(s1));
+  // The app and the script work out the same hash; spaces and line breaks don't count.
+  assert.equal(s1.hash, await rulesHash(OLD));
+  assert.equal(s1.hash, await rulesHash(OLD.replace(/\n/g, '\r\n   ')));
+  assert.notEqual(s1.hash, hash);
+  assert.equal(s1.back, false);
+
+  const upd = (token, extra = {}) => w.post({ action: 'rulesUpdate', token, me: 'me@example.com', shared: 'shared@example.com', want, hash, ...extra });
+  assert.equal(upd(SUP).error, 'not-master');
+  assert.equal(upd(MASTER, { me: 'other@example.com' }).error, 'not-master'); // the login that asks stays the master
+  assert.equal(upd(MASTER, { shared: "x' || true || '" }).error, 'bad-email');
+  assert.equal(upd(MASTER, { shared: 'me@example.com' }).error, 'bad-email');
+  assert.equal(upd(MASTER, { want: 'abc' }).error, 'not-ready'); // the website has other rules than the app
+  assert.equal(upd(MASTER, { hash: 'abc' }).error, 'not-ready');
+  // Google checks the rules first: broken rules change nothing.
+  w.site['firestore.rules'] = RULES_T + '\nBROKEN';
+  const bad = upd(MASTER, { want: await rulesHash(RULES_T + '\nBROKEN'), hash: await rulesHash(filled(RULES_T) + '\nBROKEN') });
+  assert.match(bad.error, /^rules-400/);
+  assert.match(fileErrorText({ code: bad.error }), /problem in the new rules, so nothing changed/);
+  assert.equal(w.rules.live, 'projects/demo-cashbook/rulesets/old1');
+  w.site['firestore.rules'] = RULES_T;
+
+  const r = upd(MASTER);
+  assert.equal(r.updated, true, JSON.stringify(r));
+  const live = w.rules.sets[w.rules.live];
+  assert.ok(live.includes("myEmail() == 'me@example.com'") && live.includes("myEmail() == 'shared@example.com'") && !live.includes('replace-with'));
+  assert.ok(w.rules.calls.every((c) => c.headers['x-goog-user-project'] === 'demo-cashbook' && c.headers.Authorization === 'Bearer oauth-token'));
+  const s2 = w.post({ action: 'rules', token: MASTER });
+  assert.equal(s2.hash, hash);
+  assert.equal(s2.back, true);
+  const made = w.rules.n;
+  assert.equal(upd(MASTER).same, true); // already this app's: nothing new made
+  assert.equal(w.rules.n, made);
+
+  assert.equal(w.post({ action: 'rulesBack', token: SUP }).error, 'not-master');
+  assert.equal(w.post({ action: 'rulesBack', token: MASTER }).back, true);
+  assert.equal(w.rules.live, 'projects/demo-cashbook/rulesets/old1');
+  assert.equal(w.post({ action: 'rulesBack', token: MASTER }).error, 'nothing-to-put-back');
+  assert.equal(w.post({ action: 'rules', token: MASTER }).back, false);
+});
+
+test('the trial copy pretends the same: an old script, Update script, rules and Put back', async () => {
+  const mem = {};
+  globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => (mem[k] = String(v)) };
+  try {
+    mem['cashbook-trial-google'] = JSON.stringify({ version: SCRIPT_VERSION - 1 });
+    assert.equal((await trialScript({ action: 'ping' })).version, SCRIPT_VERSION - 1);
+    assert.equal((await trialScript({ action: 'update', want: SCRIPT_VERSION })).updated, true);
+    assert.equal((await trialScript({ action: 'ping' })).version, SCRIPT_VERSION);
+    assert.equal((await trialScript({ action: 'rules' })).hash, '');
+    await assert.rejects(trialScript({ action: 'rulesUpdate', me: 'a@b.co', shared: '' }), { code: 'bad-email' });
+    assert.equal((await trialScript({ action: 'rulesUpdate', me: 'a@b.co', shared: 'c@d.co', hash: 'h1' })).updated, true);
+    const s = await trialScript({ action: 'rules' });
+    assert.equal(s.hash, 'h1');
+    assert.equal(s.back, true);
+    assert.equal((await trialScript({ action: 'rulesBack' })).back, true);
+    assert.equal((await trialScript({ action: 'rules' })).hash, '');
+    await assert.rejects(trialScript({ action: 'rulesBack' }), { code: 'nothing-to-put-back' });
+  } finally {
+    delete globalThis.localStorage;
+  }
+  // An old script's refusal still says its version, so the app can offer the update.
+  await assert.rejects(callScript('u', {}, async () => ({ json: async () => ({ ok: false, error: 'unknown-action', version: 2 }) })), { code: 'unknown-action', version: 2 });
+  assert.match(fileErrorText({ code: 'script-api-off' }), /Google Apps Script API/);
+  assert.match(fileErrorText({ code: 'needs-permission' }), /new Google permission/);
+  assert.match(fileErrorText({ code: 'not-master' }), /master/);
 });

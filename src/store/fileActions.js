@@ -1,7 +1,7 @@
 // Files in the other Gmail's Google Drive, through its small Google script (src/lib/files.js).
 // The script's link is kept in settings/drive (only the master sets it).
 import { NOW } from './now.js';
-import { callScript, trialScript, codeError, blobToBase64, base64ToBlob } from '../lib/files.js';
+import { callScript, trialScript, codeError, blobToBase64, base64ToBlob, SCRIPT_VERSION } from '../lib/files.js';
 
 export function makeFileStore(backend) {
   const trial = backend.mode === 'local';
@@ -42,6 +42,21 @@ export function makeFileStore(backend) {
     },
     async testPush(url) {
       return call(url, { action: 'testPush', token: await token() });
+    },
+    // The master only (the script checks): Update script, and the safety rules in Firebase.
+    async update(url) {
+      return call(url, { action: 'update', token: await token(), want: SCRIPT_VERSION, url });
+    },
+    async rules(url) {
+      return call(url, { action: 'rules', token: await token() });
+    },
+    // me, shared: the two login emails; want: the hash of the app's rules as on its website;
+    // hash: of the rules with the emails filled in.
+    async rulesUpdate(url, { me, shared, want, hash }) {
+      return call(url, { action: 'rulesUpdate', token: await token(), me, shared, want, hash });
+    },
+    async rulesBack(url) {
+      return call(url, { action: 'rulesBack', token: await token() });
     },
     // From the job card, without a login: the script checks the report itself.
     notify(url, report) {

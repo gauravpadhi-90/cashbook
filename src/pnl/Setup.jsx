@@ -12,6 +12,10 @@ import { shortDate, stampIST, isDate, addDays, daysBetween } from '../lib/dates.
 import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
 import { LoginsSheet } from './Logins.jsx';
 import { DriveSheet } from './Drive.jsx';
+import { RulesSheet } from './Rules.jsx';
+import { useLogins } from '../app/OwnLogin.jsx';
+import { useGoogleStatus } from '../app/OneTap.jsx';
+import { SCRIPT_VERSION } from '../lib/files.js';
 
 // The P&L's settings, set once and changed rarely: prices, the expense list, electricity,
 // which cashbook categories count, and the start date.
@@ -68,11 +72,7 @@ export function SetupView({ ctx }) {
           <button class="linkrow" onClick={() => setSheet('logins')}>
             🔐 Logins <span>who may see, add, edit or delete ›</span>
           </button>
-          {access.master && (
-            <button class="linkrow" onClick={() => setSheet('drive')}>
-              ☁️ Google Drive <span>photos, statement files, notifications ›</span>
-            </button>
-          )}
+          {access.master && <GoogleRows ctx={ctx} open={setSheet} again={sheet} />}
         </div>
       )}
 
@@ -100,6 +100,7 @@ export function SetupView({ ctx }) {
       {sheet === 'history' && <HistorySheet onClose={close} />}
       {sheet === 'logins' && <LoginsSheet ctx={ctx} onClose={close} />}
       {sheet === 'drive' && <DriveSheet ctx={ctx} onClose={close} />}
+      {sheet === 'rules' && <RulesSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }
@@ -544,5 +545,24 @@ function HistorySheet({ onClose }) {
         ))}
       </div>
     </Sheet>
+  );
+}
+
+// The master's rows for the safety rules and the Google script, each saying when it needs an update.
+function GoogleRows({ ctx, open, again }) {
+  const { logins } = useLogins();
+  const g = useGoogleStatus(ctx, logins, again);
+  const st = g.st;
+  const scriptOld = !!st && st.version > 0 && st.version < SCRIPT_VERSION;
+  const rulesWord = !g.on || !st ? '›' : st.rules === 'same' ? 'up to date ›' : st.rules === 'old' ? 'Update ›' : '›';
+  return (
+    <>
+      <button class="linkrow" onClick={() => open('rules')}>
+        🛡️ Safety rules <span class={st && st.rules === 'old' ? 'needs' : ''}>{rulesWord}</span>
+      </button>
+      <button class="linkrow" onClick={() => open('drive')}>
+        ☁️ Google Drive <span class={scriptOld ? 'needs' : ''}>{scriptOld ? 'Update the script ›' : 'photos, statement files, notifications ›'}</span>
+      </button>
+    </>
   );
 }

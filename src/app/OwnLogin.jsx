@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { backend, store } from '../store/index.js';
-import RULES from '../../firestore.rules?raw';
+import { rulesText, rulesEmails } from './rules.js';
+import { useGoogleStatus, RulesOneTap } from './OneTap.jsx';
 import { errorText } from './ui.jsx';
 
 // Your own login: it can do everything the shared cashbook login can, and only it opens the personal
@@ -8,10 +9,6 @@ import { errorText } from './ui.jsx';
 // the app fills them in, so the rules can be copied and pasted as they are.
 
 const FIRESTORE = 'https://console.firebase.google.com/project/cashbook-8ca4d/firestore';
-
-export function rulesText(shared, me) {
-  return RULES.replace(/replace-with-cashbook-email/g, (shared || 'replace-with-cashbook-email').toLowerCase()).replace(/replace-with-your-email/g, (me || 'replace-with-your-email').toLowerCase());
-}
 
 // Both emails: kept on the jacquard book when your own login is made (owner only).
 export function useLogins() {
@@ -26,17 +23,32 @@ function copyText(text, toast) {
   else toast('Could not copy: hold the text below to copy it.');
 }
 
-// The rules to paste, with the steps. shared: the cashbook login's email when known.
+// The rules, with the steps. For the master with the Google script set up: one tap (Update safety
+// rules); copy and paste stay as the other way. The master's own email goes in as yours, even when
+// the logins record still holds an older one.
 export function RulesSteps({ ctx, logins, why }) {
-  const email = ctx.user && ctx.user.email ? ctx.user.email.toLowerCase() : '';
-  // The master's own email goes in as yours, even when the logins record still holds an older one.
-  const me = (ctx.access && ctx.access.master && email) || (logins && logins.me);
-  const shared = (logins && logins.shared) || (email && email !== me ? email : '');
+  const { me, shared } = rulesEmails(ctx, logins);
   const text = rulesText(shared, me);
+  const g = useGoogleStatus(ctx, logins);
   const [show, setShow] = useState(false);
+  const [byHand, setByHand] = useState(false);
   return (
     <div class="rules">
       {why && <p style="margin-top:0">{why}</p>}
+      {g.on && <RulesOneTap ctx={ctx} g={g} />}
+      {g.on && !byHand && (
+        <button class="linkbtn" onClick={() => setByHand(true)}>
+          Or copy and paste them yourself
+        </button>
+      )}
+      {(!g.on || byHand) && <RulesByHand ctx={ctx} text={text} shared={shared} show={show} setShow={setShow} />}
+    </div>
+  );
+}
+
+function RulesByHand({ ctx, text, shared, show, setShow }) {
+  return (
+    <>
       <ol class="steps">
         <li>Tap <b>Copy the new rules</b>.</li>
         <li>
@@ -48,7 +60,7 @@ export function RulesSteps({ ctx, logins, why }) {
       <button class="btn" onClick={() => copyText(text, ctx.toast)}>Copy the new rules</button>
       <button class="linkbtn" onClick={() => setShow(!show)}>{show ? 'Hide the rules' : 'Show the rules'}</button>
       {show && <textarea class="rulestext" readOnly value={text} rows={10} />}
-    </div>
+    </>
   );
 }
 
