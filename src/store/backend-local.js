@@ -19,9 +19,13 @@ export function createLocalBackend() {
   const logWatchers = {};
   let seq = 0;
 
+  // NOW -> the time, DEL -> left out (nested maps too, as Firebase does).
   const resolve = (data) => {
     const out = {};
-    for (const [k, v] of Object.entries(data)) out[k] = v === NOW ? Date.now() : v;
+    for (const [k, v] of Object.entries(data)) {
+      if (v === DEL) continue;
+      out[k] = v === NOW ? Date.now() : isMap(v) ? resolve(v) : v;
+    }
     return out;
   };
   const isMap = (v) => v && typeof v === 'object' && !Array.isArray(v) && v !== NOW && v !== DEL;
@@ -147,7 +151,11 @@ export function createLocalBackend() {
         const key = w.path.join('/');
         touched.add(w.path[1]);
         if (w.mode === 'delete') delete docs[key];
-        else if (w.mode === 'update') docs[key] = { ...(docs[key] || {}), ...resolve(w.data) };
+        else if (w.mode === 'update') {
+          const cur = { ...(docs[key] || {}) };
+          for (const [k, v] of Object.entries(w.data)) if (v === DEL) delete cur[k];
+          docs[key] = { ...cur, ...resolve(w.data) };
+        }
         else if (w.mode === 'merge') docs[key] = deepMerge(docs[key], w.data);
         else docs[key] = resolve(w.data);
       }
@@ -179,6 +187,12 @@ export function createLocalBackend() {
       return () => generic.delete(run);
     },
     async createLogin() {},
+    async idToken() {
+      return 'trial';
+    },
+    async pushToken() {
+      return 'trial-phone-' + Math.random().toString(36).slice(2, 10);
+    },
     async read(path) {
       const d = docs[path.join('/')];
       return d ? copy(d) : null;

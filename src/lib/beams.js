@@ -1,0 +1,231 @@
+// Beam passing for the jacquard unit.
+// - A beam quality has a pattern (yarn and ends, e.g. 40 kota 1,800 · Zari 3,200 · 40 kota 2,600)
+//   and the colours it comes in. Its ends are the pattern's total.
+// - Each machine has its own beams (machines/{id}.beams: beam quality ids, Beam 1 first); that list
+//   decides how many beams the machine has.
+// - A passing: one record per beam passed (beams/{id}): machine, beam number on the machine (slot),
+//   the beam quality with its ends and pattern as they were that day, colour, beam no., meters,
+//   date, passing worker, card photo, and when it finished.
+// - A worker's job card sends a Beam finished report; it counts only once someone checks it.
+// - The passing worker is paid per beam, monthly: the charge for each beam's ends, from a date.
+import { meterValue, sortByName } from './salary.js';
+import { monthKey } from './dates.js';
+import { toPaise } from './ledger.js';
+
+export const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+export function patternEnds(pattern) {
+  let n = 0;
+  for (const p of pattern || []) n += Math.round(Number(p && p.ends) || 0);
+  return n;
+}
+
+export function patternText(pattern) {
+  return (pattern || [])
+    .filter((p) => p && (p.yarn || p.ends))
+    .map((p) => (p.yarn || '?') + ' – ' + fmtInt(p.ends))
+    .join(' · ');
+}
+
+// Lines typed in the form, kept tidy: a yarn name and a whole number of ends each.
+export function cleanPattern(lines) {
+  const out = [];
+  for (const l of lines || []) {
+    const yarn = String((l && l.yarn) || '').trim().slice(0, 40);
+    const ends = Math.round(Number(l && l.ends) || 0);
+    if (!yarn && !ends) continue;
+    out.push({ yarn, ends: Math.max(0, ends) });
+  }
+  return out;
+}
+
+// "red, white / Blue" -> ["Red", "White", "Blue"]
+export function cleanColours(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/[,/\n]+/)) {
+    const c = raw.trim().slice(0, 20);
+    if (!c) continue;
+    const nice = c.charAt(0).toUpperCase() + c.slice(1);
+    if (!out.some((x) => x.toLowerCase() === nice.toLowerCase())) out.push(nice);
+  }
+  return out;
+}
+
+// A machine's beams: [{ slot: 1, qualityId, quality }].
+export function machineBeams(machine, qualities) {
+  return ((machine && machine.beams) || []).map((qid, i) => ({ slot: i + 1, qualityId: qid, quality: (qualities || {})[qid] || null }));
+}
+
+// Older passings first.
+export function byWhen(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  return (a.at || 0) - (b.at || 0);
+}
+
+// The beam on each slot of a machine now: its latest passing.
+export function currentBeams(beams, machineId) {
+  const out = {};
+  for (const b of beams || []) {
+    if (b.machineId !== machineId) continue;
+    const c = out[b.slot];
+    if (!c || byWhen(c, b) < 0) out[b.slot] = b;
+  }
+  return out;
+}
+
+// Meters woven on a machine from one date to another (both included), from the day sheets.
+export function metersOn(days, machineId, from, to) {
+  let m = 0;
+  for (const [date, day] of Object.entries(days || {})) {
+    if (date < from || (to && date > to)) continue;
+    const cells = ((day && day.meters) || {})[machineId];
+    if (!cells) continue;
+    for (const v of Object.values(cells)) m += meterValue(v);
+  }
+  return Math.round(m * 100) / 100;
+}
+
+// Where a beam stands: running (meters woven since it was passed) or finished.
+export function beamStatus(beam, days, today) {
+  if (!beam) return { state: 'none' };
+  if (beam.finished && beam.finished.date) {
+    return { state: 'finished', on: beam.finished.date, meters: metersOn(days, beam.machineId, beam.date, beam.finished.date) };
+  }
+  return { state: 'running', meters: metersOn(days, beam.machineId, beam.date, today) };
+}
+
+// Charge for one beam, in paise: the charge for its ends that applies on its date. rates: [{ ends, from, amount }]
+export function beamCharge(rates, ends, date) {
+  let best = null;
+  for (const r of rates || []) {
+    if (Math.round(Number(r.ends)) !== Math.round(Number(ends)) || !r.from || r.from > date) continue;
+    if (!best || r.from > best.from) best = r;
+  }
+  return best ? toPaise(best.amount) : null;
+}
+
+// Every ends count the beam qualities use (for the charges list), with the qualities using it.
+export function endsInUse(qualityList) {
+  const map = {};
+  for (const q of qualityList || []) {
+    if (q.active === false) continue;
+    const n = patternEnds(q.pattern);
+    if (!n) continue;
+    (map[n] = map[n] || []).push(q.name);
+  }
+  return Object.keys(map)
+    .map(Number)
+    .sort((a, b) => b - a)
+    .map((ends) => ({ ends, names: map[ends] }));
+}
+
+// One ends count's charges from a date, newest first.
+export function ratesFor(rates, ends) {
+  return (rates || []).filter((r) => Math.round(Number(r.ends)) === Math.round(Number(ends))).sort((a, b) => (a.from < b.from ? 1 : -1));
+}
+
+// The rates list with one charge set (or replaced) for an ends count from a date.
+export function withRate(rates, ends, from, amount) {
+  const rest = (rates || []).filter((r) => !(Math.round(Number(r.ends)) === Math.round(Number(ends)) && r.from === from));
+  return rest.concat({ ends: Math.round(Number(ends)), from, amount: Number(amount) }).sort((a, b) => a.ends - b.ends || (a.from < b.from ? -1 : 1));
+}
+
+// The passing worker's pay for a month (YYYY-MM): every beam he passed, at its charge.
+export function passingPay(beams, rates, workerId, month) {
+  const lines = [];
+  const missing = [];
+  let amount = 0;
+  for (const b of beams || []) {
+    if (b.passerId !== workerId || monthKey(b.date) !== month) continue;
+    const charge = beamCharge(rates, b.ends, b.date);
+    if (charge === null) missing.push(b);
+    else amount += charge;
+    lines.push({ ...b, charge });
+  }
+  lines.sort(byWhen);
+  return { count: lines.length, amount, lines, missing };
+}
+
+// Passing charges of one date (for the P&L), and the beams with no charge set.
+export function passingOn(beams, rates, date) {
+  const items = [];
+  const missing = [];
+  for (const b of beams || []) {
+    if (b.date !== date) continue;
+    const charge = beamCharge(rates, b.ends, b.date);
+    if (charge === null) missing.push(b);
+    else items.push({ beam: b, amount: charge });
+  }
+  return { items, missing };
+}
+
+// Reports still to be checked, oldest first.
+export function openReports(reports) {
+  return (reports || []).filter((r) => r.state === 'new').sort((a, b) => (a.at || 0) - (b.at || 0));
+}
+
+// A month's passings, newest first.
+export function monthPassings(beams, month) {
+  return (beams || []).filter((b) => monthKey(b.date) === month).sort((a, b) => byWhen(b, a));
+}
+
+// What the job card shows for Beam finished: running machines that have beams.
+export function publicMachines(machineList) {
+  return sortByName((machineList || []).filter((m) => m.active !== false && (m.beams || []).length)).map((m) => ({ id: m.id, name: m.name, beams: m.beams.length }));
+}
+
+export function slotsText(slots) {
+  return (slots || []).map((s) => 'Beam ' + s).join(' & ');
+}
+
+// For a new passing: which beams to tick (all, since they are mostly passed the same day).
+export function defaultTicks(slots) {
+  const out = {};
+  for (const s of slots) out[s.slot] = true;
+  return out;
+}
+
+// Checks a passing form before saving: { ok } or { error }.
+export function checkPassing({ machine, date, today, items }) {
+  if (!machine) return { error: 'Choose the machine.' };
+  if (!date || date > today) return { error: 'Choose a date that is not in the future.' };
+  const ticked = (items || []).filter((i) => i.on);
+  if (!ticked.length) return { error: 'Tick at least one beam.' };
+  for (const i of ticked) {
+    if (!i.quality) return { error: 'Beam ' + i.slot + ' has no beam quality. Set the machine\'s beams in More › Machines.' };
+    if (!String(i.beamNo || '').trim()) return { error: 'Type the beam no. of Beam ' + i.slot + '.' };
+    if (!(Number(i.meters) > 0)) return { error: 'Type the meters of Beam ' + i.slot + '.' };
+    if ((i.quality.colours || []).length && !i.colour) return { error: 'Choose the colour of Beam ' + i.slot + '.' };
+  }
+  return { ok: true };
+}
+
+// Excel rows for a month's passings. withPay: the charge column (only for logins that see pay).
+export function beamRows(list, { days, today, workers, rates, withPay }) {
+  const head = ['Date', 'Machine', 'Beam', 'Beam quality', 'Ends', 'Pattern', 'Colour', 'Beam no.', 'Meters', 'Passed by', 'Finished on', 'Meters woven'];
+  if (withPay) head.push('Charge');
+  const rows = [head];
+  for (const b of list) {
+    const st = beamStatus(b, days, today);
+    const row = [
+      b.date,
+      b.machineName || '',
+      b.slot,
+      b.qualityName || '',
+      b.ends || null,
+      patternText(b.pattern),
+      b.colour || '',
+      b.beamNo || '',
+      b.meters || null,
+      (workers[b.passerId] && workers[b.passerId].name) || b.passerName || '',
+      st.state === 'finished' ? st.on : '',
+      st.meters || null,
+    ];
+    if (withPay) {
+      const c = beamCharge(rates, b.ends, b.date);
+      row.push(c === null ? '' : c / 100);
+    }
+    rows.push(row);
+  }
+  return rows;
+}

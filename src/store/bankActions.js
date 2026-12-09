@@ -9,7 +9,9 @@
 //   bank/{group}/months/{acct}_{YYYY-MM}  { acct, month, rows: { id: { date, vdate, text, ref, dr, cr,
 //                                           bal, seq, up, party, cat } } }   (money in paise)
 //   bank/{group}/uploads/{id}             { acct, file, kind, from, to, added, skipped, ids: { month: [id] },
-//                                           bill, at, by }
+//                                           bill, at, by, drive: { state, id, size, email, at } }
+//     (kind 'file': a file kept without reading rows; drive: where the file is kept in Google Drive:
+//      waiting on the phone, sending, or kept with its Drive id)
 //   bank/{group}/log/{id}                 { action, ..., by, at }
 import { NOW, DEL } from './now.js';
 import { monthKey, shiftMonth } from '../lib/dates.js';
@@ -60,7 +62,8 @@ export function makeBankStore(backend) {
     },
 
     // rows: the new rows (with ids), in date order. Already-saved rows are left as they are.
-    saveUpload(group, { acct, file, kind, rows, skipped, from, to, bill, last }, by) {
+    // keep: { email } to keep the file itself in Google Drive (it waits on the phone first).
+    saveUpload(group, { acct, file, kind, rows, skipped, from, to, bill, last, keep }, by) {
       const upId = backend.newId();
       const byMonth = {};
       rows.forEach((r, i) => {
@@ -76,6 +79,7 @@ export function makeBankStore(backend) {
       for (const [m, map] of Object.entries(byMonth)) ids[m] = Object.keys(map);
       const up = { acct, file: String(file || '').slice(0, 120), kind: kind || 'statement', from, to, added: rows.length, skipped: skipped || 0, ids, by, at: NOW };
       if (bill) up.bill = bill;
+      if (keep) up.drive = { state: 'waiting', email: keep.email };
       writes.push({ path: G(group, 'uploads', upId), mode: 'set', data: up });
       const acc = {};
       if (last) acc.last = last;
@@ -83,6 +87,25 @@ export function makeBankStore(backend) {
       if (Object.keys(acc).length) writes.push({ path: G(group), mode: 'merge', data: { accounts: { [acct]: acc } } });
       writes.push(log(group, { action: 'bank-upload', acct, file: up.file, added: rows.length, skipped: up.skipped, from, to, by }));
       return commit(writes).then(() => upId);
+    },
+
+    // A file kept with an account without reading rows (a contract note, a ledger, a loan letter).
+    keepFile(group, { acct, file, email, today }, by) {
+      const upId = backend.newId();
+      const up = { acct, file: String(file || '').slice(0, 120), kind: 'file', from: today, to: today, added: 0, skipped: 0, ids: {}, by, at: NOW, drive: { state: 'waiting', email } };
+      return { id: upId, done: commit([{ path: G(group, 'uploads', upId), mode: 'set', data: up }, log(group, { action: 'bank-keep-file', acct, file: up.file, by })]) };
+    },
+    removeFile(group, upload, by) {
+      return commit([
+        { path: G(group, 'uploads', upload.id), mode: 'delete' },
+        log(group, { action: 'bank-file-remove', acct: upload.acct, file: upload.file, by }),
+      ]);
+    },
+    driveSending(group, upId, email) {
+      return commit([{ path: G(group, 'uploads', upId), mode: 'update', data: { drive: { state: 'sending', email, at: NOW } } }]);
+    },
+    driveKept(group, upId, { id, size }, email) {
+      return commit([{ path: G(group, 'uploads', upId), mode: 'update', data: { drive: { state: 'kept', id, size: size || 0, email, at: NOW } } }]);
     },
 
     // Takes back the rows an upload added (rows it found already saved stay).

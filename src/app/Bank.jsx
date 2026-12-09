@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { backend, store } from '../store/index.js';
+import { backend, store, files } from '../store/index.js';
+import { MAX_FILE, queueBankFile, flushBankFiles, waitingBankIds, getBankFile, binBankFile } from './bankFiles.js';
+import { fileErrorText } from '../lib/files.js';
+import { onWaitingChange } from '../lib/waiting.js';
+import { todayIST } from '../lib/dates.js';
 import { makeBankStore, GROUPS, GROUP_NAMES, KINDS } from '../store/bankActions.js';
 import { readSheets, sniff } from '../lib/sheetread.js';
 import { readGrids, findInfo, pdfToGrid, pdfText, withIds, rowView, allCats, CAT_WORDS, normText, matchName, chainBreaks } from '../lib/statement.js';
@@ -16,6 +20,42 @@ import './bank.css';
 // remembered after) and a category, and can be changed later.
 
 export const bank = makeBankStore(backend);
+
+// The Google Drive script's link (statement files are kept in the other Gmail's Drive).
+function useDriveUrl() {
+  const [url, setUrl] = useState('');
+  useEffect(() => files.watchSettings((st) => setUrl((st.data && st.data.url) || '')), []);
+  return url;
+}
+
+// Upload ids whose file still waits on this phone.
+function useWaitingBank() {
+  const [ids, setIds] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const read = () => waitingBankIds().then((l) => alive && setIds(l));
+    read();
+    const off = onWaitingChange(read);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return ids;
+}
+
+const sendFiles = (ctx, url) => flushBankFiles({ bank, email: ctx.access.email, url });
+
+// Gets a kept file from Google Drive and hands it to the phone (open, share or save).
+async function giveFile(ctx, url, group, upload) {
+  try {
+    ctx.toast('Getting the file from Google Drive…');
+    const f = await getBankFile(url, group, upload);
+    await shareOrDownload(f.bytes, f.name, f.mime);
+  } catch (e) {
+    ctx.toast(fileErrorText(e));
+  }
+}
 
 const PW_KEY = 'cashbook-pdf-passwords';
 const savedPasswords = () => {
@@ -92,6 +132,11 @@ export const bankCan = (ctx, group, right = 'see') => (group === 'personal' ? !!
 
 export function Bank({ ctx }) {
   const groups = useGroups();
+  const driveUrl = useDriveUrl();
+  const waitingFiles = useWaitingBank();
+  useEffect(() => {
+    if (waitingFiles.length && (driveUrl || files.trial)) sendFiles(ctx, driveUrl);
+  }, [driveUrl, waitingFiles.length]);
   const [view, setView] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [menu, setMenu] = useState('');
@@ -141,7 +186,7 @@ export function Bank({ ctx }) {
         <span class="menu-title">🏦 Bank</span>
         <span class="grow" />
         <Menu id="more" openId={menu} setOpenId={setMenu} icon="⋯" ariaLabel="More" align="right">
-          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>{visible.some((g) => bankCan(ctx, g, 'delete')) ? 'Uploads, and undo one' : 'Uploads'}</MenuItem>
+          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>📄 Statements and uploads</MenuItem>
           {visible.some((g) => bankCan(ctx, g, 'edit')) && <MenuItem onSelect={() => setSheet({ type: 'import' })}>Bring names from the old software</MenuItem>}
           <MenuItem onSelect={() => setSheet({ type: 'cats' })}>Categories</MenuItem>
           {canUpload && <MenuSep />}
@@ -268,7 +313,8 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
           <MenuItem onSelect={() => downloadMonths(ctx, account, group, [month], m.rows, g)}>Download {monthLabel(month)} (Excel)</MenuItem>
           <MenuItem onSelect={() => downloadAll(ctx, account, group, g)}>Download every month (Excel)</MenuItem>
           <MenuSep />
-          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>{bankCan(ctx, group, 'delete') ? 'Uploads, and undo one' : 'Uploads'}</MenuItem>
+          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>📄 Statements and uploads</MenuItem>
+          {add && <MenuItem onSelect={() => setSheet({ type: 'keep' })}>＋ Keep a file (contract note, ledger…)</MenuItem>}
           {edit && <MenuItem onSelect={() => setSheet({ type: 'edit' })}>Change account details</MenuItem>}
         </Menu>
         {add && <button class="menu-btn add" aria-label="Upload a statement" onClick={() => setSheet({ type: 'upload' })}>＋</button>}
@@ -344,6 +390,7 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
       {open && <RowSheet ctx={ctx} group={group} acct={acct} g={g} row={open.r} view={open.v} cash={cash[open.r.id]} monthRows={m.rows} onClose={() => setSheet(null)} />}
       {sheet && sheet.type === 'names' && <NamesSheet ctx={ctx} group={group} acct={acct} g={g} views={views} onClose={() => setSheet(null)} />}
       {sheet && sheet.type === 'uploads' && <UploadsSheet ctx={ctx} visible={[group]} gd={gd} acct={acct} onClose={() => setSheet(null)} />}
+      {sheet && sheet.type === 'keep' && <KeepFileSheet ctx={ctx} group={group} acct={acct} account={account} onClose={() => setSheet(null)} />}
       {sheet && sheet.type === 'edit' && (
         <Sheet title="Account details" onClose={() => setSheet(null)}>
           <AccountForm ctx={ctx} visible={visible} group={group} initial={account} onSaved={() => setSheet(null)} />
@@ -438,6 +485,7 @@ function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) 
         {row.vdate ? ' · value date ' + prettyDate(row.vdate) : ''}
         {row.ref ? ' · ref ' + row.ref : ''}
       </p>
+      {row.up && <StatementOf ctx={ctx} group={group} upId={row.up} />}
       {cash !== undefined && (
         <p class={'small ' + (cash ? 'in' : 'out')}>
           {cash ? '✓ In the cash book on ' + prettyDate(cash.date) + ' (' + cash.category + ')' : '⚠️ No matching ' + (isIn ? 'Bank deposit' : 'Bank withdrawal') + ' entry in the cash book.'}
@@ -678,6 +726,7 @@ function NamesSheet({ ctx, group, acct, g, views, onClose }) {
 // ---- Upload ----
 
 function UploadSheet({ ctx, visible, gd, onClose, onOpen }) {
+  const driveUrl = useDriveUrl();
   const [step, setStep] = useState('pick');
   const [file, setFile] = useState(null);
   const [parsed, setParsed] = useState(null);
@@ -768,10 +817,15 @@ function UploadSheet({ ctx, visible, gd, onClose, onOpen }) {
     const last = !a.last || s.to >= a.last.date ? { date: s.to, ...(s.closing != null ? { bal: s.closing } : {}) } : null;
     const bill = s.info.card && s.info.bill ? s.info.bill : null;
     try {
-      await bank.saveUpload(target.group, { acct: target.acct, file: file.name, kind: s.info.card ? 'card' : 'statement', rows: check.fresh, skipped: check.skipped, from: s.from, to: s.to, bill, last }, ctx.name);
+      const keep = file.bytes && file.bytes.length <= MAX_FILE ? { email: ctx.access.email } : null;
+      const upId = await bank.saveUpload(target.group, { acct: target.acct, file: file.name, kind: s.info.card ? 'card' : 'statement', rows: check.fresh, skipped: check.skipped, from: s.from, to: s.to, bill, last, keep }, ctx.name);
+      if (keep) {
+        await queueBankFile({ group: target.group, upId, groupName: GROUP_NAMES[target.group], accountName: (target.account || {}).name, name: file.name, bytes: file.bytes });
+        sendFiles(ctx, driveUrl).then((r) => r.error && ctx.toast('The statement file waits on this phone: ' + fileErrorText(r.error)));
+      }
       const g = gd(target.group);
       const unnamed = check.fresh.filter((r) => !rowView(r, g).party).length;
-      setDone({ added: check.fresh.length, skipped: check.skipped, unnamed });
+      setDone({ added: check.fresh.length, skipped: check.skipped, unnamed, kept: !!keep });
       setStep('done');
     } catch (x) {
       setErr(errorText(x));
@@ -877,6 +931,9 @@ function UploadSheet({ ctx, visible, gd, onClose, onOpen }) {
         <>
           <p style="margin-top:0">
             Saved <b>{done.added}</b> new {done.added === 1 ? 'row' : 'rows'} to {target.account.name}.{done.skipped ? ' ' + done.skipped + ' were already there.' : ''}
+          </p>
+          <p class="small muted" style="margin-top:-6px">
+            {done.kept ? '📄 The statement file itself is kept in Google Drive (Statements and uploads).' : 'The file is bigger than 10 MB, so only its rows are kept.'}
           </p>
           {done.unnamed > 0 ? (
             <button class="btn" onClick={() => onOpen({ group: target.group, acct: target.acct, month: monthKey(s.to), names: true })}>
@@ -1059,11 +1116,70 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
   );
 }
 
+// The statement a passbook row came from, with its file when it is kept in Google Drive.
+function StatementOf({ ctx, group, upId }) {
+  const driveUrl = useDriveUrl();
+  const [up, setUp] = useState(null);
+  useEffect(() => backend.watchDoc(['bank', group, 'uploads', upId], (st) => setUp(st.data ? { id: upId, ...st.data } : null)), [group, upId]);
+  if (!up) return null;
+  const kept = up.drive && up.drive.state === 'kept';
+  return (
+    <div class="partyline small" style="margin-bottom:10px">
+      <span class="grow muted">From {up.file || 'a statement'}</span>
+      {kept ? (
+        <button class="btn small alt" onClick={() => giveFile(ctx, driveUrl, group, up)}>📄 Get the statement</button>
+      ) : (
+        <span class="muted">{up.drive ? 'file on its way' : 'file not kept'}</span>
+      )}
+    </div>
+  );
+}
+
+// ＋ Keep a file: a contract note, broker ledger, P&L statement or loan letter kept with the account,
+// without reading rows from it.
+function KeepFileSheet({ ctx, group, acct, account, onClose }) {
+  const driveUrl = useDriveUrl();
+  const [picked, setPicked] = useState(null);
+  const [busy, setBusy] = useState(false);
+  async function pick(e) {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    if (f.size > MAX_FILE) return ctx.toast('That file is bigger than 10 MB.');
+    setPicked({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  }
+  async function keep() {
+    setBusy(true);
+    try {
+      const { id, done } = bank.keepFile(group, { acct, file: picked.name, email: ctx.access.email, today: todayIST() }, ctx.name);
+      await queueBankFile({ group, upId: id, groupName: GROUP_NAMES[group], accountName: account.name, name: picked.name, bytes: picked.bytes });
+      onClose();
+      await done;
+      const r = await sendFiles(ctx, driveUrl);
+      ctx.toast(r.error ? 'Kept on this phone for now: ' + fileErrorText(r.error) : 'Kept in Google Drive.');
+    } catch (e) {
+      setBusy(false);
+      ctx.toast(errorText(e));
+    }
+  }
+  return (
+    <Sheet title={'Keep a file · ' + account.name} onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">For papers that aren't statements: broker contract notes, ledgers, P&L statements, loan letters. The file is kept in Google Drive with this account; no rows are read from it.</p>
+      <label class="btn filebtn alt">
+        {picked ? picked.name : 'Choose the file'}
+        <input type="file" onChange={pick} />
+      </label>
+      {picked && <button class="btn" disabled={busy} style="margin-top:10px" onClick={keep}>Keep it</button>}
+    </Sheet>
+  );
+}
+
 // ---- Uploads (and undo), old names, categories, PDF passwords ----
 
 function UploadsSheet({ ctx, visible, gd, acct, onClose }) {
   const [lists, setLists] = useState({});
   const [sure, setSure] = useState('');
+  const driveUrl = useDriveUrl();
+  const waiting = useWaitingBank();
   useEffect(() => {
     const offs = visible.map((g) => bank.watchUploads(g, (s) => setLists((x) => ({ ...x, [g]: s.items || [] }))));
     return () => offs.forEach((f) => f());
@@ -1077,16 +1193,23 @@ function UploadsSheet({ ctx, visible, gd, acct, onClose }) {
     setSure('');
     const account = gd(u.group).accounts && gd(u.group).accounts[u.acct];
     try {
-      await bank.undoUpload(u.group, u, account, ctx.name);
-      ctx.toast('Taken back: ' + u.added + ' rows.');
+      if (u.kind === 'file') {
+        await bank.removeFile(u.group, u, ctx.name);
+        ctx.toast('Removed.');
+      } else {
+        await bank.undoUpload(u.group, u, account, ctx.name);
+        ctx.toast('Taken back: ' + u.added + ' rows.');
+      }
+      binBankFile(driveUrl, u.group, u);
     } catch (e) {
       ctx.toast(errorText(e));
     }
   }
   return (
-    <Sheet title="Uploads" onClose={onClose}>
+    <Sheet title="Statements and uploads" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">📄 gets the file itself from Google Drive, to open, share or save. Statements uploaded before files were kept: upload them again to keep the file (no rows are doubled).</p>
       {visible.some((g) => bankCan(ctx, g, 'delete')) && (
-        <p class="small muted" style="margin-top:-6px">Undo takes back the rows an upload added (for example, a statement put on the wrong account). Rows it found already saved stay.</p>
+        <p class="small muted">Undo takes back the rows an upload added (for example, a statement put on the wrong account), and bins its file. Rows it found already saved stay.</p>
       )}
       {!items.length && <div class="empty">No uploads yet.</div>}
       {items.map((u) => {
@@ -1096,16 +1219,20 @@ function UploadsSheet({ ctx, visible, gd, acct, onClose }) {
             <div class="grow">
               <b>{a.name || 'Account'}</b>
               <div class="small muted">
-                {prettyDate(u.from)} – {prettyDate(u.to)} · {u.added} new{u.skipped ? ', ' + u.skipped + ' already there' : ''}
+                {u.kind === 'file' ? 'Kept file, ' + prettyDate(u.from) : prettyDate(u.from) + ' – ' + prettyDate(u.to) + ' · ' + u.added + ' new' + (u.skipped ? ', ' + u.skipped + ' already there' : '')}
               </div>
               <div class="small muted">
                 {u.file} · {u.by}
                 {u.at ? ', ' + prettyDate(dateOfMs(u.at)) + ' ' + timeIST(u.at) : ''}
               </div>
             </div>
-            {u.added > 0 && bankCan(ctx, u.group, 'delete') && (
+            {u.drive && u.drive.state === 'kept' && (
+              <button class="btn small alt" aria-label={'Get the file ' + u.file} onClick={() => giveFile(ctx, driveUrl, u.group, u)}>📄</button>
+            )}
+            {u.drive && u.drive.state !== 'kept' && <span class="small muted" title="The file is on its way to Google Drive">{waiting.includes(u.id) ? '⏳' : '…'}</span>}
+            {(u.added > 0 || u.kind === 'file') && bankCan(ctx, u.group, 'delete') && (
               <button class={'btn small ' + (sure === u.id ? 'danger' : 'alt')} onClick={() => undo(u)}>
-                {sure === u.id ? 'Undo?' : 'Undo'}
+                {sure === u.id ? (u.kind === 'file' ? 'Remove?' : 'Undo?') : u.kind === 'file' ? 'Remove' : 'Undo'}
               </button>
             )}
           </div>

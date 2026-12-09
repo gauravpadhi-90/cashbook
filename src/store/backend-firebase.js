@@ -166,5 +166,27 @@ export function createFirebaseBackend(config) {
       const snap = await getDoc(doc(db, ...path));
       return snap.exists() ? plain(snap.data(est)) : null;
     },
+    // This login's token, for the Google Drive script (it asks Firebase with it what the login may do).
+    async idToken() {
+      const u = auth.currentUser;
+      if (!u) throw codeError('login-expired');
+      return u.getIdToken();
+    },
+    // This phone's address for notifications (asks the person to allow them first).
+    async pushToken() {
+      const m = await import('firebase/messaging');
+      if (typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !(await m.isSupported())) throw codeError('push-unsupported');
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm !== 'granted') throw codeError('push-denied');
+      const reg = await navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js');
+      await navigator.serviceWorker.ready;
+      return m.getToken(m.getMessaging(app), { serviceWorkerRegistration: reg });
+    },
   };
+}
+
+function codeError(code) {
+  const e = new Error(code);
+  e.code = code;
+  return e;
 }

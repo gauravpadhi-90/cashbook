@@ -61,7 +61,7 @@ export function MachinesPanel({ ctx, month }) {
             </tbody>
           </table>
           <p class="small muted" style="margin:8px 4px 0">
-            {shortDate(m.from)} to {shortDate(m.to)}. Left = earning minus the meter wages (incentive included) on that loom, before salaries, rent, electricity, loans and other costs.
+            {shortDate(m.from)} to {shortDate(m.to)}. Left = earning minus the meter wages (incentive included) and beam passing on that loom, before salaries, rent, electricity, loans and other costs.
           </p>
           {anyMissing && (
             <button class="linkbtn" onClick={() => goTab('setup')}>

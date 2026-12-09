@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'preact/hooks';
-import { backend } from '../store/index.js';
+import { backend, files } from '../store/index.js';
+import { makeBeamStore } from '../store/beamActions.js';
 import {
   cardIds, masterId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals,
 } from '../lib/salary.js';
 import { todayIST, ddmm, shortDate } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
-import { Menu, MenuItem } from '../app/ui.jsx';
+import { Menu, MenuItem, Sheet } from '../app/ui.jsx';
+import { machinesListId } from '../lib/salary.js';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -16,6 +18,7 @@ import { Menu, MenuItem } from '../app/ui.jsx';
 const PIN_KEY = 'jobcard-pin';
 const MASTER_KEY = 'jobcard-master';
 const S = (...r) => ['salary', 'jacquard', ...r];
+const beamStore = makeBeamStore(backend);
 const ATT = { P: 'Present', H: 'Half day', A: 'Absent' };
 const r2 = (n) => Math.round(n * 100) / 100;
 const m2 = (v) => (v ? String(r2(v)) : '');
@@ -193,11 +196,81 @@ function CardBody({ c, pay, from, to, halves, today }) {
   );
 }
 
+// Beam finished: any worker can report any loom. It only counts once the supervisor checks it in
+// the Production app (a popup there, and a phone notification).
+function BeamFinished({ ids, workerName, onClose }) {
+  const [listId, setListId] = useState('');
+  useEffect(() => {
+    machinesListId().then(setListId);
+  }, []);
+  const list = useDoc(listId ? S('cards', listId) : null);
+  const machines = (list.data && list.data.machines) || [];
+  const [mid, setMid] = useState('');
+  const [ticks, setTicks] = useState({});
+  const [state, setState] = useState(''); // '' | 'sending' | 'sent' | error text
+  const machine = machines.find((m) => m.id === mid) || null;
+  const pickMachine = (m) => {
+    setMid(m.id);
+    const t = {};
+    for (let i = 1; i <= m.beams; i++) t[i] = true;
+    setTicks(t);
+  };
+  function send() {
+    const slots = Object.keys(ticks).filter((k) => ticks[k]).map(Number).sort((a, b) => a - b);
+    if (!slots.length) return setState('Tick the beam that finished.');
+    setState('sending');
+    beamStore
+      .sendReport({ card: ids.cardId, worker: workerName, machine, slots })
+      .then((id) => {
+        setState('sent');
+        files.notify(list.data && list.data.drive, id).catch(() => {});
+      })
+      .catch(() => setState('Not sent. Check the internet and try again.'));
+  }
+  return (
+    <Sheet title="Beam finished" onClose={onClose}>
+      {state === 'sent' ? (
+        <>
+          <p><b>Sent.</b> The supervisor will check {machine ? machine.name : 'the loom'} and confirm it.</p>
+          <button class="btn" onClick={onClose}>Done</button>
+        </>
+      ) : !list.ready ? (
+        <p class="muted">Opening the machines…</p>
+      ) : !machines.length ? (
+        <p>No machines are set up for beams yet. Tell the supervisor.</p>
+      ) : (
+        <>
+          <p class="small muted" style="margin-top:-6px">Which machine's beam finished? You can send it for any loom.</p>
+          <div class="machinegrid">
+            {machines.map((m) => (
+              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => pickMachine(m)}>{m.name}</button>
+            ))}
+          </div>
+          {machine && machine.beams > 1 && (
+            <div style="margin:12px 0">
+              {Array.from({ length: machine.beams }, (_, i) => i + 1).map((n) => (
+                <label class="row" style="gap:10px;margin-bottom:8px" key={n}>
+                  <input type="checkbox" checked={!!ticks[n]} onChange={(e) => setTicks({ ...ticks, [n]: e.target.checked })} /> Beam {n}
+                </label>
+              ))}
+            </div>
+          )}
+          {state && state !== 'sending' && <p class="small out">{state}</p>}
+          <button class="btn" style="margin-top:12px" disabled={!machine || state === 'sending'} onClick={send}>
+            {state === 'sending' ? 'Sending…' : machine ? 'Send: ' + machine.name + ' beam finished' : 'Choose the machine'}
+          </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 function WorkerCard({ ids, onLeave, onMissing }) {
   const card = useDoc(S('cards', ids.cardId));
   const pay = useDoc(S('cardPay', ids.payId));
   const today = todayIST();
   const [period, setPeriod] = useState(periodOf(today));
+  const [beam, setBeam] = useState(false);
   useEffect(() => {
     if (card.ready && !card.data && onMissing) onMissing(card.error);
   }, [card]);
@@ -212,6 +285,7 @@ function WorkerCard({ ids, onLeave, onMissing }) {
         <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><span>Jacquard Saree</span></div>
       </div>
       <div class="page">
+        <button class="btn" style="margin-bottom:12px" onClick={() => setBeam(true)}>🧵 Beam finished</button>
         <div class="menubar">
           <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
           <div class="menu-date">{periodLabel(period)}</div>
@@ -220,6 +294,7 @@ function WorkerCard({ ids, onLeave, onMissing }) {
         <CardBody c={c} pay={pay.data} from={from} to={to} halves={[period]} today={today} />
         <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
       </div>
+      {beam && <BeamFinished ids={ids} workerName={c.name} onClose={() => setBeam(false)} />}
     </div>
   );
 }

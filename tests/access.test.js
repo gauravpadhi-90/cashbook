@@ -93,7 +93,7 @@ test('the master is whoever Firebase lets into the personal accounts', () => {
 test('in a few words, and what a box change is', () => {
   assert.equal(rightsSummary(EVERYTHING), 'Everything');
   assert.equal(rightsSummary({}), 'Nothing');
-  assert.equal(rightsSummary(SUPERVISOR), 'Daily sheet: all · Workers & machines: See');
+  assert.equal(rightsSummary(SUPERVISOR), 'Daily sheet: all · Workers & machines: See · Beams: all');
   assert.equal(changeKind(null, 18), 'add');
   assert.equal(changeKind('', 'P'), 'add');
   assert.equal(changeKind(18, '18+6'), 'edit');

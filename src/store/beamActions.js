@@ -1,0 +1,142 @@
+// Everything beam passing can change (salary/jacquard): beam qualities, each machine's beams,
+// passings (one record per beam passed), beam finished reports from the job cards, the passing
+// charges (pay side) and the machine list the job cards read.
+import { NOW, DEL } from './now.js';
+import { patternEnds, slotsText } from '../lib/beams.js';
+
+export function makeBeamStore(backend) {
+  const S = (...r) => ['salary', 'jacquard', ...r];
+  const log = (data) => ({ path: S('log', backend.newId()), mode: 'set', data: { ...data, at: NOW } });
+
+  return {
+    mode: backend.mode,
+
+    saveQuality({ id, name, pattern, colours, active }, by) {
+      const qid = id || backend.newId();
+      return backend.commit([
+        { path: S('beamQualities', qid), mode: 'set', data: { name, pattern, colours, active: active !== false } },
+        log({ action: id ? 'beamq-edit' : 'beamq-add', name, ends: patternEnds(pattern), by }),
+      ]);
+    },
+
+    // beams: beam quality ids, Beam 1 first. names: the same as words for the history.
+    setMachineBeams(machine, beams, names, by) {
+      return backend.commit([
+        { path: S('machines', machine.id), mode: 'update', data: { beams } },
+        log({ action: 'machine-beams', name: machine.name, beams: names.join(', ') || 'none', by }),
+      ]);
+    },
+
+    // A passing: one record per beam ticked. items: [{ slot, quality, colour, beamNo, meters }]
+    // The beam quality's ends and pattern are copied, so later changes don't alter old passings.
+    // Returns the new ids at once (photos wait under them) and done, when Firebase has it.
+    savePassing({ machine, date, passer, items, email, by }) {
+      const ids = [];
+      const writes = [];
+      for (const i of items) {
+        const id = backend.newId();
+        ids.push({ slot: i.slot, id });
+        writes.push({
+          path: S('beams', id),
+          mode: 'create',
+          data: {
+            machineId: machine.id,
+            machineName: machine.name,
+            slot: i.slot,
+            qualityId: i.quality.id,
+            qualityName: i.quality.name,
+            ends: patternEnds(i.quality.pattern),
+            pattern: i.quality.pattern || [],
+            colour: i.colour || '',
+            beamNo: String(i.beamNo || '').trim(),
+            meters: Number(i.meters) || 0,
+            date,
+            passerId: passer ? passer.id : '',
+            passerName: passer ? passer.name : '',
+            email,
+            by,
+            at: NOW,
+          },
+        });
+      }
+      writes.push(log({ action: 'beam-pass', name: machine.name, beams: slotsText(items.map((i) => i.slot)), date, by }));
+      return { ids, done: backend.commit(writes) };
+    },
+
+    // changes: beam no., meters, colour, date, passing worker.
+    editBeam(beam, changes, by) {
+      return backend.commit([
+        { path: S('beams', beam.id), mode: 'update', data: changes },
+        log({ action: 'beam-edit', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+      ]);
+    },
+
+    deleteBeam(beam, by) {
+      return backend.commit([
+        { path: S('beams', beam.id), mode: 'delete' },
+        log({ action: 'beam-delete', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+      ]);
+    },
+
+    // Before a photo goes to Google Drive the beam is marked "sending" by this login: the Drive
+    // script then knows the login may change this beam.
+    photoSending(beamId, email) {
+      return backend.commit([{ path: S('beams', beamId), mode: 'update', data: { photo: { state: 'sending', email, at: NOW } } }]);
+    },
+    photoKept(beamId, { id, size }, email) {
+      return backend.commit([{ path: S('beams', beamId), mode: 'update', data: { photo: { state: 'kept', id, size: size || 0, email, at: NOW } } }]);
+    },
+
+    // Beams marked finished: by the supervisor, or by saying Yes to a worker's report.
+    finishBeams(beams, { date, report, by }) {
+      const writes = beams.map((b) => ({
+        path: S('beams', b.id),
+        mode: 'update',
+        data: { finished: { date, by, at: NOW, reportId: report ? report.id : '', sentBy: report ? report.worker || '' : '' } },
+      }));
+      if (report) {
+        writes.push({ path: S('beamReports', report.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: beams.map((b) => b.id) } });
+      }
+      const first = beams[0] || {};
+      writes.push(log({ action: 'beam-finish', name: first.machineName || (report && report.machineName) || '', beams: slotsText(beams.map((b) => b.slot)), date, by }));
+      return backend.commit(writes);
+    },
+
+    unfinishBeam(beam, by) {
+      return backend.commit([
+        { path: S('beams', beam.id), mode: 'update', data: { finished: DEL } },
+        log({ action: 'beam-unfinish', name: beam.machineName, beams: 'Beam ' + beam.slot, date: beam.date, by }),
+      ]);
+    },
+
+    rejectReport(report, by) {
+      return backend.commit([{ path: S('beamReports', report.id), mode: 'update', data: { state: 'no', checkedBy: by, checkedAt: NOW, beamIds: [] } }]);
+    },
+
+    // From a worker's job card (no login): card = his card's id, worker = the name on it.
+    async sendReport({ card, worker, machine, slots }) {
+      const id = backend.newId();
+      await backend.commit([
+        {
+          path: S('beamReports', id),
+          mode: 'create',
+          data: { machineId: machine.id, machineName: machine.name, slots, card, worker, state: 'new', at: NOW },
+        },
+      ]);
+      return id;
+    },
+
+    // The passing charges (pay side): [{ ends, from, amount }].
+    saveRates(rates, change, by) {
+      return backend.commit([
+        { path: S('workerPay', '_beamRates'), mode: 'set', data: { rates } },
+        log({ action: 'beam-rates', change, by }),
+      ]);
+    },
+
+    // The machine list the job cards read for Beam finished, and where to send its notification.
+    syncMachinesList(listId, machines, drive) {
+      return backend.commit([{ path: S('cards', listId), mode: 'set', data: { machinesList: true, machines, drive: drive || '' } }]);
+    },
+  };
+}

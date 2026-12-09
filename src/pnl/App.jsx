@@ -148,7 +148,8 @@ function RulesNeeded({ ctx, code }) {
 }
 
 // P&L › Setup › Logins opens straight from a link (the Salary app's More has one).
-const startLogins = () => typeof location !== 'undefined' && location.hash === '#logins';
+// A link straight to a Setup page the master opens: #logins or #drive.
+const startPage = () => (typeof location !== 'undefined' && ['#logins', '#drive'].includes(location.hash) ? location.hash.slice(1) : '');
 
 function Main({ user }) {
   const access = useAccess(user);
@@ -159,9 +160,10 @@ function Main({ user }) {
   const days = useCol('days', owner);
   const workerPay = useCol('workerPay', owner);
   const designs = useCol('designs', owner);
+  const beams = useCol('beams', owner);
   const pd0 = usePnlData(owner);
   const book = useBook(owner);
-  const [tab, setTab] = useState(startLogins() ? 'setup' : 'day');
+  const [tab, setTab] = useState(startPage() ? 'setup' : 'day');
   const [name, setName] = useState(storedName());
   const today = useToday();
   const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
@@ -214,6 +216,8 @@ function Main({ user }) {
       designs: data.designs,
       workers: data.workerList,
       workerPay: data.workerPay,
+      beams: beams.items,
+      beamRates: ((data.workerPay._beamRates || {}).rates) || [],
       prices: pd.prices,
       expenses: pd.expenses,
       bank: pd.bank,
@@ -227,7 +231,7 @@ function Main({ user }) {
       loans: pd.loans,
       loanView,
     }),
-    [start, today, data, pd, book, loanView],
+    [start, today, data, pd, book, loanView, beams],
   );
 
   if (!access.ready) return <Loading />;
@@ -251,7 +255,9 @@ function Main({ user }) {
   }
 
   const cols = [workers, machines, days, workerPay, designs];
-  const ready = cols.every((c) => c.ready) && pd.ready && book.ready;
+  // Beams come later than the rest: until the new safety rules are pasted they can't be read, and
+  // the P&L simply shows no passing.
+  const ready = cols.every((c) => c.ready) && beams.ready && pd.ready && book.ready;
   const err = cols.find((c) => c.error) || (book.error ? { error: book.error } : null);
   const pick = (d) => {
     setDate(d);
@@ -259,7 +265,7 @@ function Main({ user }) {
   };
   const ctx = {
     data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView,
-    access, can: access.can, canChange: access.canChange, user, startSheet: startLogins() && access.master ? 'logins' : '',
+    access, can: access.can, canChange: access.canChange, user, startSheet: access.master ? startPage() : '',
   };
 
   let body;

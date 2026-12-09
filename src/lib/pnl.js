@@ -9,6 +9,7 @@ import { designOn, rateOn, meterValue, datesIn } from './salary.js';
 import { toPaise } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
 import { emiSeen } from './passbook.js';
+import { passingOn, fmtInt } from './beams.js';
 
 // The P&L three ways: without any loan amount, with the loans' interest, or with interest and
 // principal (the whole EMIs and repayments).
@@ -242,6 +243,19 @@ function oneDay(input, prep, date, pw) {
     .concat(incItems);
   if (wageList.length) groups.push({ key: 'wages', label: 'Meter wages', items: wageList });
 
+  // Beam passing: the charge of every beam passed this day (the passing worker is paid monthly).
+  const passing = passingOn(input.beams, input.beamRates, date);
+  if (passing.items.length) {
+    groups.push({
+      key: 'passing',
+      label: 'Beam passing',
+      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · Beam ' + beam.slot, amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
+    });
+  }
+  if (passing.missing.length) {
+    warnings.push({ level: 'warn', text: 'No passing charge for ' + [...new Set(passing.missing.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Passing charges): that passing is missing.' });
+  }
+
   // Staff from the Salary app, and the expense list, under their headings.
   const dim = monthDays(monthKey(date)).length;
   const under = {};
@@ -420,7 +434,8 @@ export function pnlFor(input, from, to) {
   });
   totals.result = totals.earning - totals.cost;
   const rank = (label) => {
-    if (label === 'Meter wages') return -1;
+    if (label === 'Meter wages') return -2;
+    if (label === 'Beam passing') return -1;
     const i = prep.headings.indexOf(label);
     if (i >= 0) return i;
     return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102, 'Loan interest': 103, 'Loan principal': 104 }[label] || 50;
@@ -478,6 +493,12 @@ export function machinesFor(input, from, to) {
         const rate = rateOn(machines, designs, inc.machineId, date);
         if (rate === null) r.noRate = r2(r.noRate + im);
         else r.wages += Math.round(im * rate * 100);
+      }
+      // Beam passing on this loom that day counts with its wages.
+      for (const { beam, amount } of passingOn(input.beams, input.beamRates, date).items) {
+        const r = row(beam.machineId);
+        r.wages += amount;
+        r.passing = (r.passing || 0) + amount;
       }
     }
   }

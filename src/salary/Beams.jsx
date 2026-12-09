@@ -1,0 +1,644 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { beamStore, files } from './store.js';
+import {
+  machineBeams, currentBeams, beamStatus, patternText, patternEnds, fmtInt, openReports, monthPassings, slotsText,
+  checkPassing, beamRows,
+} from '../lib/beams.js';
+import { sortByName } from '../lib/salary.js';
+import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
+import { shrinkPhoto } from '../lib/photo.js';
+import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js';
+import { fileErrorText } from '../lib/files.js';
+import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
+import { shareOrDownload } from '../lib/share.js';
+import { NOT_ALLOWED } from '../lib/access.js';
+import { Sheet, Menu, MenuItem, MenuSep, PhotoViewer, run, errorText } from '../app/ui.jsx';
+
+// The Beams tab (Production and Salary apps): each machine's beams and where they stand, Beam
+// finished reports to check, passings with their beam card photos, and each month's list.
+
+const BEAM_PATH = (id) => ['salary', 'jacquard', 'beams', id];
+const PASSER_KEY = 'beam-passer';
+const LATER_KEY = 'beam-reports-later';
+export const PUSH_KEY = 'beam-push-token';
+
+function load(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+function keep(key, v) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch (e) {
+    // private browsing: just not remembered
+  }
+}
+
+// ---- Photos waiting on this phone, sent to Google Drive when it can ----
+
+let flushing = null;
+export function flushPhotos(ctx) {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    const list = (await waitAll()).filter((x) => x.kind === 'beam');
+    let sent = 0;
+    let error = null;
+    for (const it of list) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        error = { code: 'offline' };
+        break;
+      }
+      try {
+        await beamStore.photoSending(it.beamId, ctx.access.email);
+        const r = await files.put(ctx.drive, { kind: 'beam', path: BEAM_PATH(it.beamId), folders: it.folders, name: it.name, mime: it.mime, blob: it.blob });
+        await beamStore.photoKept(it.beamId, r, ctx.access.email);
+        if (it.oldId) files.bin(ctx.drive, { kind: 'beam', path: BEAM_PATH(it.beamId), id: it.oldId }).catch(() => {});
+        await waitRemove(it.key);
+        sent += 1;
+      } catch (e) {
+        const code = String((e && (e.code || e.message)) || '');
+        // The passing was deleted, or this login may not change it: the photo can never go.
+        if (code === 'not-found' || code.includes('permission')) await waitRemove(it.key);
+        error = e;
+        if (['no-drive', 'offline', 'login-expired', 'script-missing', 'script-not-web-app'].includes(code)) break;
+      }
+    }
+    return { sent, error };
+  })().finally(() => {
+    flushing = null;
+  });
+  return flushing;
+}
+
+function useWaiting() {
+  const [ids, setIds] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const read = () => waitAll().then((l) => alive && setIds(l.filter((x) => x.kind === 'beam').map((x) => x.beamId)));
+    read();
+    const off = onWaitingChange(read);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return ids;
+}
+
+const photoName = (machine, date, slot, beamNo) => date + ' ' + machine.name + ' Beam ' + slot + (beamNo ? ' No ' + beamNo : '') + '.jpg';
+
+async function queuePhoto({ beamId, machineName, date, slot, beamNo, blob, oldId }) {
+  await waitAdd({
+    key: 'beam:' + beamId,
+    kind: 'beam',
+    beamId,
+    folders: ['Beam cards', machineName],
+    name: photoName({ name: machineName }, date, slot, beamNo),
+    mime: 'image/jpeg',
+    blob,
+    oldId: oldId || '',
+    at: Date.now(),
+  });
+}
+
+function afterSave(ctx, done, okText) {
+  done
+    .then(() => flushPhotos(ctx))
+    .then((r) => ctx.toast(r && r.error ? okText + ' The photo waits on this phone: ' + fileErrorText(r.error) : okText))
+    .catch((e) => ctx.toast(errorText(e)));
+}
+
+// ---- Beam finished reports ----
+
+function ReportCard({ ctx, r }) {
+  const { data, toast, name } = ctx;
+  function yes() {
+    const cur = currentBeams(data.beams, r.machineId);
+    const list = (r.slots || []).map((s) => cur[s]).filter((b) => b && !(b.finished && b.finished.date));
+    const date = r.at ? dateOfMs(r.at) : ctx.today;
+    run(beamStore.finishBeams(list, { date, report: r, by: name }), toast, list.length ? 'Marked finished.' : 'Checked. No running beam was saved for that loom.');
+  }
+  return (
+    <div class="report">
+      <div class="grow">
+        <b>{r.machineName} · {slotsText(r.slots)}</b>
+        <div class="small muted">Sent by {r.worker}{r.at ? ' · ' + shortDate(dateOfMs(r.at)) + ', ' + timeIST(r.at) : ''}</div>
+      </div>
+      <div class="row" style="gap:6px">
+        <button class="btn small" onClick={yes}>Yes, finished</button>
+        <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as not finished.')}>Not yet</button>
+      </div>
+    </div>
+  );
+}
+
+// Pops up over any tab when a worker sends Beam finished (for logins that check them).
+export function ReportPopup({ ctx }) {
+  const [later, setLater] = useState(() => load(LATER_KEY, []));
+  if (!ctx.can('sal_beam', 'edit')) return null;
+  const show = openReports(ctx.data.beamReports).filter((r) => !later.includes(r.id));
+  if (!show.length) return null;
+  const close = () => {
+    const next = later.concat(show.map((r) => r.id)).slice(-200);
+    keep(LATER_KEY, next);
+    setLater(next);
+  };
+  return (
+    <Sheet title="Beam finished?" onClose={close}>
+      <p class="small muted" style="margin-top:-6px">Check the loom, then tap. Only Yes marks the beam finished.</p>
+      {show.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} />)}
+      <button class="btn alt" style="margin-top:8px" onClick={close}>Later (they stay on the Beams tab)</button>
+    </Sheet>
+  );
+}
+
+// ---- A new passing ----
+
+function PassingForm({ ctx, machineId, onClose }) {
+  const { data, today, toast, name } = ctx;
+  const machines = sortByName(data.machineList.filter((m) => m.active !== false && (m.beams || []).length));
+  const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && w.active !== false));
+  const [mid, setMid] = useState(machineId || (machines[0] ? machines[0].id : ''));
+  const [date, setDate] = useState(today);
+  const [passerId, setPasserId] = useState(() => {
+    const last = load(PASSER_KEY, '');
+    return passers.some((p) => p.id === last) ? last : passers.length === 1 ? passers[0].id : '';
+  });
+  const machine = data.machines[mid] || null;
+  const slots = machineBeams(machine, data.beamQualities);
+  const fresh = () => {
+    const o = {};
+    for (const s of slots) o[s.slot] = { on: true, beamNo: '', meters: '', colour: '', blob: null, url: '' };
+    return o;
+  };
+  const [items, setItems] = useState(fresh);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setItems(fresh()), [mid]);
+  const set = (slot, patch) => setItems((x) => ({ ...x, [slot]: { ...x[slot], ...patch } }));
+
+  async function pick(slot, file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      set(slot, { blob, url: URL.createObjectURL(blob) });
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+
+  async function save() {
+    const list = slots.map((s) => ({ slot: s.slot, quality: s.quality ? { id: s.qualityId, ...s.quality } : null, ...(items[s.slot] || {}) }));
+    const chk = checkPassing({ machine, date, today, items: list });
+    if (chk.error) return toast(chk.error);
+    if (passers.length && !passerId) return toast('Choose who passed the beams.');
+    setBusy(true);
+    try {
+      const ticked = list.filter((i) => i.on);
+      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name });
+      for (const { slot, id } of ids) {
+        const it = items[slot];
+        if (it.blob) await queuePhoto({ beamId: id, machineName: machine.name, date, slot, beamNo: it.beamNo, blob: it.blob });
+      }
+      if (passerId) keep(PASSER_KEY, passerId);
+      onClose();
+      afterSave(ctx, done, 'Passing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
+    } catch (e) {
+      setBusy(false);
+      toast(errorText(e));
+    }
+  }
+
+  if (!machines.length) {
+    return (
+      <Sheet title="New passing" onClose={onClose}>
+        <p>No machine has its beams set yet. Set each machine's beams in the Salary app › More › Machines.</p>
+      </Sheet>
+    );
+  }
+
+  return (
+    <Sheet title="New passing" onClose={onClose}>
+      <div class="grid2">
+        <label class="f">Machine
+          <select value={mid} onChange={(e) => setMid(e.target.value)}>
+            {machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+        </label>
+        <label class="f">Date
+          <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
+        </label>
+      </div>
+      {passers.length > 0 ? (
+        <label class="f">Passed by
+          <select value={passerId} onChange={(e) => setPasserId(e.target.value)}>
+            <option value="">Choose</option>
+            {passers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+        </label>
+      ) : (
+        <p class="small muted">No passing worker yet: add him in the Salary app › More › Workers as "Per beam (passing)".</p>
+      )}
+      {slots.map((s) => {
+        const it = items[s.slot] || {};
+        const q = s.quality;
+        return (
+          <div class={'card beamform' + (it.on ? '' : ' off')} key={s.slot}>
+            <label class="row" style="gap:10px">
+              <input type="checkbox" checked={!!it.on} onChange={(e) => set(s.slot, { on: e.target.checked })} />
+              <span class="grow"><b>Beam {s.slot}</b> · {q ? q.name + ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : 'no beam quality'}</span>
+            </label>
+            {q && <div class="small muted" style="margin:4px 0 8px">{patternText(q.pattern)}</div>}
+            {it.on && q && (
+              <>
+                <div class="grid2">
+                  <label class="f">Beam no.
+                    <input value={it.beamNo} onInput={(e) => set(s.slot, { beamNo: e.target.value })} />
+                  </label>
+                  <label class="f">Meters
+                    <input type="number" inputMode="decimal" min="0" value={it.meters} onInput={(e) => set(s.slot, { meters: e.target.value })} />
+                  </label>
+                </div>
+                {(q.colours || []).length > 0 && (
+                  <div class="chips">
+                    {q.colours.map((c) => (
+                      <button key={c} class={it.colour === c ? 'on' : ''} onClick={() => set(s.slot, { colour: c })}>{c}</button>
+                    ))}
+                  </div>
+                )}
+                <div class="photo-row">
+                  {it.url && <img class="thumb" src={it.url} alt={'Beam ' + s.slot + ' card'} />}
+                  <label class="btn alt small" style="flex:1;text-align:center">
+                    📷 {it.blob ? 'Take again' : 'Photo of the beam card'}
+                    <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(s.slot, e.target.files && e.target.files[0])} />
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <p class="small muted">All beams are ticked: they are mostly passed on the same day. Untick one to pass it on another date.</p>
+      <button class="btn" disabled={busy} onClick={save}>Save passing</button>
+    </Sheet>
+  );
+}
+
+// ---- The supervisor marks beams finished ----
+
+function FinishForm({ ctx, machine, onClose }) {
+  const { data, today, toast, name } = ctx;
+  const cur = currentBeams(data.beams, machine.id);
+  const running = Object.values(cur).filter((b) => !(b.finished && b.finished.date)).sort((a, b) => a.slot - b.slot);
+  const [on, setOn] = useState(() => Object.fromEntries(running.map((b) => [b.id, true])));
+  const [date, setDate] = useState(today);
+  function save() {
+    const list = running.filter((b) => on[b.id]);
+    if (!list.length) return toast('Tick the beam that finished.');
+    if (!date || date > today) return toast('Choose a date that is not in the future.');
+    run(beamStore.finishBeams(list, { date, by: name }), toast, 'Marked finished.');
+    onClose();
+  }
+  return (
+    <Sheet title={'Beam finished · ' + machine.name} onClose={onClose}>
+      {!running.length && <p>No running beam saved on this machine.</p>}
+      {running.map((b) => (
+        <label class="row" style="gap:10px;margin-bottom:10px" key={b.id}>
+          <input type="checkbox" checked={!!on[b.id]} onChange={(e) => setOn({ ...on, [b.id]: e.target.checked })} />
+          <span>Beam {b.slot} · No. {b.beamNo} · passed {shortDate(b.date)}</span>
+        </label>
+      ))}
+      {running.length > 0 && (
+        <>
+          <label class="f">Finished on
+            <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
+          </label>
+          <button class="btn" onClick={save}>Mark finished</button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// ---- One beam passed: details, photo, change, finished, delete ----
+
+function BeamDetail({ ctx, beamId, waiting, onClose }) {
+  const { data, today, toast, name } = ctx;
+  const beam = data.beams.find((b) => b.id === beamId);
+  const canEdit = ctx.can('sal_beam', 'edit');
+  const mine = beam && beam.email === ctx.access.email && ctx.can('sal_beam', 'add');
+  const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && (w.active !== false || (beam && w.id === beam.passerId))));
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(null);
+  const [armed, setArmed] = useState('');
+  const [view, setView] = useState('');
+  const [opening, setOpening] = useState(false);
+  useEffect(() => () => view && URL.revokeObjectURL(view), [view]);
+  if (!beam) return null;
+  const st = beamStatus(beam, data.days, today);
+  const q = data.beamQualities[beam.qualityId];
+  const colours = (q && q.colours) || (beam.colour ? [beam.colour] : []);
+  const photo = beam.photo || {};
+  const isWaiting = waiting.includes(beam.id);
+
+  async function openPhoto() {
+    setOpening(true);
+    try {
+      const f = await files.open(ctx.drive, { kind: 'beam', path: BEAM_PATH(beam.id), id: photo.id });
+      setView(URL.createObjectURL(f.blob));
+    } catch (e) {
+      toast(fileErrorText(e));
+    }
+    setOpening(false);
+  }
+  async function newPhoto(file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      await queuePhoto({ beamId: beam.id, machineName: beam.machineName, date: beam.date, slot: beam.slot, beamNo: beam.beamNo, blob, oldId: photo.state === 'kept' ? photo.id : '' });
+      afterSave(ctx, Promise.resolve(), 'Photo saved.');
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+  function startEdit() {
+    setForm({ beamNo: beam.beamNo || '', meters: String(beam.meters || ''), colour: beam.colour || '', date: beam.date, passerId: beam.passerId || '' });
+    setEditing(true);
+  }
+  function saveEdit() {
+    if (!String(form.beamNo).trim()) return toast('Type the beam no.');
+    if (!(Number(form.meters) > 0)) return toast('Type the meters.');
+    if (!form.date || form.date > today) return toast('Choose a date that is not in the future.');
+    const p = data.workers[form.passerId];
+    run(
+      beamStore.editBeam(beam, { beamNo: String(form.beamNo).trim(), meters: Number(form.meters), colour: form.colour, date: form.date, passerId: form.passerId, passerName: p ? p.name : '' }, name),
+      toast,
+      'Saved.'
+    );
+    setEditing(false);
+  }
+  function remove() {
+    if (!ctx.can('sal_beam', 'delete')) return toast(NOT_ALLOWED.delete);
+    if (armed !== 'del') return setArmed('del');
+    const id = photo.state === 'kept' ? photo.id : '';
+    beamStore
+      .deleteBeam(beam, name)
+      .then(() => {
+        toast('Passing deleted.');
+        if (id) files.bin(ctx.drive, { kind: 'beam', path: BEAM_PATH(beam.id), id }).catch(() => {});
+      })
+      .catch((e) => toast(errorText(e)));
+    waitRemove('beam:' + beam.id).catch(() => {});
+    onClose();
+  }
+
+  return (
+    <Sheet title={beam.machineName + ' · Beam ' + beam.slot} onClose={onClose}>
+      <div class="card">
+        <div class="pl"><span>Beam quality</span><b>{beam.qualityName} · {fmtInt(beam.ends)} ends</b></div>
+        <div class="small muted" style="margin:2px 0 8px">{patternText(beam.pattern)}</div>
+        <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>
+        <div class="pl"><span>Meters</span><b>{fmtInt(beam.meters)}</b></div>
+        {beam.colour && <div class="pl"><span>Colour</span><b>{beam.colour}</b></div>}
+        <div class="pl"><span>Passed</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
+        <div class="pl"><span>{st.state === 'finished' ? 'Finished' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
+        {beam.finished && beam.finished.sentBy && <div class="small muted">Reported by {beam.finished.sentBy}, checked by {beam.finished.by}</div>}
+        <div class="small muted" style="margin-top:6px">Saved by {beam.by}{beam.at ? ' · ' + shortDate(dateOfMs(beam.at)) + ', ' + timeIST(beam.at) : ''}</div>
+      </div>
+
+      <div class="card">
+        <h3 class="h3">Beam card photo</h3>
+        {photo.state === 'kept' && !isWaiting && <button class="btn alt" disabled={opening} onClick={openPhoto}>{opening ? 'Opening…' : '📷 Open the photo'}</button>}
+        {isWaiting && <p class="small">⏳ The photo is waiting on this phone and goes to Google Drive when it can.</p>}
+        {!isWaiting && photo.state === 'sending' && <p class="small muted">The photo is on its way from another phone.</p>}
+        {!isWaiting && !photo.state && <p class="small muted">No photo yet.</p>}
+        {(canEdit || mine) && (
+          <label class="btn alt small" style="display:block;text-align:center;margin-top:8px">
+            📷 {photo.state ? 'Take a new photo' : 'Add the photo'}
+            <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => newPhoto(e.target.files && e.target.files[0])} />
+          </label>
+        )}
+      </div>
+
+      {canEdit && !editing && (
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn alt small" onClick={startEdit}>Change details</button>
+          {st.state === 'finished' ? (
+            <button class="btn alt small" onClick={() => run(beamStore.unfinishBeam(beam, name), toast, 'Marked as running again.')}>Not finished</button>
+          ) : null}
+        </div>
+      )}
+      {editing && form && (
+        <div class="card">
+          <div class="grid2">
+            <label class="f">Beam no.<input value={form.beamNo} onInput={(e) => setForm({ ...form, beamNo: e.target.value })} /></label>
+            <label class="f">Meters<input type="number" inputMode="decimal" value={form.meters} onInput={(e) => setForm({ ...form, meters: e.target.value })} /></label>
+          </div>
+          {colours.length > 0 && (
+            <div class="chips">
+              {colours.map((c) => <button key={c} class={form.colour === c ? 'on' : ''} onClick={() => setForm({ ...form, colour: c })}>{c}</button>)}
+            </div>
+          )}
+          <label class="f">Date<input type="date" value={form.date} max={today} onInput={(e) => setForm({ ...form, date: e.target.value })} /></label>
+          {passers.length > 0 && (
+            <label class="f">Passed by
+              <select value={form.passerId} onChange={(e) => setForm({ ...form, passerId: e.target.value })}>
+                <option value="">Nobody chosen</option>
+                {passers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </label>
+          )}
+          <div class="row" style="gap:8px">
+            <button class="btn" onClick={saveEdit}>Save</button>
+            <button class="btn alt" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {ctx.can('sal_beam', 'delete') && (
+        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this passing' : 'Delete this passing'}</button>
+      )}
+      {view && <PhotoViewer src={view} onClose={() => setView('')} />}
+    </Sheet>
+  );
+}
+
+// ---- Notifications on this phone ----
+
+function NotifySheet({ ctx, onClose }) {
+  const { toast, name } = ctx;
+  const [token, setToken] = useState(() => load(PUSH_KEY, ''));
+  const [busy, setBusy] = useState(false);
+  const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+  async function turnOn() {
+    setBusy(true);
+    try {
+      const t = await files.pushToken();
+      await files.register(ctx.drive, t, name);
+      keep(PUSH_KEY, t);
+      setToken(t);
+      toast('Notifications are on for this phone.');
+    } catch (e) {
+      toast(fileErrorText(e));
+    }
+    setBusy(false);
+  }
+  async function test() {
+    setBusy(true);
+    try {
+      const r = await files.testPush(ctx.drive);
+      toast(r.sent ? 'Sent. It should arrive in a few seconds.' : 'Nothing was sent.');
+    } catch (e) {
+      toast(fileErrorText(e));
+    }
+    setBusy(false);
+  }
+  return (
+    <Sheet title="Notifications" onClose={onClose}>
+      <p class="small">When a worker sends Beam finished from his job card, this phone gets a notification, even with the app closed. The popup in the app and the red count on Beams show it too.</p>
+      <p class="small muted">On an iPhone it works only when the Production app is added to the Home Screen (Share › Add to Home Screen) and opened from there.</p>
+      {!ctx.drive && !files.trial && <div class="warn">Google Drive is not set up yet: the master sets it up in P&L › Setup › Google Drive.</div>}
+      {blocked && <div class="warn">Notifications are blocked for this app. Allow them in the phone's settings, then try again.</div>}
+      <p><b>This phone:</b> {token ? 'on' : 'off'}</p>
+      <div class="row" style="gap:8px">
+        <button class="btn" disabled={busy} onClick={turnOn}>{token ? 'Turn on again' : 'Turn on for this phone'}</button>
+        {token && <button class="btn alt" disabled={busy} onClick={test}>Send a test</button>}
+      </div>
+    </Sheet>
+  );
+}
+
+// ---- The tab ----
+
+export function BeamsView({ ctx }) {
+  const { data, today, toast } = ctx;
+  const canAdd = ctx.can('sal_beam', 'add');
+  const canEdit = ctx.can('sal_beam', 'edit');
+  const [month, setMonth] = useState(monthKey(today));
+  const [form, setForm] = useState(null);
+  const [detail, setDetail] = useState('');
+  const [finish, setFinish] = useState(null);
+  const [notify, setNotify] = useState(false);
+  const [openId, setOpenId] = useState('');
+  const menus = { openId, setOpenId };
+  const waiting = useWaiting();
+
+  const machines = sortByName(data.machineList.filter((m) => m.active !== false));
+  const withBeams = machines.filter((m) => (m.beams || []).length);
+  const without = machines.filter((m) => !(m.beams || []).length);
+  const reports = openReports(data.beamReports);
+  const list = useMemo(() => monthPassings(data.beams, month), [data.beams, month]);
+
+  useEffect(() => {
+    if (waiting.length && (ctx.drive || files.trial)) flushPhotos(ctx);
+  }, [ctx.drive, waiting.length]);
+
+  function sendNow() {
+    flushPhotos(ctx).then((r) => toast(r.error ? fileErrorText(r.error) : r.sent ? 'Sent ' + r.sent + ' photo' + (r.sent === 1 ? '' : 's') + '.' : 'Nothing to send.'));
+  }
+
+  function download() {
+    try {
+      const rows = beamRows(list, { days: data.days, today, workers: data.workers, rates: ctx.beamRates, withPay: ctx.owner });
+      const sheet = { name: 'Beams', widths: [11, 12, 6, 16, 8, 40, 9, 10, 9, 14, 12, 12, 10], money: ctx.owner ? [12] : [], rows };
+      shareOrDownload(buildXlsx([sheet]), 'Beams ' + monthLabel(month) + '.xlsx', XLSX_MIME);
+    } catch (e) {
+      toast('Could not make the Excel file.');
+    }
+  }
+
+  return (
+    <div class="page">
+      <div class="menubar">
+        <div class="menu-date" style="flex:1">Beams</div>
+        <Menu id="more" {...menus} icon="⋯" align="right" ariaLabel="More">
+          <MenuItem onSelect={() => setNotify(true)}>🔔 Notifications on this phone</MenuItem>
+          {waiting.length > 0 && <MenuItem onSelect={sendNow}>⏳ Send the {waiting.length} waiting photo{waiting.length === 1 ? '' : 's'}</MenuItem>}
+          <MenuSep />
+          <MenuItem onSelect={download}>⬇️ Excel of {monthLabel(month)}</MenuItem>
+        </Menu>
+      </div>
+
+      {ctx.beamsRefused && (
+        <div class="warn">Firebase refused the beams: the new safety rules are not pasted yet. The master copies them in P&L › Setup › Logins (Copy the new rules) and publishes them in Firebase.</div>
+      )}
+      {canAdd && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New passing</button>}
+
+      {waiting.length > 0 && (
+        <div class="card small">⏳ {waiting.length} beam card photo{waiting.length === 1 ? ' is' : 's are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
+      )}
+
+      {reports.length > 0 && (
+        <div class="card">
+          <h3 class="h3">Beam finished? ({reports.length})</h3>
+          {canEdit ? reports.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} />) : reports.map((r) => (
+            <div class="small" key={r.id}>{r.machineName} · {slotsText(r.slots)} · sent by {r.worker}</div>
+          ))}
+        </div>
+      )}
+
+      {!withBeams.length && (
+        <div class="card empty">No machine has its beams set yet. In the Salary app: More › Beam qualities, then More › Machines.</div>
+      )}
+      {withBeams.map((m) => {
+        const cur = currentBeams(data.beams, m.id);
+        const slots = machineBeams(m, data.beamQualities);
+        const anyRunning = Object.values(cur).some((b) => !(b.finished && b.finished.date));
+        return (
+          <div class="card beamcard" key={m.id}>
+            <div class="row">
+              <b class="grow" style="font-size:17px">{m.name}</b>
+              {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ Passing</button>}
+            </div>
+            {slots.map((s) => {
+              const b = cur[s.slot];
+              const st = beamStatus(b, data.days, today);
+              return (
+                <button class={'beamline ' + st.state} key={s.slot} disabled={!b} onClick={() => b && setDetail(b.id)}>
+                  <div><b>Beam {s.slot}</b> · {s.quality ? s.quality.name + ' · ' + fmtInt(patternEnds(s.quality.pattern)) + ' ends' : 'no beam quality'}</div>
+                  <div class="small">
+                    {!b && <span class="muted">No passing saved yet</span>}
+                    {b && st.state === 'finished' && <span><span class="chip warn">Waiting for passing</span> finished {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
+                    {b && st.state === 'running' && (
+                      <span>
+                        <span class="chip ok">Running</span> No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · passed {shortDate(b.date)} · {fmtInt(st.meters)} m woven
+                        {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+            {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>Mark a beam finished</button>}
+          </div>
+        );
+      })}
+      {without.length > 0 && <p class="small muted">No beams set for {without.map((m) => m.name).join(', ')}.</p>}
+
+      <div class="menubar" style="margin-top:8px">
+        <button class="menu-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
+        <div class="menu-date">Passings · {monthLabel(month)}</div>
+        <button class="menu-btn" disabled={month >= monthKey(today)} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
+      </div>
+      <div class="card">
+        {!list.length && <div class="empty">No passings in {monthLabel(month)}.</div>}
+        {list.map((b) => (
+          <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
+            <div class="grow">
+              <div class="cat">{b.machineName} · Beam {b.slot} · No. {b.beamNo}</div>
+              <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
+            </div>
+            <span>{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : ''}</span>
+          </button>
+        ))}
+      </div>
+
+      {form && <PassingForm ctx={ctx} machineId={form.machineId} onClose={() => setForm(null)} />}
+      {detail && <BeamDetail ctx={ctx} beamId={detail} waiting={waiting} onClose={() => setDetail('')} />}
+      {finish && <FinishForm ctx={ctx} machine={finish} onClose={() => setFinish(null)} />}
+      {notify && <NotifySheet ctx={ctx} onClose={() => setNotify(false)} />}
+    </div>
+  );
+}

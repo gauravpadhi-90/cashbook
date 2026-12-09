@@ -8,16 +8,19 @@ rules_version = '2';
 //   edit, delete. They are kept in access/{email}; these rules read them on every request.
 //   Areas: cash_jacquard, cash_viscose (Cashbook); bank_jacquard, bank_viscose (Bank tab);
 //   sal_sheet (daily sheet, Production link); sal_staff (workers, machines, machine groups);
-//   sal_pay (salaries, PINs, design rates, pay, upad); pnl (P&L and loans: seeing it also reads the
+//   sal_beam (beam passing, beam card photos, checking Beam finished reports); sal_pay (salaries,
+//   PINs, design rates, passing charges, pay, upad); pnl (P&L and loans: seeing it also reads the
 //   jacquard cashbook, passbook and salaries it is worked out from).
 // - A login whose rights the master hasn't saved yet keeps what it had before the logins page: the
 //   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
-//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, and
-//   they see the workers and machines.
+//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet and
+//   beams, and they see the workers and machines.
 // Also: entries are never wiped, only moved to the bin; a day's cash count only on that India date,
 // locked afterwards (only the reason for a difference can be added); the opening cash and start date
 // are set once and never changed; change histories only grow; bill photos stay small; job cards
-// are read with a PIN, without signing in.
+// are read with a PIN, without signing in, and can send a Beam finished report that someone with
+// the Beams tick checks. Files in Google Drive go through a Google script that asks these rules,
+// with the person's own login, before it keeps, opens or bins a file.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -44,7 +47,7 @@ service cloud.firestore {
     function oldRights(area) {
       return isShared()
         ? ['see', 'add', 'edit', 'delete']
-        : (area == 'sal_sheet' && oldSupervisor()
+        : ((area == 'sal_sheet' || area == 'sal_beam') && oldSupervisor()
           ? ['see', 'add', 'edit', 'delete']
           : (area == 'sal_staff' && oldSupervisor() ? ['see'] : []));
     }
@@ -65,6 +68,12 @@ service cloud.firestore {
     // ---- Logins: only the master ----
     match /access/{email} {
       allow read: if isMe() || (signedIn() && myEmail() == email);
+      allow write: if isMe();
+    }
+
+    // ---- Settings shared by the apps (the Google Drive script's link): every login reads, the master sets ----
+    match /settings/{id} {
+      allow read: if signedIn();
       allow write: if isMe();
     }
 
@@ -176,7 +185,9 @@ service cloud.firestore {
       match /uploads/{id} {
         allow read: if readBank(group);
         allow create: if bankCan(group, 'add');
-        allow update: if false;
+        // Only where its statement file is kept (Google Drive) changes, by the login sending it.
+        allow update: if bankCan(group, 'add') && changed().hasOnly(['drive'])
+          && request.resource.data.drive.email == myEmail();
         allow delete: if bankCan(group, 'delete');
       }
       match /log/{item} {
@@ -188,7 +199,7 @@ service cloud.firestore {
 
     // ---- Salary, Production, Job card and P&L (salary/jacquard) ----
     function salSee() {
-      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_pay', 'see');
+      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_beam', 'see') || can('sal_pay', 'see');
     }
     function salChange() {
       return canChange('sal_sheet') || canChange('sal_staff') || canChange('sal_pay');
@@ -207,6 +218,26 @@ service cloud.firestore {
         && (!ch.hasAny(['unit']) || salChange())
         && (!ch.hasAny(['designNames']) || canChange('sal_pay'))
         && (!ch.hasAny(['machineGroups']) || canChange('sal_staff')));
+    }
+    // A passing: one record per beam, saved by the login itself, at the server's time.
+    function validBeam(d) {
+      return d.keys().hasOnly(['machineId', 'machineName', 'slot', 'qualityId', 'qualityName', 'ends', 'pattern',
+          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at'])
+        && d.machineId is string && d.slot is int && d.slot >= 1 && d.slot <= 9
+        && d.ends is int && d.meters is number && d.date is string && d.date.size() == 10
+        && d.email == myEmail() && d.at == request.time;
+    }
+    function cardPath(card) {
+      return /databases/$(database)/documents/salary/jacquard/cards/$(card);
+    }
+    function validReport(d) {
+      return d.keys().hasOnly(['machineId', 'machineName', 'slots', 'card', 'worker', 'state', 'at'])
+        && d.card is string && d.card.size() == 64
+        && d.worker is string && d.worker.size() > 0
+        && d.machineId is string && d.machineName is string
+        && d.slots is list && d.slots.size() >= 1 && d.slots.size() <= 9
+        && d.state == 'new' && d.at == request.time
+        && exists(cardPath(d.card)) && get(cardPath(d.card)).data.get('name', '') == d.worker;
     }
     match /salary/{unit} {
       allow read: if unit == 'jacquard' && (salSee() || pnlSee());
@@ -253,7 +284,7 @@ service cloud.firestore {
       }
       match /log/{item} {
         allow read: if can('sal_pay', 'see') || pnlSee();
-        allow create: if (salChange() || canChange('pnl')) && request.resource.data.at == request.time;
+        allow create: if (salChange() || canChange('sal_beam') || canChange('pnl')) && request.resource.data.at == request.time;
         allow update, delete: if false;
       }
       match /workerPay/{id} {
@@ -284,6 +315,33 @@ service cloud.firestore {
         allow read: if pnlSee();
         allow create, update: if canChange('pnl');
         allow delete: if can('pnl', 'delete');
+      }
+      // Beam qualities (pattern and colours) and each machine's beams: workers & machines.
+      match /beamQualities/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        allow update: if can('sal_staff', 'edit') || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        allow delete: if false;
+      }
+      // One record per beam passed. Its card photo (in Google Drive) can be added by whoever passed
+      // it; changing anything else, or marking it finished, needs Edit.
+      match /beams/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_beam', 'add') && validBeam(request.resource.data);
+        allow update: if can('sal_beam', 'edit')
+          || (can('sal_beam', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
+        allow delete: if can('sal_beam', 'delete');
+      }
+      // Beam finished reports from the job cards (no login): his card must exist and the name must be
+      // his. The Drive script reads one by its id to send the notification; checking needs Edit.
+      match /beamReports/{id} {
+        allow get: if true;
+        allow list: if can('sal_beam', 'see');
+        allow create: if validReport(request.resource.data);
+        allow update: if can('sal_beam', 'edit') && resource.data.state == 'new'
+          && onlyChanged(['state', 'checkedBy', 'checkedAt', 'beamIds'])
+          && request.resource.data.state in ['yes', 'no'];
+        allow delete: if false;
       }
     }
   }

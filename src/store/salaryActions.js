@@ -140,10 +140,10 @@ export function makeSalaryStore(backend) {
       ]);
     },
 
-    saveMachine({ id, name, active, designs }, by, isNew) {
+    saveMachine({ id, name, active, designs, beams }, by, isNew) {
       const mid = id || backend.newId();
       return backend.commit([
-        { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [] } },
+        { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [], beams: beams || [] } },
         log({ action: isNew ? 'machine-add' : 'machine-edit', name, by }),
       ]);
     },
@@ -285,6 +285,7 @@ export function makeSalaryStore(backend) {
         incPay: calc.incPay,
         base: calc.base,
         absentCut: calc.absentCut,
+        ...(worker.kind === 'beam' ? { beams: calc.beams || 0, beamPay: calc.beamPay || 0 } : {}),
         gross: calc.gross,
         advanceCut,
         net,
@@ -295,7 +296,7 @@ export function makeSalaryStore(backend) {
       };
       const writes = [];
       if (mode === 'cash' && net > 0) {
-        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + periodLabel(period), salaryPay: pid }, by);
+        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + (worker.kind === 'beam' ? (calc.beams || 0) + ' beams passed · ' : '') + periodLabel(period), salaryPay: pid }, by);
         record.cashEntryId = c.id;
         writes.push(...c.writes);
       }
@@ -425,6 +426,23 @@ export function describeSalaryLog(it) {
       return who + ' changed machine ' + it.name;
     case 'machine-design':
       return who + ' put design ' + it.design + ' on ' + it.name + ' from ' + it.from;
+    case 'beamq-add':
+    case 'beamq-edit':
+      return who + (it.action === 'beamq-add' ? ' added beam quality ' : ' changed beam quality ') + it.name + ' (' + Number(it.ends || 0).toLocaleString('en-IN') + ' ends)';
+    case 'machine-beams':
+      return who + ' set the beams of ' + it.name + ': ' + it.beams;
+    case 'beam-pass':
+      return who + ' saved a passing on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
+    case 'beam-edit':
+      return who + ' changed the passing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
+    case 'beam-delete':
+      return who + ' deleted the passing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
+    case 'beam-finish':
+      return who + ' marked ' + it.name + ' ' + it.beams + ' finished on ' + it.date;
+    case 'beam-unfinish':
+      return who + ' marked ' + it.name + ' ' + it.beams + ' as running again';
+    case 'beam-rates':
+      return who + ' set the passing charge: ' + (it.change || '');
     case 'groups':
       return who + ' ' + (it.change || 'changed the machine groups');
     case 'master-set':

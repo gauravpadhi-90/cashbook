@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { sal } from './store.js';
+import { sal, beamStore, files } from './store.js';
 import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
-import { officeGroups } from '../lib/salary.js';
+import { officeGroups, machinesListId } from '../lib/salary.js';
+import { publicMachines, openReports } from '../lib/beams.js';
+import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
 import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
 import { UpadView } from './Upad.jsx';
@@ -44,6 +46,7 @@ function useConfig(access) {
 const TAB = {
   sheet: { id: 'sheet', icon: '📒', label: 'Sheet' },
   meter: { id: 'meter', icon: '⚡', label: 'Meter' },
+  beams: { id: 'beams', icon: '🧵', label: 'Beams' },
   pay: { id: 'pay', icon: '💰', label: 'Pay' },
   upad: { id: 'upad', icon: '💸', label: 'Upad' },
   more: { id: 'more', icon: '⚙️', label: 'More' },
@@ -65,7 +68,21 @@ function Main({ user, production }) {
   const designs = useCol('designs', seesPay);
   const advances = useCol('advances', seesPay);
   const pays = useCol('pays', seesPay);
-  const [tab, setTab] = useState('sheet');
+  // Beams: the passings for whoever passes or pays them; the beam qualities for every salary login.
+  const seesBeams = access.can('sal_beam');
+  const beams = useCol('beams', on && (seesBeams || seesPay));
+  const beamQualities = useCol('beamQualities', on);
+  const beamReports = useCol('beamReports', on && seesBeams);
+  const [drive, setDrive] = useState({ ready: false, data: null });
+  useEffect(() => (on ? files.watchSettings(setDrive) : undefined), [on]);
+  const driveUrl = (drive.data && drive.data.url) || '';
+  const [tab, setTab] = useState(() => (location.hash === '#beams' ? 'beams' : 'sheet'));
+  // A notification opens the app at #beams: go to the Beams tab even when the app was already open.
+  useEffect(() => {
+    const go = () => location.hash === '#beams' && setTab('beams');
+    addEventListener('hashchange', go);
+    return () => removeEventListener('hashchange', go);
+  }, []);
   const [name, setName] = useState(storedName());
   const today = useToday();
   const [toastEl, toast] = useToast();
@@ -89,8 +106,12 @@ function Main({ user, production }) {
       advances: advances.items,
       pays: pays.items,
       config,
+      beams: beams.items,
+      beamQualities: byId(beamQualities.items),
+      beamQualityList: beamQualities.items,
+      beamReports: beamReports.items,
     };
-  }, [workers, machines, days, workerPay, designs, advances, pays, config]);
+  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports]);
 
   // Design names without rates, for the sheet. The owner reads the designs; the supervisor reads the
   // copy of their names kept in the salary settings (the owner's app keeps that copy up to date).
@@ -115,6 +136,43 @@ function Main({ user, production }) {
     const groups = officeGroups(config.machineGroups, data.machines);
     if (master.groupsSig !== JSON.stringify(groups)) sal.syncOfficeGroups(master, groups).catch(() => {});
   }, [owner, data]);
+
+  // The machine list every job card reads for Beam finished (and where to send its notification):
+  // kept up to date by any login that may change the salary data.
+  const [listId, setListId] = useState('');
+  useEffect(() => {
+    machinesListId().then(setListId);
+  }, []);
+  const mayList = access.canChange('sal_sheet') || access.canChange('sal_staff') || access.canChange('sal_pay');
+  const [pubList, setPubList] = useState({ ready: false, data: null });
+  useEffect(() => (listId && on && mayList ? sal.watchDoc(['cards', listId], setPubList) : undefined), [listId, on, mayList]);
+  useEffect(() => {
+    if (!mayList || !listId || !pubList.ready || pubList.error || !machines.ready || !drive.ready) return;
+    const want = publicMachines(machines.items);
+    const have = pubList.data || {};
+    if (JSON.stringify(have.machines || []) !== JSON.stringify(want) || (have.drive || '') !== driveUrl) {
+      beamStore.syncMachinesList(listId, want, driveUrl).catch(() => {});
+    }
+  }, [mayList, listId, pubList, machines, drive]);
+
+  // A phone that turned notifications on keeps its address up to date with the Drive script.
+  useEffect(() => {
+    if (!seesBeams || !driveUrl || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    let saved = '';
+    try {
+      saved = JSON.parse(localStorage.getItem(PUSH_KEY)) || '';
+    } catch (e) {
+      saved = '';
+    }
+    if (!saved) return;
+    files
+      .pushToken()
+      .then((t) => {
+        if (t === saved) return null;
+        return files.register(driveUrl, t, name).then(() => localStorage.setItem(PUSH_KEY, JSON.stringify(t)));
+      })
+      .catch(() => {});
+  }, [seesBeams, driveUrl]);
 
   const pickName = (n) => {
     storeName(n);
@@ -141,11 +199,17 @@ function Main({ user, production }) {
     );
   }
 
-  const ready = [workers, machines, days, workerPay, designs, advances, pays].every((c) => c.ready);
-  const err = [workers, machines, days, workerPay, designs, advances, pays].find((c) => c.error);
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames };
+  const cols = [workers, machines, days, workerPay, designs, advances, pays];
+  const beamCols = [beams, beamQualities, beamReports];
+  const ready = cols.concat(beamCols).every((c) => c.ready);
+  // Until the new safety rules are pasted the beams can't be read: the rest still works.
+  const err = cols.find((c) => c.error);
+  const beamsRefused = beamCols.some((c) => c.error);
+  const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused };
   const seesSheet = access.can('sal_sheet');
-  const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
+  const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
+  const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
   const current = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
 
   let body;
@@ -153,6 +217,7 @@ function Main({ user, production }) {
   else if (!ready) body = <Loading />;
   else if (current === 'sheet') body = <SheetView key="sheet" ctx={ctx} />;
   else if (current === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
+  else if (current === 'beams') body = <BeamsView ctx={ctx} />;
   else if (current === 'pay') body = <PayView ctx={ctx} />;
   else if (current === 'upad') body = <UpadView ctx={ctx} />;
   else body = <MoreView ctx={ctx} />;
@@ -173,9 +238,11 @@ function Main({ user, production }) {
           <button key={t.id} class={current === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             <span class="ic">{t.icon}</span>
             {t.label}
+            {t.badge ? <span class="tabbadge">{t.badge}</span> : null}
           </button>
         ))}
       </div>
+      {ready && !err && <ReportPopup ctx={ctx} />}
       {toastEl}
     </div>
   );

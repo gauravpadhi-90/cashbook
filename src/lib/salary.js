@@ -10,6 +10,7 @@ export const KINDS = {
   meter: 'Per meter',
   monthly: 'Fixed monthly',
   daily: 'Daily wage',
+  beam: 'Per beam (passing)',
 };
 
 export function periodOf(ymd) {
@@ -104,7 +105,9 @@ const num = meterValue;
 // One worker's pay for a period.
 // worker: { id, kind }, amount: monthly salary or daily wage in rupees (fixed-pay staff)
 // days: { date: { meters: { machineId: { workerId: m } }, incentive: { workerId: { machineId, meters, reason } }, attendance: { workerId: 'P'|'H'|'A' } } }
-export function workerPay({ worker, amount = 0, days, machines, designs, period, cutAbsent = true }) {
+// beamPay (a per-beam passing worker): his month's beams at their charges (lib/beams.js passingPay),
+// given for the second half of the month only: he is paid once a month.
+export function workerPay({ worker, amount = 0, days, machines, designs, period, cutAbsent = true, beamPay = null }) {
   const { from, to } = periodRange(period);
   const r = {
     meters: 0,
@@ -157,7 +160,14 @@ export function workerPay({ worker, amount = 0, days, machines, designs, period,
   }
   r.meters = Math.round(r.meters * 100) / 100;
   r.incMeters = Math.round(r.incMeters * 100) / 100;
-  if (worker.kind === 'meter') {
+  if (worker.kind === 'beam') {
+    r.monthly = true;
+    r.beams = beamPay ? beamPay.count : 0;
+    r.beamPay = beamPay ? beamPay.amount : 0;
+    r.beamLines = beamPay ? beamPay.lines : [];
+    r.beamMissing = beamPay ? beamPay.missing : [];
+    r.gross = r.beamPay;
+  } else if (worker.kind === 'meter') {
     r.gross = r.meterPay + r.incPay;
   } else if (worker.kind === 'daily') {
     r.base = Math.round(toPaise(amount) * (r.present + r.half / 2));
@@ -616,6 +626,12 @@ async function sha256hex(text) {
 // Where a worker's job card lives: worked out from his PIN, so the PIN itself is never stored there.
 export async function cardIds(pin) {
   return { cardId: await sha256hex('cashbook-card:' + pin), payId: await sha256hex('cashbook-pay:' + pin) };
+}
+
+// The list of machines the job card shows for Beam finished (names and how many beams, nothing
+// else): stored like a card, at an address every job card can work out.
+export function machinesListId() {
+  return sha256hex('cashbook-machines');
 }
 
 // The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where

@@ -11,6 +11,7 @@ import { describeSalaryLog } from '../store/salaryActions.js';
 import { shortDate, stampIST, isDate, addDays, daysBetween } from '../lib/dates.js';
 import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
 import { LoginsSheet } from './Logins.jsx';
+import { DriveSheet } from './Drive.jsx';
 
 // The P&L's settings, set once and changed rarely: prices, the expense list, electricity,
 // which cashbook categories count, and the start date.
@@ -67,6 +68,11 @@ export function SetupView({ ctx }) {
           <button class="linkrow" onClick={() => setSheet('logins')}>
             🔐 Logins <span>who may see, add, edit or delete ›</span>
           </button>
+          {access.master && (
+            <button class="linkrow" onClick={() => setSheet('drive')}>
+              ☁️ Google Drive <span>photos, statement files, notifications ›</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -93,6 +99,7 @@ export function SetupView({ ctx }) {
       {sheet === 'start' && <StartSheet ctx={ctx} onClose={close} />}
       {sheet === 'history' && <HistorySheet onClose={close} />}
       {sheet === 'logins' && <LoginsSheet ctx={ctx} onClose={close} />}
+      {sheet === 'drive' && <DriveSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }

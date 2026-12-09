@@ -25,3 +25,41 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(req).then((hit) => hit || caches.match('./')))
   );
 });
+
+// Phone notifications (Beam finished reports), sent by the Google Drive script through Firebase.
+// The message carries { title, body, link, tag }.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try {
+    const j = e.data ? e.data.json() : {};
+    d = j.data || j.notification || j || {};
+  } catch (x) {
+    d = { body: e.data ? e.data.text() : '' };
+  }
+  const base = self.registration.scope;
+  e.waitUntil(
+    self.registration.showNotification(d.title || 'Production', {
+      body: d.body || '',
+      icon: base + 'production/icon-192.png',
+      badge: base + 'production/icon-192.png',
+      tag: d.tag || undefined,
+      data: { link: d.link || base + 'production/#beams' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const link = (e.notification.data && e.notification.data.link) || self.registration.scope + 'production/#beams';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (c.url.includes('/production/') && 'focus' in c) {
+          if ('navigate' in c) c.navigate(link).catch(() => {});
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(link);
+    })
+  );
+});

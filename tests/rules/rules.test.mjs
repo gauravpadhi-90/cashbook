@@ -250,3 +250,87 @@ test('a cash pay from the salary app writes both books in one go', async () => {
   await assertSucceeds(ok.commit());
   await assertSucceeds(updateDoc(doc(db, 'salary/jacquard/workerPay/w1'), { pin: deleteField() }));
 });
+
+// ---- Beams (passing, Beam finished reports), the Drive link, statement files ----
+
+const beam = (email, x = {}) => ({
+  machineId: 'm1', machineName: 'M1', slot: 1, qualityId: 'q1', qualityName: 'Kota zari', ends: 7600,
+  pattern: [{ yarn: '40 kota', ends: 1800 }], colour: 'Red', beamNo: '245', meters: 1200, date: '2026-12-09',
+  passerId: 'w1', passerName: 'A', email, by: 'x', at: serverTimestamp(), ...x,
+});
+const report = (x = {}) => ({ machineId: 'm1', machineName: 'M1', slots: [1], card: CARD, worker: 'A', state: 'new', at: serverTimestamp(), ...x });
+
+test('beams: the Beams tick passes and checks; the passer adds only his photo; old supervisors keep it', async () => {
+  const PASS = 'passer@test.app';
+  await give(PASS, { sal_beam: ['see', 'add'] });
+  const p = as(PASS);
+  await assertSucceeds(getDocs(collection(p, 'salary/jacquard/machines')));
+  await assertSucceeds(setDoc(doc(p, 'salary/jacquard/beams/b1'), beam(PASS)));
+  await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b2'), beam('other@test.app')));
+  await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b3'), beam(PASS, { ends: 7600.5 })));
+  await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b4'), beam(PASS, { extra: 1 })));
+  await assertSucceeds(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { photo: { state: 'sending', email: PASS, at: serverTimestamp() } }));
+  await assertFails(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { meters: 1 }));
+  await assertFails(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { finished: { date: '2026-12-10' } }));
+  await assertFails(deleteDoc(doc(p, 'salary/jacquard/beams/b1')));
+  await assertSucceeds(log(p, 'salary/jacquard'));
+  // No pay: no rates, pays or the passing charges.
+  await assertFails(getDoc(doc(p, 'salary/jacquard/workerPay/_beamRates')));
+  await assertFails(getDoc(doc(p, 'salary/jacquard/pays/x')));
+
+  // An old supervisor (listed before the ticks) checks: finished, details, delete.
+  const s = as(SUP);
+  await assertSucceeds(updateDoc(doc(s, 'salary/jacquard/beams/b1'), { finished: { date: '2026-12-10', by: 'x' } }));
+  await assertSucceeds(updateDoc(doc(s, 'salary/jacquard/beams/b1'), { meters: 1100 }));
+  await assertSucceeds(deleteDoc(doc(s, 'salary/jacquard/beams/b1')));
+
+  // Beam qualities and machine beams: workers & machines only.
+  await assertFails(setDoc(doc(p, 'salary/jacquard/beamQualities/q1'), { name: 'x', pattern: [], colours: [], active: true }));
+  await assertFails(updateDoc(doc(p, 'salary/jacquard/machines/m1'), { beams: ['q1'] }));
+  await give('staff@test.app', { sal_staff: ALL });
+  const st = as('staff@test.app');
+  await assertSucceeds(setDoc(doc(st, 'salary/jacquard/beamQualities/q1'), { name: 'x', pattern: [{ yarn: 'a', ends: 1 }], colours: ['Red'], active: true }));
+  await assertSucceeds(updateDoc(doc(st, 'salary/jacquard/machines/m1'), { beams: ['q1'] }));
+  await assertFails(setDoc(doc(st, 'salary/jacquard/beams/b9'), beam('staff@test.app')));
+
+  // Passing charges: pay only.
+  await give('pay@test.app', { sal_pay: ALL });
+  await assertSucceeds(setDoc(doc(as('pay@test.app'), 'salary/jacquard/workerPay/_beamRates'), { rates: [{ ends: 7600, from: '2026-12-01', amount: 1200 }] }));
+});
+
+test('Beam finished reports from job cards: no login, his own card and name; checking needs Edit', async () => {
+  const n = nobody();
+  await assertSucceeds(setDoc(doc(n, 'salary/jacquard/beamReports/r1'), report()));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/r2'), report({ worker: 'Someone else' })));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/r3'), report({ card: 'd'.repeat(64) })));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/r4'), report({ state: 'yes' })));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/r5'), report({ slots: [] })));
+  await assertSucceeds(getDoc(doc(n, 'salary/jacquard/beamReports/r1'))); // the Drive script reads it by id
+  await assertFails(getDocs(collection(n, 'salary/jacquard/beamReports')));
+  await assertFails(updateDoc(doc(n, 'salary/jacquard/beamReports/r1'), { state: 'yes' }));
+
+  const see = 'see@test.app';
+  await give(see, { sal_beam: ['see'] });
+  await assertSucceeds(getDocs(collection(as(see), 'salary/jacquard/beamReports')));
+  await assertFails(updateDoc(doc(as(see), 'salary/jacquard/beamReports/r1'), { state: 'yes', checkedBy: 'x', checkedAt: serverTimestamp(), beamIds: [] }));
+  const s = as(SUP);
+  await assertFails(updateDoc(doc(s, 'salary/jacquard/beamReports/r1'), { state: 'maybe' }));
+  await assertSucceeds(updateDoc(doc(s, 'salary/jacquard/beamReports/r1'), { state: 'yes', checkedBy: 'x', checkedAt: serverTimestamp(), beamIds: [] }));
+  await assertFails(updateDoc(doc(s, 'salary/jacquard/beamReports/r1'), { state: 'no' })); // checked once
+  await assertFails(deleteDoc(doc(s, 'salary/jacquard/beamReports/r1')));
+});
+
+test('the Drive link: every login reads it, only the master sets it; statement files by the sender', async () => {
+  await assertSucceeds(setDoc(doc(as(ME), 'settings/drive'), { url: 'https://script.google.com/macros/s/x/exec' }));
+  await assertSucceeds(getDoc(doc(as(SUP), 'settings/drive')));
+  await assertFails(getDoc(doc(nobody(), 'settings/drive')));
+  await assertFails(setDoc(doc(as(SHARED), 'settings/drive'), { url: 'x' }));
+
+  await give('bank@test.app', { bank_jacquard: ['see', 'add'] });
+  const b = as('bank@test.app');
+  await assertSucceeds(updateDoc(doc(b, 'bank/jacquard/uploads/u1'), { drive: { state: 'sending', email: 'bank@test.app', at: serverTimestamp() } }));
+  await assertFails(updateDoc(doc(b, 'bank/jacquard/uploads/u1'), { drive: { state: 'sending', email: 'other@test.app' } }));
+  await assertFails(updateDoc(doc(b, 'bank/jacquard/uploads/u1'), { acct: 'a2' }));
+  await give('look@test.app', { bank_jacquard: ['see'] });
+  await assertFails(updateDoc(doc(as('look@test.app'), 'bank/jacquard/uploads/u1'), { drive: { state: 'sending', email: 'look@test.app' } }));
+});

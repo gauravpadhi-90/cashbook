@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
 import { workerPay, advanceBalance, periodOf, periodLabel, shiftPeriod, sortByName, KINDS } from '../lib/salary.js';
+import { passingPay, fmtInt } from '../lib/beams.js';
+import { monthLabel } from '../lib/dates.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { ddmm, ddmmyyyy, shortDate } from '../lib/dates.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
@@ -27,7 +29,9 @@ export function PayView({ ctx }) {
       sortByName(data.workerList)
         .map((w) => {
           const info = data.workerPay[w.id] || {};
-          const calc = workerPay({ worker: w, amount: info.amount || 0, days: data.days, machines: data.machines, designs: data.designs, period, cutAbsent: !noCut[w.id] });
+          // A passing worker is paid once a month, with the month's second half.
+          const beamPay = w.kind === 'beam' && period.endsWith('-2') ? passingPay(data.beams, ctx.beamRates, w.id, period.slice(0, 7)) : null;
+          const calc = workerPay({ worker: w, amount: info.amount || 0, days: data.days, machines: data.machines, designs: data.designs, period, cutAbsent: !noCut[w.id], beamPay });
           const paid = data.pays.find((p) => p.period === period && p.workerId === w.id) || null;
           const balance = advanceBalance(data.advances, data.pays, w.id);
           return { w, info, calc, paid, balance };
@@ -145,6 +149,13 @@ export function PayView({ ctx }) {
                   {calc.incMeters > 0 && <div class="pl"><span>Incentive {calc.incMeters} m</span><b>{rupees(calc.incPay)}</b></div>}
                 </>
               )}
+              {w.kind === 'beam' && (
+                period.endsWith('-2') ? (
+                  <div class="pl"><span>{calc.beams} beam{calc.beams === 1 ? '' : 's'} passed in {monthLabel(period.slice(0, 7))}</span><b>{rupees(calc.beamPay)}</b></div>
+                ) : (
+                  <div class="pl small muted"><span>Paid once a month, with the 16th to the month's end.</span></div>
+                )
+              )}
               {w.kind === 'daily' && (
                 <div class="pl"><span>{calc.present + calc.half / 2} day{calc.present + calc.half / 2 === 1 ? '' : 's'} × {rupees(toPaise(r.info.amount || 0))}</span><b>{rupees(calc.base)}</b></div>
               )}
@@ -177,10 +188,26 @@ export function PayView({ ctx }) {
               </div>
             )}
 
-            {calc.lines.length > 0 && (
+            {(calc.beamMissing || []).length > 0 && (
+              <div class="warn" style="margin:8px 0 0">
+                ⚠️ No passing charge for {[...new Set(calc.beamMissing.map((b) => fmtInt(b.ends)))].join(', ')} ends. Set it in More › Passing charges.
+              </div>
+            )}
+
+            {(calc.lines.length > 0 || (calc.beamLines || []).length > 0) && (
               <button class="linkbtn" onClick={() => setOpen(open === w.id ? '' : w.id)}>{open === w.id ? 'Hide details' : 'Details'}</button>
             )}
-            {open === w.id && (
+            {open === w.id && (calc.beamLines || []).length > 0 && (
+              <div class="details">
+                {calc.beamLines.map((b) => (
+                  <div class="pl small" key={b.id}>
+                    <span>{ddmm(b.date)} · {b.machineName} Beam {b.slot} · {fmtInt(b.ends)} ends</span>
+                    <b>{b.charge === null ? '—' : rupees(b.charge)}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+            {open === w.id && calc.lines.length > 0 && (
               <div class="details">
                 {calc.lines.map((l, i) => (
                   <div class="pl small" key={i}>

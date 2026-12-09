@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { sal } from './store.js';
+import { sal, beamStore } from './store.js';
+import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate } from '../lib/beams.js';
 import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
@@ -29,7 +30,7 @@ function WorkerForm({ ctx, worker, onClose }) {
     const n = wname.trim();
     if (!n) return toast('Enter the name.');
     if (payEdit) {
-      if (kind !== 'meter' && !(Number(amount) > 0)) return toast(kind === 'monthly' ? 'Enter the monthly salary.' : 'Enter the daily wage.');
+      if (kind !== 'meter' && kind !== 'beam' && !(Number(amount) > 0)) return toast(kind === 'monthly' ? 'Enter the monthly salary.' : 'Enter the daily wage.');
       if (!validPin(pin)) return toast('The PIN must be 4 digits.');
       if (usedPins.includes(pin)) return toast('Another worker has this PIN.');
     }
@@ -39,7 +40,7 @@ function WorkerForm({ ctx, worker, onClose }) {
     try {
       await sal.saveWorker({
         worker: { id: old ? old.id : undefined, name: n, kind, active },
-        pay: { amount: kind === 'meter' ? 0 : Number(amount), pin },
+        pay: { amount: kind === 'meter' || kind === 'beam' ? 0 : Number(amount), pin },
         parts: { staff: staffEdit || canOff, pay: payEdit },
         old,
         oldPay,
@@ -67,18 +68,19 @@ function WorkerForm({ ctx, worker, onClose }) {
         </label>
         <div class="seg">
           {Object.entries(KINDS).map(([k, label]) => (
-            <button key={k} class={kind === k ? 'on md' : ''} onClick={() => setKind(k)}>{label}</button>
+            <button key={k} class={kind === k ? 'on md' : ''} onClick={() => setKind(k)}>{k === 'beam' ? 'Per beam' : label}</button>
           ))}
         </div>
       </fieldset>
       {seesPay && (
         <fieldset class="plainset" disabled={!payEdit}>
-          {kind !== 'meter' && (
+          {kind !== 'meter' && kind !== 'beam' && (
             <label class="f">{kind === 'monthly' ? 'Monthly salary (₹)' : 'Daily wage (₹)'}
               <input type="number" inputMode="decimal" min="0" step="1" value={amount} onInput={(e) => setAmount(e.target.value)} />
             </label>
           )}
           {kind === 'meter' && <p class="small muted" style="margin-top:-4px">Paid per meter at the rate of the design on the machine.</p>}
+          {kind === 'beam' && <p class="small muted" style="margin-top:-4px">Beam passing: paid once a month for every beam he passed, at the passing charge for its ends (More › Passing charges).</p>}
           <label class="f">Job card PIN (4 digits)
             <div class="row" style="gap:8px;margin-top:4px">
               <input class="plain grow" inputMode="numeric" maxLength={4} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
@@ -264,7 +266,7 @@ function MachineForm({ ctx, machine, onClose }) {
 
   function saveMachine() {
     if (!mname.trim()) return toast('Enter the machine name or number.');
-    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, designs: machine ? machine.designs || [] : [] }, name, !machine), toast, 'Saved.');
+    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
     onClose();
   }
   function setDesign() {
@@ -315,6 +317,181 @@ function MachineForm({ ctx, machine, onClose }) {
           )}
         </div>
       )}
+      {machine && <MachineBeams ctx={ctx} machine={machine} />}
+    </Sheet>
+  );
+}
+
+// How many beams a machine has and the beam quality of each (its ends come from the beam quality).
+function MachineBeams({ ctx, machine }) {
+  const { data, toast, name } = ctx;
+  const canEdit = ctx.can('sal_staff', 'edit');
+  const qualities = sortByName((data.beamQualityList || []).filter((q) => q.active !== false || (machine.beams || []).includes(q.id)));
+  const [list, setList] = useState(machine.beams || []);
+  const changed = JSON.stringify(list) !== JSON.stringify(machine.beams || []);
+  function save() {
+    if (list.some((x) => !x)) return toast('Choose a beam quality for each beam.');
+    const names = list.map((id) => (data.beamQualities[id] ? data.beamQualities[id].name : '?'));
+    run(beamStore.setMachineBeams(machine, list, names, name), toast, 'Beams saved.');
+  }
+  return (
+    <div class="card" style="margin-top:14px">
+      <h3 class="h3">Beams on this machine</h3>
+      <p class="small muted" style="margin:-4px 0 8px">How many beams it has and the beam quality of each. Change them only after a major change to the loom.</p>
+      {!qualities.length && <p class="small">First add the beam qualities in More › Beam qualities.</p>}
+      {list.map((qid, i) => {
+        const q = data.beamQualities[qid];
+        return (
+          <label class="f" key={i}>Beam {i + 1}{q ? ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : ''}
+            <select value={qid} disabled={!canEdit} onChange={(e) => setList(list.map((x, j) => (j === i ? e.target.value : x)))}>
+              <option value="">Choose a beam quality</option>
+              {qualities.map((x) => <option key={x.id} value={x.id}>{x.name} · {fmtInt(patternEnds(x.pattern))} ends</option>)}
+            </select>
+          </label>
+        );
+      })}
+      {!list.length && <p class="small muted">No beams set.</p>}
+      {canEdit && qualities.length > 0 && (
+        <div class="row" style="gap:8px;margin-bottom:10px">
+          <button class="btn small alt" onClick={() => setList(list.concat(''))}>+ Add a beam</button>
+          {list.length > 0 && <button class="btn small alt" onClick={() => setList(list.slice(0, -1))}>Remove the last</button>}
+        </div>
+      )}
+      {canEdit && changed && <button class="btn" onClick={save}>Save beams</button>}
+    </div>
+  );
+}
+
+// Beam qualities: each beam's pattern (yarn and ends) and the colours it comes in.
+function BeamQualityForm({ ctx, quality, onClose }) {
+  const { data, toast, name } = ctx;
+  const edit = quality ? ctx.can('sal_staff', 'edit') : ctx.can('sal_staff', 'add');
+  const canOff = edit || (quality && ctx.can('sal_staff', 'delete'));
+  const [qname, setQname] = useState(quality ? quality.name : '');
+  const [lines, setLines] = useState(() =>
+    quality && (quality.pattern || []).length
+      ? quality.pattern.map((p) => ({ yarn: p.yarn || '', ends: String(p.ends || '') }))
+      : [{ yarn: '', ends: '' }, { yarn: '', ends: '' }, { yarn: '', ends: '' }]
+  );
+  const [colours, setColours] = useState(quality ? (quality.colours || []).join(', ') : '');
+  const [active, setActive] = useState(quality ? quality.active !== false : true);
+  const pattern = cleanPattern(lines);
+  const usedOn = quality
+    ? sortByName(data.machineList.filter((m) => (m.beams || []).includes(quality.id))).map((m) => m.name + ' (Beam ' + ((m.beams || []).indexOf(quality.id) + 1) + ')')
+    : [];
+  const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  function save() {
+    if (!qname.trim()) return toast('Enter a name for the beam quality.');
+    if (!pattern.length || pattern.some((p) => !p.yarn || !p.ends)) return toast('Each pattern line needs the yarn and its ends.');
+    run(beamStore.saveQuality({ id: quality ? quality.id : undefined, name: qname.trim(), pattern, colours: cleanColours(colours), active }, name), toast, 'Saved.');
+    onClose();
+  }
+  return (
+    <Sheet title={quality ? quality.name : 'New beam quality'} onClose={onClose}>
+      <fieldset class="plainset" disabled={!edit}>
+        <label class="f">Name
+          <input value={qname} onInput={(e) => setQname(e.target.value)} placeholder="Kota zari" />
+        </label>
+        <h3 class="h3">Pattern</h3>
+        {lines.map((l, i) => (
+          <div class="patline" key={i}>
+            <label class="f" style="margin:0">{i === 0 ? 'Yarn' : ''}
+              <input value={l.yarn} onInput={(e) => setLine(i, { yarn: e.target.value })} placeholder={i === 1 ? 'Zari' : '30 kota'} />
+            </label>
+            <label class="f" style="margin:0">{i === 0 ? 'Ends' : ''}
+              <input type="number" inputMode="numeric" min="0" value={l.ends} onInput={(e) => setLine(i, { ends: e.target.value })} />
+            </label>
+            <button class="x" aria-label="Remove this line" onClick={() => setLines(lines.filter((_, j) => j !== i))}>×</button>
+          </div>
+        ))}
+        <button class="btn small alt" onClick={() => setLines(lines.concat({ yarn: '', ends: '' }))}>+ Add a line</button>
+        <p><b>Total: {fmtInt(patternEnds(pattern))} ends</b></p>
+        <label class="f">Colours it comes in
+          <input value={colours} onInput={(e) => setColours(e.target.value)} placeholder="Red, White, Blue" />
+        </label>
+      </fieldset>
+      {quality && (
+        <label class="row" style="gap:10px;margin-bottom:12px">
+          <input type="checkbox" checked={active} disabled={!canOff} onChange={(e) => setActive(e.target.checked)} /> In use
+        </label>
+      )}
+      {usedOn.length > 0 && <p class="small muted">On {usedOn.join(', ')}. A change here applies to new passings; old passings keep their pattern.</p>}
+      {(edit || canOff) && <button class="btn" onClick={save}>Save</button>}
+    </Sheet>
+  );
+}
+
+function BeamQualitiesSheet({ ctx, onClose }) {
+  const list = sortByName(ctx.data.beamQualityList || []);
+  const [form, setForm] = useState(null);
+  return (
+    <Sheet title="Beam qualities" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">Each beam's pattern and colours. Then give each machine its beams in More › Machines.</p>
+      {ctx.can('sal_staff', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ New beam quality</button>}
+      <div class="card">
+        {!list.length && <div class="empty">No beam qualities yet.</div>}
+        {list.map((q) => (
+          <button class="entry" key={q.id} onClick={() => setForm({ quality: q })}>
+            <div class="grow">
+              <div class="cat">{q.name} · {fmtInt(patternEnds(q.pattern))} ends{q.active === false ? ' (not in use)' : ''}</div>
+              <div class="meta">{patternText(q.pattern)}{(q.colours || []).length ? ' · ' + q.colours.join(', ') : ''}</div>
+            </div>
+            <span class="muted">›</span>
+          </button>
+        ))}
+      </div>
+      {form && <BeamQualityForm ctx={ctx} quality={form.quality && ctx.data.beamQualities[form.quality.id]} onClose={() => setForm(null)} />}
+    </Sheet>
+  );
+}
+
+// The passing charge per beam, by its ends, from a date (pay side).
+function PassingChargesSheet({ ctx, onClose }) {
+  const { today, toast, name } = ctx;
+  const rates = ctx.beamRates || [];
+  const canEdit = ctx.can('sal_pay', 'edit') || ctx.can('sal_pay', 'add');
+  const used = endsInUse(ctx.data.beamQualityList);
+  const known = new Set(used.map((u) => u.ends));
+  const extra = [...new Set(rates.map((r) => Math.round(Number(r.ends))))].filter((n) => !known.has(n)).map((ends) => ({ ends, names: [] }));
+  const [form, setForm] = useState({});
+  const val = (ends) => form[ends] || { amount: '', from: today };
+  function save(ends) {
+    const f = val(ends);
+    if (!(Number(f.amount) > 0)) return toast('Enter the charge per beam.');
+    if (!f.from) return toast('Choose the date it starts from.');
+    const change = fmtInt(ends) + ' ends: ₹' + Number(f.amount).toLocaleString('en-IN') + ' per beam from ' + f.from;
+    run(beamStore.saveRates(withRate(rates, ends, f.from, Number(f.amount)), change, name), toast, 'Saved.');
+    setForm({ ...form, [ends]: { amount: '', from: today } });
+  }
+  return (
+    <Sheet title="Passing charges" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">The charge per beam passed, by its ends. The passing worker's monthly pay adds them up, and the P&L counts them as a cost.</p>
+      {!used.length && !extra.length && <div class="card empty">Add beam qualities first (More › Beam qualities).</div>}
+      {used.concat(extra).map(({ ends, names }) => {
+        const list = ratesFor(rates, ends);
+        const f = val(ends);
+        return (
+          <div class="card" key={ends}>
+            <b>{fmtInt(ends)} ends</b>
+            {names.length > 0 && <div class="small muted">{names.join(', ')}</div>}
+            {!list.length && <p class="small out" style="margin:6px 0">No charge set yet.</p>}
+            {list.map((r) => (
+              <div class="pl small" key={r.from}><span>From {shortDate(r.from)}</span><b>{rupees(toPaise(r.amount))} per beam</b></div>
+            ))}
+            {canEdit && (
+              <div class="grid2" style="margin-top:8px">
+                <label class="f">Charge per beam (₹)
+                  <input type="number" inputMode="decimal" min="0" value={f.amount} onInput={(e) => setForm({ ...form, [ends]: { ...f, amount: e.target.value } })} />
+                </label>
+                <label class="f">From
+                  <input type="date" value={f.from} onInput={(e) => setForm({ ...form, [ends]: { ...f, from: e.target.value } })} />
+                </label>
+              </div>
+            )}
+            {canEdit && <button class="btn small" onClick={() => save(ends)}>Save the charge</button>}
+          </div>
+        );
+      })}
     </Sheet>
   );
 }
@@ -476,7 +653,9 @@ export function MoreView({ ctx }) {
         <div class="card">
           {seesStaff && <button class="linkrow" onClick={() => setSheet('workers')}>👷 {ctx.can('sal_pay') ? 'Workers and PINs' : 'Workers'} <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>}
-          {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines and their designs <span>›</span></button>}
+          {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines, their designs and beams <span>›</span></button>}
+          {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
+          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Passing charges <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
           {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}
         </div>
@@ -499,6 +678,8 @@ export function MoreView({ ctx }) {
       {sheet === 'workers' && <WorkersSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'designs' && <DesignsSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'machines' && <MachinesSheet ctx={ctx} onClose={() => setSheet('')} />}
+      {sheet === 'beamq' && <BeamQualitiesSheet ctx={ctx} onClose={() => setSheet('')} />}
+      {sheet === 'charges' && <PassingChargesSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'history' && <HistorySheet onClose={() => setSheet('')} />}
     </div>
   );

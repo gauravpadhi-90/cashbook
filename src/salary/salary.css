@@ -163,3 +163,21 @@ table.sgrid td.usedc.neg { color: var(--bad); }
 table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .padnote { margin: -2px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .menubar .menu-title { font-weight: 800; font-size: 15px; color: var(--primary); padding: 0 4px; white-space: nowrap; }
+
+/* Beams tab */
+.tabs button .tabbadge { position: absolute; top: 4px; right: calc(50% - 22px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; border: 2px solid var(--card); box-sizing: content-box; }
+.beamcard .beamline { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-top: 1px solid var(--line); padding: 10px 2px; color: inherit; font-size: 14px; }
+.beamcard .beamline:first-of-type { margin-top: 8px; }
+.beamcard .beamline .small { margin-top: 4px; line-height: 1.5; }
+.beamcard .beamline .chip { margin-right: 4px; }
+.beamform.off { opacity: 0.6; }
+.beamform .chips { flex-wrap: wrap; }
+.beamform .chips button { flex: 1 1 28%; }
+.report { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.report:last-of-type { border-bottom: 0; }
+.patline { display: grid; grid-template-columns: 1fr 96px 32px; gap: 8px; align-items: end; margin-bottom: 8px; }
+.patline input { width: 100%; }
+.patline .x { height: 40px; }
+.machinegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.machinegrid button { border: 1px solid var(--line); background: var(--card); padding: 14px 4px; border-radius: 12px; font-weight: 800; font-size: 16px; color: var(--ink, inherit); }
+.machinegrid button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
