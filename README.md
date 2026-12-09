@@ -16,13 +16,14 @@ Daily cashbook for two units: **Jacquard Saree** (maroon and gold) and **Viscose
 
 ## Data
 
-Firebase project (Firestore + email/password sign-in with one shared account), protected by `firestore.rules` (the live copy has the shared login's email in place of `replace-with-cashbook-email`; it is kept out of this public repo).
+Firebase project (Firestore + email/password sign-in), protected by `firestore.rules` (the live copy has the master login's email in place of `replace-with-your-email` and the shared login's in place of `replace-with-cashbook-email`; they are kept out of this public repo, and the apps fill them in when the rules are copied). See **Logins** below for who may do what.
 Until `src/config.js` has the Firebase settings, the app runs in trial mode and keeps data only in the browser.
 On Apple devices (Safari, and every iPhone browser, which runs on Safari's engine) Firestore uses long polling: Safari 26.4 and later can hold Firebase's replies for up to 30 seconds otherwise (firebase-js-sdk issue 9789). Changes show at once and save in the background; the salary Sheet shows how many boxes are still uploading.
 In trial mode, `localStorage` keys `cashbook-test-delay` (milliseconds) and `cashbook-test-fail` make saving slow or refused, for the browser tests.
 
 ```
-books/{jacquard|viscose}                settings: { openingBalance, startDate }
+books/{jacquard|viscose}                settings: { openingBalance, startDate } (set once, never changed), categories, logins: { shared, me } (jacquard)
+access/{email}                          a login's ticks: { email, name, areas: { area: [see, add, edit, delete] }, removed?, by, at }
 books/{unit}/entries/{id}               { date, type: in|out, amount, category, note, by, addedAt, photo?, transferId?, twinUnit?, twinId?, deleted? }
 books/{unit}/days/{YYYY-MM-DD}          the day's locked count (counts, coins, counted, expected, difference, noExpense, by, countedAt; later: reason, fixEntryId)
 books/{unit}/log/{id}                   change history, newest first (action, before, after, by, at)
@@ -33,7 +34,7 @@ books/{unit}/photos/{entryId}           bill photo, shrunk on the phone (data UR
 
 1. Create the Firebase project, add a Web app, and paste its settings into `src/config.js`.
 2. Turn on **Authentication › Email/Password** and add ONE user (the shared login).
-3. Create the Firestore database, then paste `firestore.rules` into its Rules tab, after replacing `REPLACE-WITH-CASHBOOK-EMAIL` with that user's email.
+3. Create the Firestore database, then paste `firestore.rules` into its Rules tab, after replacing `replace-with-cashbook-email` with that user's email. Later, P&L › Setup › Logins makes your own (master) login and copies the rules with both emails filled in.
 4. Push to `main`. GitHub Actions builds the site; in the repo's **Settings › Pages** pick the `gh-pages` branch.
 5. On the iPhone open the site in Safari › Share › Add to Home Screen.
 
@@ -49,8 +50,8 @@ A second app for the jacquard unit's pay, on the same Firebase project and login
 - **Sheet**: laid out like the folding register. One page per machine (flip with ‹ ›): dates down the side (1–15, total, 16 to the month's end, total), the machine's workers across the top (carried over from last month), **＋ Add** for a badli or an incentive column (paid at this machine's design rate, not counted in production). A Design column shows the design from the date it changes; the owner or the supervisor can change it. Tap a box and type on the app's own number pad: 18+6 (a taka cut in the shift) shows as 18+6 and counts 24. Next ↓ / Next → move on; after the last worker, the next machine. Each box saves on its own (only that box is written) and updates the worker's job card. Also a Staff attendance page (P / H / A) and an All machines production page. Excel of the whole month.
 - **Pay** (owner): every 15 days; meters × the design rate on that machine that day, daily wage × days, or half the monthly salary with an option to cut absent days; upad cut; pay in cash (adds a Wages or Salary entry to the jacquard cashbook) or by bank. Excel.
 - **Upad** (owner): advances, cash ones also go into the cashbook; the balance is cut from later pays.
-- **More** (owner): workers (with job card PINs) and the office master PIN, designs and rates, machines and the design on each from a date, machine groups (for the office views), supervisor logins, history.
-- **Supervisors** sign in with their own login and can enter meters, incentive and attendance, and change a machine's design from a date (they see design names, not rates).
+- **More**: workers (with job card PINs and the office master PIN for Salary · pay), designs and rates (pay), machines and the design on each from a date, machine groups (for the office views), history. Each by the login's ticks; logins themselves are made in the P&L (Setup › Logins).
+- **Supervisors** sign in with their own login and can enter meters, incentive and attendance, and change a machine's design from a date (they see design names, not rates). On the sheet, filling an empty box needs Add, changing one Edit, emptying one Delete.
 - **Job card**: one link for all workers; each types his 4-digit PIN to see his 15 days as a grid (dates down, his machines across, totals) and his total pay once it is paid. Production only: no incentive meters, and a box typed 18+6 shows as 24. **Office** on the PIN pad takes the 6-digit master PIN and opens four views of every card put together, for 15 days or a whole month: Workers (anyone's card, with each half's pay), Machines (one machine: dates down, its workers across), Machine groups (a group: its machines across, group total) and Daily total (a bar chart of meters per day and the list). Production only.
 
 - **Meter** (its own tab): the supervisor types the DGVCL meter reading every morning under that day's date (no +, up to 7 digits; a reading lower than the one before is flagged). Used = the next morning's reading minus this one. Saved on the day as `days/{date}.reading`; it feeds the P&L app's electricity. Its Excel is the month's readings.
@@ -59,11 +60,19 @@ A second app for the jacquard unit's pay, on the same Firebase project and login
 
 Data: `salary/jacquard` (supervisor emails, design names) with `workers`, `machines`, `days` (shared with supervisors), `workerPay`, `designs`, `advances`, `pays`, `log` (owner only), and `cards` / `cardPay` (read by a SHA-256 of the PIN). A job card day is `{ m: [{ n: machine, v: meters }], att }`; the office list is `cards/{SHA-256 of the master PIN}` `{ office: true, workers: [{ name, kind, active, cardId, payId }], groups: [{ name, machines: [names] }] }` (groups are kept in `salary/jacquard.machineGroups` and copied there by the owner's app), and the master PIN itself is in `workerPay/_master` (owner only). Firestore stores no list inside a list, so the store tests build every save as a real Firestore write batch (never sent) to catch data it would refuse.
 
+## Logins (P&L › Setup › Logins)
+
+- **The master login** (your own) sees and changes everything, and is the only one that opens Logins and the personal and trading accounts. Its email is in the rules (`replace-with-your-email`) and in `books/jacquard.logins.me`.
+- **Every other login** gets, per area, the ticks the master sets: **See, Add, Edit, Delete** (Add, Edit or Delete bring See). Areas: Cashbook · Jacquard, Cashbook · Viscose, Bank · Jacquard, Bank · Viscose, Salary · daily sheet (and the Production link), Salary · workers & machines, Salary · pay, P&L & loans (seeing the P&L also reads the jacquard cashbook, passbook and salaries it is worked out from). Kept in `access/{email}`; logic in `src/lib/access.js`, store in `src/store/accessActions.js`, the page in `src/pnl/Logins.jsx`, `useAccess` in `src/app/useAccess.js`.
+- **Firebase checks the same ticks** on every read and write (`firestore.rules`): areas always; Add, Edit and Delete separately where data is stored one by one (cashbook entries, counts and the bin; uploads; workers and machines; P&L documents; pay and upad). In maps inside one document (the day sheet's boxes, a passbook month's rows, the P&L's lists) the apps keep Add, Edit and Delete apart and the rules check the area.
+- **Before the logins page**: until the master saves a login's ticks, the shared login keeps everything (but not Logins or personal) and supervisors listed on `salary/jacquard` keep the daily sheet. When the new rules are live, opening Logins brings them in with exactly that. A removed login keeps its document with no ticks, so nothing comes back; its Firebase account stays but opens nothing. A password can't be changed from the app: remove the login and make a new one.
+- **Tests**: `tests/access.test.js`; the rules themselves run in the Firestore emulator on GitHub (`tests/rules/`, workflow *Check the safety rules*). In trial mode, `?as=<email>` tries an app as a login made in the trial's Logins page.
+
 ## Bank tab (Cashbook › Bank)
 
 The passbook of every bank account and credit card, filled only from uploaded statements and card bills; nothing is typed by hand.
 
-- **Accounts** in three groups: Jacquard, Viscose, and Personal & trading. Personal and trading open only with your own login (More › Your own login); the shared cashbook login (Dad's phone) can't read them, by the Firebase rules.
+- **Accounts** in three groups: Jacquard, Viscose, and Personal & trading. Personal and trading open only with the master login; Jacquard and Viscose follow each login's Bank ticks (Upload needs Add, names and categories Edit, undoing an upload Delete), by the Firebase rules.
 - **Upload** (＋): old Excel (.xls), Excel (.xlsx), Excel 2003 XML, HTML saved as .xls, CSV and PDF, all read on the phone (`src/lib/sheetread.js`, `src/lib/pdfread.js` with pdf.js loaded only for PDFs). A PDF with a password asks once and can be remembered on that phone (never sent anywhere). Screenshots aren't read yet.
 - The reader (`src/lib/statement.js`) finds the transactions table by its headers, the bank, the account or card number (last four digits), and a card bill's total, minimum and due date; joins wrapped remarks; puts rows oldest first (fixing a day's order from the running balance); checks every balance and whether the statement carries on from the last saved row; and gives each row an id from its date, money and balance (or remark text for card bills), so the same statement as Excel or PDF is never saved twice.
 - **Names**: a remark's steady words (reference numbers left out) → a party, named once and remembered, also across mid-word wraps; names from the old software's `name_mapping.json` can be brought in. **Categories**: money out, money in, and moves (cash, own accounts, Jacquard ↔ Viscose, card payments, trading); per party or per row; plain guesses (cash, interest, charges, EMIs) show with a "?".

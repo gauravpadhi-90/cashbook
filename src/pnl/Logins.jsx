@@ -192,23 +192,23 @@ function LoginForm({ ctx, item, taken, onClose }) {
         ))}
       </div>
 
-      <div class="rgrid" role="table" aria-label="What this login may do">
-        <div class="rg-row rg-head" role="row">
-          <span role="columnheader" />
+      <div class="rgrid" aria-label="What this login may do">
+        <div class="rg-row rg-head" aria-hidden="true">
+          <span />
           {RIGHTS.map((r) => (
-            <span key={r} role="columnheader">{RIGHT_NAMES[r]}</span>
+            <span key={r}>{RIGHT_NAMES[r]}</span>
           ))}
         </div>
         {AREAS.map((a) => (
-          <div class="rg-row" role="row" key={a.id}>
-            <span class="rg-name" role="rowheader">
+          <div class="rg-row" key={a.id}>
+            <span class="rg-name">
               <b>{a.name}</b>
               <small>{a.what}</small>
             </span>
             {RIGHTS.map((r) => {
               const on = (areas[a.id] || []).includes(r);
               return (
-                <button key={r} class={'tick' + (on ? ' on' : '')} role="cell" aria-pressed={on} aria-label={a.name + ': ' + RIGHT_NAMES[r]} onClick={() => setAreas(toggleRight(areas, a.id, r))}>
+                <button key={r} class={'tick' + (on ? ' on' : '')} aria-pressed={on} aria-label={a.name + ': ' + RIGHT_NAMES[r]} onClick={() => setAreas(toggleRight(areas, a.id, r))}>
                   {on ? '✓' : ''}
                 </button>
               );
