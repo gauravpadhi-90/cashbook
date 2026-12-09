@@ -22,5 +22,8 @@ jobs:
           java-version: '21'
       - run: npm install --no-audit --no-fund
         working-directory: tests/rules
+      # The emulator reads its rules from inside this folder; the tests load the real file themselves.
+      - run: cp ../../firestore.rules firestore.rules
+        working-directory: tests/rules
       - run: npx firebase emulators:exec --only firestore --project demo-cashbook "node --test --test-reporter=spec rules.test.mjs"
         working-directory: tests/rules
