@@ -5,6 +5,7 @@ import { rupees, toPaise } from '../lib/ledger.js';
 import { ddmm, ddmmyyyy, shortDate } from '../lib/dates.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
+import { NOT_ALLOWED } from '../lib/access.js';
 import { Menu, MenuItem, run } from '../app/ui.jsx';
 
 const r100 = (p) => Math.round(p) / 100;
@@ -51,7 +52,12 @@ export function PayView({ ctx }) {
     } else toPay += Math.max(0, r.calc.gross - cutFor(r));
   }
 
+  // Paying needs Add on Salary pay; a cash pay also writes the jacquard cashbook, so Add there too.
+  // Undoing needs Delete (and Delete in the cashbook for a cash pay).
+  const mayPay = (mode) => ctx.can('sal_pay', 'add') && (mode !== 'cash' || ctx.can('cash_jacquard', 'add'));
+  const mayUndo = (p) => ctx.can('sal_pay', 'delete') && (!p.cashEntryId || ctx.can('cash_jacquard', 'delete'));
   function pay(r, mode) {
+    if (!mayPay(mode)) return toast(mode === 'cash' && ctx.can('sal_pay', 'add') ? "A cash pay also goes in the cashbook, and this login can't add there." : NOT_ALLOWED.add);
     const key = r.w.id + ':' + mode;
     if (armed !== key) return setArmed(key);
     setArmed('');
@@ -59,6 +65,7 @@ export function PayView({ ctx }) {
   }
 
   function undo(r) {
+    if (!mayUndo(r.paid)) return toast(NOT_ALLOWED.delete);
     const key = r.w.id + ':undo';
     if (armed !== key) return setArmed(key);
     setArmed('');
@@ -187,12 +194,12 @@ export function PayView({ ctx }) {
             {paid ? (
               <div class="paidline">
                 <span>✓ Paid {paid.mode === 'cash' ? 'in cash' : 'by bank'} on {shortDate(paid.paidOn)}{paid.paidBy ? ' by ' + paid.paidBy : ''}</span>
-                <button class="btn small alt" onClick={() => undo(r)}>{armed === w.id + ':undo' ? 'Tap again to undo' : 'Undo'}</button>
+                {mayUndo(r.paid) && <button class="btn small alt" onClick={() => undo(r)}>{armed === w.id + ':undo' ? 'Tap again to undo' : 'Undo'}</button>}
               </div>
             ) : (
               <div class="row" style="gap:8px;margin-top:10px">
-                <button class="btn" disabled={calc.gross <= 0} onClick={() => pay(r, 'cash')}>{armed === w.id + ':cash' ? 'Tap again: ' + rupees(net) + ' cash' : 'Pay in cash'}</button>
-                <button class="btn alt" disabled={calc.gross <= 0} onClick={() => pay(r, 'bank')}>{armed === w.id + ':bank' ? 'Tap again: bank' : 'Pay by bank'}</button>
+                {mayPay('cash') && <button class="btn" disabled={calc.gross <= 0} onClick={() => pay(r, 'cash')}>{armed === w.id + ':cash' ? 'Tap again: ' + rupees(net) + ' cash' : 'Pay in cash'}</button>}
+                {mayPay('bank') && <button class="btn alt" disabled={calc.gross <= 0} onClick={() => pay(r, 'bank')}>{armed === w.id + ':bank' ? 'Tap again: bank' : 'Pay by bank'}</button>}
               </div>
             )}
             {changed && <p class="small out" style="margin:8px 0 0">Meters or rates changed after paying (now {rupees(calc.gross)} earned). Undo and pay again to correct it.</p>}

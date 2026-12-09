@@ -37,6 +37,7 @@ export function FixCard({ ctx, date, record }) {
   const { unit, data, toast, name } = ctx;
   const [reason, setReason] = useState('');
   const gap = gapNow(data.entries, data.settings, date, record);
+  if (gap !== 0 && !ctx.can('add')) return null;
   if (gap === 0) {
     if (record.difference === 0) return null;
     return (
@@ -88,6 +89,15 @@ export function Close({ ctx }) {
         <FixCard ctx={ctx} date={today} record={done} />
         <div class="card"><Denoms record={done} /></div>
         {done.expected !== expected && <p class="small muted">Entries changed after the count. The book now shows {rupees(expected)}.</p>}
+      </div>
+    );
+  }
+
+  if (!ctx.can('add')) {
+    return (
+      <div class="page">
+        <h2>Today's count</h2>
+        <div class="card"><p class="muted" style="margin:0">Not counted yet. This login can see the book but can't count the cash.</p></div>
       </div>
     );
   }

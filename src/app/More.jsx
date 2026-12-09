@@ -6,41 +6,52 @@ import { describeLog } from '../lib/history.js';
 import { categoryLists, withCategory, setActive } from '../lib/categories.js';
 import { APP_URL } from '../config.js';
 import { Sheet, NamePicker, run } from './ui.jsx';
-import { OwnLoginCard } from './OwnLogin.jsx';
 
-function SettingsForm({ ctx, initial, submitText, first }) {
+// The opening cash and the start date: set once, when a book starts. They can't be changed after
+// (the safety rules lock them), so every closing balance stays as it was.
+function SettingsForm({ ctx }) {
   const { unit, today, toast, name } = ctx;
-  const [opening, setOpening] = useState(initial ? String(initial.openingBalance) : '');
-  const [start, setStart] = useState(initial ? initial.startDate : today);
+  const [opening, setOpening] = useState('');
+  const [start, setStart] = useState(today);
+  const [armed, setArmed] = useState(false);
 
   function save(e) {
     e.preventDefault();
     const amount = Number(opening === '' ? 0 : opening);
     if (!isFinite(amount) || amount < 0) return toast('Enter the opening cash as a number.');
     if (!start || start > today) return toast('Choose a start date that is not in the future.');
-    run(store.saveSettings(unit, { openingBalance: fromPaise(toPaise(amount)), startDate: start }, name), toast, first ? '' : 'Saved.');
+    if (!armed) return setArmed(true);
+    run(store.saveSettings(unit, { openingBalance: fromPaise(toPaise(amount)), startDate: start }, name), toast, '');
   }
 
   return (
     <form class="card" onSubmit={save}>
       <label class="f">Cash in hand at the start of that day (₹)
-        <input type="number" inputMode="decimal" step="0.01" min="0" value={opening} onInput={(e) => setOpening(e.target.value)} placeholder="0" />
+        <input type="number" inputMode="decimal" step="0.01" min="0" value={opening} onInput={(e) => { setOpening(e.target.value); setArmed(false); }} placeholder="0" />
       </label>
       <label class="f">Cashbook starts on
-        <input type="date" value={start} max={today} onInput={(e) => setStart(e.target.value)} />
+        <input type="date" value={start} max={today} onInput={(e) => { setStart(e.target.value); setArmed(false); }} />
       </label>
-      {!first && <p class="small muted">Changing these changes every closing balance. Daily counts already saved stay as they were.</p>}
-      <button class="btn">{submitText}</button>
+      <p class="small muted">These can't be changed later.</p>
+      <button class="btn">{armed ? 'Tap again to start the book' : 'Start this cashbook'}</button>
     </form>
   );
 }
 
 export function Setup({ ctx }) {
+  if (!ctx.can('add')) {
+    return (
+      <div class="page">
+        <h2>{UNITS[ctx.unit].name}</h2>
+        <div class="card"><p class="muted" style="margin:0">This cashbook isn't started yet. A login that may add to it starts it with the opening cash.</p></div>
+      </div>
+    );
+  }
   return (
     <div class="page">
       <h2>Set up {UNITS[ctx.unit].name}</h2>
-      <p class="muted">Enter the cash you hold now and the date the book starts. You can change it later in More.</p>
-      <SettingsForm ctx={ctx} initial={null} submitText="Start this cashbook" first />
+      <p class="muted">Enter the cash you hold now and the date the book starts.</p>
+      <SettingsForm ctx={ctx} />
     </div>
   );
 }
@@ -68,6 +79,7 @@ function HistorySheet({ ctx, onClose }) {
 
 function CategoriesSheet({ ctx, onClose }) {
   const { unit, data, toast, name } = ctx;
+  const edit = ctx.can('edit');
   const [type, setType] = useState('out');
   const [text, setText] = useState('');
   const lists = useMemo(() => categoryLists(data.categories, data.entries), [data.categories, data.entries]);
@@ -95,6 +107,7 @@ function CategoriesSheet({ ctx, onClose }) {
             <button
               class={'toggle' + (c.active ? ' on' : '')}
               aria-label={(c.active ? 'Switch off ' : 'Switch on ') + c.name}
+              disabled={!edit}
               onClick={() => save(setActive(lists, type, c.name, !c.active))}
             >
               <i />
@@ -102,10 +115,14 @@ function CategoriesSheet({ ctx, onClose }) {
           </div>
         ))}
       </div>
-      <div class="row" style="gap:8px">
-        <input class="grow plain" placeholder={'New ' + (type === 'in' ? 'cash in' : 'cash out') + ' category'} value={text} onInput={(e) => setText(e.target.value)} maxLength={40} />
-        <button class="btn small" disabled={!text.trim()} onClick={add}>Add</button>
-      </div>
+      {edit ? (
+        <div class="row" style="gap:8px">
+          <input class="grow plain" placeholder={'New ' + (type === 'in' ? 'cash in' : 'cash out') + ' category'} value={text} onInput={(e) => setText(e.target.value)} maxLength={40} />
+          <button class="btn small" disabled={!text.trim()} onClick={add}>Add</button>
+        </div>
+      ) : (
+        <p class="small muted">This login can see the categories but not change them.</p>
+      )}
     </Sheet>
   );
 }
@@ -127,7 +144,9 @@ function BinSheet({ ctx, onClose }) {
                 {e.deletedAt ? ' · deleted ' + stampIST(e.deletedAt) : ''}{e.deletedBy ? ' by ' + e.deletedBy : ''}
               </div>
             </div>
-            <button class="btn small alt" onClick={() => run(store.restoreEntry(unit, e, name), toast, 'Restored.')}>Restore</button>
+            {ctx.can('delete') && (!e.transferId || ctx.can('delete', 'cash_' + e.twinUnit)) && (
+              <button class="btn small alt" onClick={() => run(store.restoreEntry(unit, e, name), toast, 'Restored.')}>Restore</button>
+            )}
           </div>
         ))}
       </div>
@@ -152,17 +171,16 @@ export function More({ ctx }) {
         )}
       </div>
 
-      <div class="card">
-        <button class="linkrow" onClick={() => setSheet('categories')}>🏷️ Categories <span>›</span></button>
-        <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>
-        <button class="linkrow" onClick={() => setSheet('bin')}>🗑️ Bin ({data.binned.length}) <span>›</span></button>
-      </div>
-
-      <OwnLoginCard ctx={ctx} />
-
-      <h2>{UNITS[unit].name} settings</h2>
-      <SettingsForm ctx={ctx} initial={data.settings} submitText="Save settings" />
-      <p class="small muted" style="margin-top:-4px">Started on {prettyDate(data.settings.startDate)}.</p>
+      {ctx.can('see') && data.settings && (
+        <div class="card">
+          <button class="linkrow" onClick={() => setSheet('categories')}>🏷️ Categories <span>›</span></button>
+          <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>
+          <button class="linkrow" onClick={() => setSheet('bin')}>🗑️ Bin ({data.binned.length}) <span>›</span></button>
+          <p class="small muted" style="margin:8px 0 0">
+            {UNITS[unit].name} started on {prettyDate(data.settings.startDate)} with {rupees(toPaise(data.settings.openingBalance))} cash.
+          </p>
+        </div>
+      )}
 
       <div class="card">
         <h2>Put it on the iPhone</h2>

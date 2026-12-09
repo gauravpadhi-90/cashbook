@@ -10,24 +10,30 @@ import { Habit } from './Habit.jsx';
 import { Report } from './Report.jsx';
 import { More, Setup } from './More.jsx';
 import { Bank } from './Bank.jsx';
+import { useAccess } from './useAccess.js';
 
 const LAST_KEY = 'cashbook-last-unit';
 
-function lastUnit() {
+function lastUnit(units) {
   try {
     const u = localStorage.getItem(LAST_KEY);
-    return UNIT_IDS.includes(u) ? u : 'jacquard';
+    return units.includes(u) ? u : units[0];
   } catch (e) {
-    return 'jacquard';
+    return units[0];
   }
 }
 
-function useUnitData(unit) {
+// on: false when this login can't see the unit's book (only its bank, say): nothing is read.
+function useUnitData(unit, on) {
   const [data, setData] = useState({ ready: false, settings: null, entries: [], days: {} });
   useEffect(() => {
     setData({ ready: false, settings: null, entries: [], days: {} });
+    if (!on) {
+      setData({ ready: true, settings: null, entries: [], days: {}, off: true });
+      return undefined;
+    }
     return store.watchBook(unit, setData);
-  }, [unit]);
+  }, [unit, on]);
   // Entries in the bin don't count anywhere, but stay restorable.
   return useMemo(
     () => ({ ...data, entries: data.entries.filter((e) => !e.deleted), binned: data.entries.filter((e) => e.deleted) }),
@@ -63,19 +69,40 @@ function NameGate({ onPick }) {
 }
 
 const TABS = [
-  { id: 'book', icon: '📒', label: 'Book' },
+  { id: 'book', icon: '📒', label: 'Book', book: true },
   { id: 'bank', icon: '🏦', label: 'Bank' },
-  { id: 'close', icon: '🧮', label: 'Count' },
-  { id: 'habit', icon: '🔥', label: 'Habit' },
-  { id: 'report', icon: '📊', label: 'Report' },
+  { id: 'close', icon: '🧮', label: 'Count', book: true },
+  { id: 'habit', icon: '🔥', label: 'Habit', book: true },
+  { id: 'report', icon: '📊', label: 'Report', book: true },
   { id: 'more', icon: '⚙️', label: 'More' },
 ];
 
+// A login the master hasn't ticked anything in the cashbook for.
+function NothingHere() {
+  return (
+    <div class="center">
+      <h2 style="text-align:center">Nothing to open here</h2>
+      <p class="muted" style="text-align:center;margin-top:0">This login can't see any cashbook or bank account. The master login ticks what each login may do in the P&L app › Setup › Logins.</p>
+      <button class="btn alt" onClick={() => store.signOut()}>Sign out</button>
+    </div>
+  );
+}
+
 function Main({ user }) {
-  const [unit, setUnit] = useState(lastUnit());
-  const [tab, setTab] = useState('book');
+  const access = useAccess(user);
+  if (!access.ready) return <Loading />;
+  // A unit shows when this login may see its book or its bank account.
+  const units = UNIT_IDS.filter((u) => access.can('cash_' + u) || access.can('bank_' + u));
+  if (!units.length) return <NothingHere />;
+  return <Books key={units.join(',')} user={user} access={access} units={units} />;
+}
+
+function Books({ user, access, units }) {
+  const [unit, setUnit] = useState(() => lastUnit(units));
+  const seesBook = access.can('cash_' + unit);
+  const [tab, setTab] = useState(seesBook ? 'book' : 'bank');
   const [name, setName] = useState(storedName());
-  const data = useUnitData(unit);
+  const data = useUnitData(unit, seesBook);
   const today = useToday();
   const [toastEl, toast] = useToast();
 
@@ -99,18 +126,23 @@ function Main({ user }) {
   if (!name) return <NameGate onPick={pickName} />;
 
   const settings = data.settings;
-  const needsCount = data.ready && settings && !isCounted(data.days, today);
-  const ctx = { unit, data, today, toast, name, setName: pickName, user };
+  const needsCount = data.ready && settings && !isCounted(data.days, today) && access.can('cash_' + unit, 'add');
+  const can = (right = 'see', area = 'cash_' + unit) => access.can(area, right);
+  const ctx = { unit, data, today, toast, name, setName: pickName, user, access, can };
+  // The bank tab shows when any bank account (or, for the master, the personal ones) can be seen.
+  const seesBank = access.master || access.can('bank_jacquard') || access.can('bank_viscose');
+  const tabs = TABS.filter((t) => (t.book ? seesBook : t.id === 'bank' ? seesBank : true));
+  const current = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
 
   let body;
   if (data.error) body = <NoAccess code={data.error} />;
   else if (!data.ready) body = <Loading />;
-  else if (!settings) body = <Setup ctx={ctx} />;
-  else if (tab === 'book') body = <Book ctx={ctx} />;
-  else if (tab === 'bank') body = <Bank ctx={ctx} />;
-  else if (tab === 'close') body = <Close ctx={ctx} />;
-  else if (tab === 'habit') body = <Habit ctx={ctx} />;
-  else if (tab === 'report') body = <Report ctx={ctx} />;
+  else if (seesBook && !settings) body = <Setup ctx={ctx} />;
+  else if (current === 'book') body = <Book ctx={ctx} />;
+  else if (current === 'bank') body = <Bank ctx={ctx} />;
+  else if (current === 'close') body = <Close ctx={ctx} />;
+  else if (current === 'habit') body = <Habit ctx={ctx} />;
+  else if (current === 'report') body = <Report ctx={ctx} />;
   else body = <More ctx={ctx} />;
 
   return (
@@ -118,8 +150,8 @@ function Main({ user }) {
       <div class="sb-shim" />
       <div class="top">
         <div class="units">
-          {UNIT_IDS.map((id) => (
-            <button key={id} class={unit === id ? 'on' : ''} onClick={() => { setUnit(id); setTab('book'); }}>
+          {units.map((id) => (
+            <button key={id} class={unit === id ? 'on' : ''} onClick={() => { setUnit(id); setTab(access.can('cash_' + id) ? 'book' : 'bank'); }}>
               {UNITS[id].name}
             </button>
           ))}
@@ -130,10 +162,10 @@ function Main({ user }) {
         </div>
       </div>
       {body}
-      {settings && !data.error && (
+      {(settings || !seesBook) && !data.error && (
         <div class="tabs">
-          {TABS.map((t) => (
-            <button key={t.id} class={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+          {tabs.map((t) => (
+            <button key={t.id} class={current === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
               <span class="ic">{t.icon}</span>
               {t.label}
               {t.id === 'close' && needsCount && <span class="dot" />}

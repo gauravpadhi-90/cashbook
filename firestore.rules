@@ -217,7 +217,10 @@ service cloud.firestore {
       match /workers/{id} {
         allow read: if salSee() || pnlSee();
         allow create: if can('sal_staff', 'add');
-        allow update: if can('sal_staff', 'edit') || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        // A new job card PIN moves his card: the pay side changes only the card's id.
+        allow update: if can('sal_staff', 'edit')
+          || (can('sal_staff', 'delete') && onlyChanged(['active']))
+          || (canChange('sal_pay') && onlyChanged(['cardId']));
         allow delete: if can('sal_staff', 'delete');
       }
       match /machines/{id} {

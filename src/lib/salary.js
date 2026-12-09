@@ -662,3 +662,16 @@ export function newPin(used) {
   }
   return null;
 }
+
+// The value a box of the day sheet holds (null when empty), to tell filling a box (Add) from
+// changing it (Edit) or emptying it (Delete). box: { kind: 'm' | 'inc' | 'att' | 'pwr', machineId, workerId }
+export function boxValue(day, box) {
+  if (!day) return null;
+  if (box.kind === 'pwr') return typeof day.reading === 'number' ? day.reading : null;
+  if (box.kind === 'm') return ((day.meters || {})[box.machineId] || {})[box.workerId] ?? null;
+  if (box.kind === 'inc') {
+    const i = (day.incentive || {})[box.workerId];
+    return i ? i.meters : null;
+  }
+  return (day.attendance || {})[box.workerId] ?? null;
+}

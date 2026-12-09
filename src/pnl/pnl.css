@@ -130,3 +130,23 @@ label.f small { display: block; margin-top: 4px; }
 /* Five loan kinds to choose from: three, then two */
 .seg.segwrap { flex-wrap: wrap; gap: 4px; }
 .seg.segwrap button { flex: 1 1 30%; padding: 9px 4px; font-size: 13px; line-height: 1.2; }
+
+/* ---- Logins (Setup › Logins) ---- */
+.lcard { padding: 4px 12px; }
+.lrow { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 10px 0; color: var(--ink); text-align: left; font-size: 15px; }
+.lrow:last-child { border-bottom: 0; }
+.lrow small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.lrow .caret { font-style: normal; color: var(--muted); }
+.chips.presets button { font-size: 13px; padding: 8px 2px; }
+.rgrid { margin: 10px 0 6px; }
+.rg-row { display: grid; grid-template-columns: 1fr repeat(4, 42px); gap: 4px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.rg-row:last-child { border-bottom: 0; }
+.rg-head { position: sticky; top: 0; background: var(--card); border-bottom: 1px solid var(--line); padding: 4px 0; z-index: 1; }
+.rg-head span { font-size: 11px; font-weight: 700; color: var(--muted); text-align: center; }
+.rg-name b { display: block; font-size: 14px; line-height: 1.25; }
+.rg-name small { display: block; color: var(--muted); font-size: 11px; line-height: 1.3; margin-top: 2px; }
+.tick { width: 38px; height: 38px; margin: 0 auto; border-radius: 10px; border: 1.5px solid var(--line); background: var(--card); color: #fff; font-size: 18px; font-weight: 800; line-height: 1; }
+.tick.on { background: var(--primary); border-color: var(--primary); }
+details.removed { margin: 4px 0 12px; }
+details.removed summary { padding: 6px 2px; cursor: pointer; }
+.editdetails { display: block; width: 100%; margin: 2px 0 12px; }

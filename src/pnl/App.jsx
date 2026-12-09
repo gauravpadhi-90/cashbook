@@ -11,9 +11,12 @@ import { MonthView } from './Month.jsx';
 import { LoansView } from './Loans.jsx';
 import { LinksView } from './Links.jsx';
 import { SetupView } from './Setup.jsx';
+import { useAccess } from '../app/useAccess.js';
+import { RulesSteps } from '../app/OwnLogin.jsx';
 
-// The P&L app for the jacquard unit: owner only. Everything it shows is worked out from the
-// Salary app, the Cashbook and its own settings; nobody types anything here day to day.
+// The P&L app for the jacquard unit: for logins ticked for P&L & loans (P&L › Setup › Logins).
+// Everything it shows is worked out from the Salary app, the Cashbook and its own settings;
+// nobody types anything here day to day. The master login also manages the logins here.
 
 function useCol(name, on) {
   const [st, setSt] = useState({ ready: !on, items: [] });
@@ -27,14 +30,11 @@ const byId = (items) => {
   return out;
 };
 
-function useRole(user) {
+// The salary settings document (design names, machine groups, the old supervisors list).
+function useConfig(on) {
   const [cfg, setCfg] = useState({ ready: false, data: null });
-  useEffect(() => sal.watchDoc([], setCfg), []);
-  if (sal.mode === 'local') return { role: new URLSearchParams(location.search).get('role') === 'supervisor' ? 'supervisor' : 'owner', config: cfg.data || {} };
-  if (cfg.error) return { role: 'none', config: {} };
-  if (!cfg.ready) return { role: 'loading', config: {} };
-  const email = String((user && user.email) || '').toLowerCase();
-  return { role: cfg.data && (cfg.data.supervisors || []).includes(email) ? 'supervisor' : 'owner', config: cfg.data || {} };
+  useEffect(() => (on ? sal.watchDoc([], setCfg) : undefined), [on]);
+  return cfg.data || {};
 }
 
 // The P&L's own settings, prices, expense list and bank payments (salary/jacquard/pnl).
@@ -129,27 +129,31 @@ function storedView() {
   }
 }
 
-// Shown until the Firebase safety rules have the P&L part (two small edits in the Rules tab).
-function RulesNeeded({ code }) {
+// Shown when Firebase refuses the P&L's own data although this login may see it: the safety rules
+// in Firebase are older than the app.
+function RulesNeeded({ ctx, code }) {
   return (
     <div class="page">
       <div class="card">
         <h2>One step in Firebase first</h2>
-        <p class="small muted" style="margin-top:-4px">The P&L keeps its prices and expense list in Firebase, and the safety rules don't allow that yet ({code}).</p>
-        <ol class="steps">
-          <li>On the PC, open <b>console.firebase.google.com</b> › project <b>cashbook-8ca4d</b> › <b>Firestore Database</b> › <b>Rules</b>.</li>
-          <li>Find <code>'attendance', 'updatedBy'</code> and make it <code>'attendance', 'reading', 'updatedBy'</code>.</li>
-          <li>Find <code>'advances', 'pays']</code> and make it <code>'advances', 'pays', 'pnl']</code>.</li>
-          <li>Tap <b>Publish</b>, then reopen this app.</li>
-        </ol>
+        <p class="small muted" style="margin-top:-4px">Firebase refused the P&L's data ({code}).</p>
+        {ctx.access.master || ctx.access.legacy ? (
+          <RulesSteps ctx={ctx} logins={ctx.access.logins} why="Paste the new safety rules once in Firebase, then reopen this app." />
+        ) : (
+          <p class="small muted">Ask the master login to check the safety rules in Firebase.</p>
+        )}
       </div>
     </div>
   );
 }
 
+// P&L › Setup › Logins opens straight from a link (the Salary app's More has one).
+const startLogins = () => typeof location !== 'undefined' && location.hash === '#logins';
+
 function Main({ user }) {
-  const { role, config } = useRole(user);
-  const owner = role === 'owner';
+  const access = useAccess(user);
+  const owner = access.ready && access.can('pnl');
+  const config = useConfig(owner);
   const workers = useCol('workers', owner);
   const machines = useCol('machines', owner);
   const days = useCol('days', owner);
@@ -157,7 +161,7 @@ function Main({ user }) {
   const designs = useCol('designs', owner);
   const pd0 = usePnlData(owner);
   const book = useBook(owner);
-  const [tab, setTab] = useState('day');
+  const [tab, setTab] = useState(startLogins() ? 'setup' : 'day');
   const [name, setName] = useState(storedName());
   const today = useToday();
   const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
@@ -226,12 +230,12 @@ function Main({ user }) {
     [start, today, data, pd, book, loanView],
   );
 
-  if (role === 'loading') return <Loading />;
-  if (role !== 'owner') {
+  if (!access.ready) return <Loading />;
+  if (!owner) {
     return (
       <div class="center">
-        <h2 style="text-align:center">Owner only</h2>
-        <p class="muted" style="text-align:center">The P&L opens only with the owner's login.</p>
+        <h2 style="text-align:center">No access</h2>
+        <p class="muted" style="text-align:center">This login can't open the P&L. The master login ticks what each login may do here, in Setup › Logins.</p>
         <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>
       </div>
     );
@@ -253,10 +257,13 @@ function Main({ user }) {
     setDate(d);
     setTab('day');
   };
-  const ctx = { data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView };
+  const ctx = {
+    data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView,
+    access, can: access.can, canChange: access.canChange, user, startSheet: startLogins() && access.master ? 'logins' : '',
+  };
 
   let body;
-  if (pd.error) body = <RulesNeeded code={String(pd.error)} />;
+  if (pd.error) body = <RulesNeeded ctx={ctx} code={String(pd.error)} />;
   else if (err) body = <div class="page"><div class="card">Can't open the salary or cashbook data ({String(err.error)}).</div></div>;
   else if (!ready) body = <Loading />;
   else if (tab === 'day') body = <DayView ctx={ctx} />;

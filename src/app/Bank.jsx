@@ -86,15 +86,21 @@ const accountsOf = (g) =>
     .map(([id, a]) => ({ id, ...a }))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
+// What this login may do with a group's passbook (see, add, edit, delete). Personal and trading is
+// the master login's alone.
+export const bankCan = (ctx, group, right = 'see') => (group === 'personal' ? !!ctx.access.master : ctx.access.can('bank_' + group, right));
+
 export function Bank({ ctx }) {
   const groups = useGroups();
   const [view, setView] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [menu, setMenu] = useState('');
   const logins = useLogins();
-  const j = groups.jacquard;
-  if (!j || !j.ready) return <Loading />;
-  if (j.error) {
+  const order = [ctx.unit, ctx.unit === 'jacquard' ? 'viscose' : 'jacquard', 'personal'].filter((g) => bankCan(ctx, g));
+  if (order.some((g) => !groups[g] || !groups[g].ready)) return <Loading />;
+  // Refused although this login should see it: the safety rules in Firebase are older than the app.
+  const refused = order.filter((g) => g !== 'personal' && groups[g].error);
+  if (refused.length && refused.length === order.filter((g) => g !== 'personal').length && (ctx.access.master || ctx.access.legacy)) {
     return (
       <div class="page">
         <div class="card">
@@ -104,9 +110,9 @@ export function Bank({ ctx }) {
       </div>
     );
   }
-  const order = [ctx.unit, ctx.unit === 'jacquard' ? 'viscose' : 'jacquard', 'personal'];
-  const visible = order.filter((g) => groups[g] && groups[g].ready && !groups[g].error);
+  const visible = order.filter((g) => !groups[g].error);
   const gd = (g) => (groups[g] && groups[g].data) || {};
+  const canUpload = visible.some((g) => bankCan(ctx, g, 'add'));
 
   if (view) {
     const account = gd(view.group).accounts && gd(view.group).accounts[view.acct];
@@ -135,13 +141,13 @@ export function Bank({ ctx }) {
         <span class="menu-title">🏦 Bank</span>
         <span class="grow" />
         <Menu id="more" openId={menu} setOpenId={setMenu} icon="⋯" ariaLabel="More" align="right">
-          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>Uploads, and undo one</MenuItem>
-          <MenuItem onSelect={() => setSheet({ type: 'import' })}>Bring names from the old software</MenuItem>
+          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>{visible.some((g) => bankCan(ctx, g, 'delete')) ? 'Uploads, and undo one' : 'Uploads'}</MenuItem>
+          {visible.some((g) => bankCan(ctx, g, 'edit')) && <MenuItem onSelect={() => setSheet({ type: 'import' })}>Bring names from the old software</MenuItem>}
           <MenuItem onSelect={() => setSheet({ type: 'cats' })}>Categories</MenuItem>
-          <MenuSep />
-          <MenuItem onSelect={() => setSheet({ type: 'pw' })}>PDF passwords on this phone</MenuItem>
+          {canUpload && <MenuSep />}
+          {canUpload && <MenuItem onSelect={() => setSheet({ type: 'pw' })}>PDF passwords on this phone</MenuItem>}
         </Menu>
-        <button class="menu-btn add" aria-label="Upload a statement" onClick={() => setSheet({ type: 'upload' })}>＋</button>
+        {canUpload && <button class="menu-btn add" aria-label="Upload a statement" onClick={() => setSheet({ type: 'upload' })}>＋</button>}
       </div>
 
       {!any && (
@@ -150,7 +156,7 @@ export function Bank({ ctx }) {
           <p class="small muted" style="margin-top:-4px">
             Upload a bank statement or a credit card bill: Excel, CSV or PDF, also with a password. Nothing is typed by hand; every row comes from a statement. The app finds the account, skips rows it already has and checks the balance.
           </p>
-          <button class="btn" onClick={() => setSheet({ type: 'upload' })}>＋ Upload a statement or card bill</button>
+          {canUpload && <button class="btn" onClick={() => setSheet({ type: 'upload' })}>＋ Upload a statement or card bill</button>}
         </div>
       )}
 
@@ -167,18 +173,17 @@ export function Bank({ ctx }) {
           </section>
         );
       })}
-      {!visible.includes('personal') && <p class="small muted hint">Personal and trading accounts open only with your own login (More › Your own login).</p>}
-      {any && (
+      {any && canUpload && (
         <button class="btn alt" onClick={() => setSheet({ type: 'upload' })}>
           ＋ Upload a statement or card bill
         </button>
       )}
 
       {sheet && sheet.type === 'upload' && (
-        <UploadSheet ctx={ctx} visible={visible} gd={gd} onClose={() => setSheet(null)} onOpen={(v) => { setSheet(null); setView(v); }} />
+        <UploadSheet ctx={ctx} visible={visible.filter((g) => bankCan(ctx, g, 'add'))} gd={gd} onClose={() => setSheet(null)} onOpen={(v) => { setSheet(null); setView(v); }} />
       )}
       {sheet && sheet.type === 'uploads' && <UploadsSheet ctx={ctx} visible={visible} gd={gd} onClose={() => setSheet(null)} />}
-      {sheet && sheet.type === 'import' && <ImportNamesSheet ctx={ctx} visible={visible} gd={gd} onClose={() => setSheet(null)} />}
+      {sheet && sheet.type === 'import' && <ImportNamesSheet ctx={ctx} visible={visible.filter((g) => bankCan(ctx, g, 'edit'))} gd={gd} onClose={() => setSheet(null)} />}
       {sheet && sheet.type === 'cats' && <CategoriesSheet ctx={ctx} visible={visible} gd={gd} onClose={() => setSheet(null)} />}
       {sheet && sheet.type === 'pw' && <PasswordsSheet ctx={ctx} onClose={() => setSheet(null)} />}
     </div>
@@ -227,9 +232,13 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
   const [sheet, setSheet] = useState(openNames ? { type: 'names' } : null);
   const [menu, setMenu] = useState('');
   const views = useMemo(() => m.rows.map((r) => ({ r, v: rowView(r, g) })), [m.rows, g]);
+  const add = bankCan(ctx, group, 'add');
+  const edit = bankCan(ctx, group, 'edit');
+  // Matching with the cash book only when this login can see that book.
+  const withCash = group === ctx.unit && ctx.can('see');
   const cash = useMemo(
-    () => (group === ctx.unit ? matchCash(views.map(({ r, v }) => ({ id: r.id, date: r.date, dr: r.dr, cr: r.cr, cat: v.cat })), ctx.data.entries) : {}),
-    [views, group, ctx.unit, ctx.data.entries]
+    () => (withCash ? matchCash(views.map(({ r, v }) => ({ id: r.id, date: r.date, dr: r.dr, cr: r.cr, cat: v.cat })), ctx.data.entries) : {}),
+    [views, withCash, ctx.data.entries]
   );
   const needle = q.trim().toLowerCase();
   const shown = views.filter(({ r, v }) => {
@@ -259,10 +268,10 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
           <MenuItem onSelect={() => downloadMonths(ctx, account, group, [month], m.rows, g)}>Download {monthLabel(month)} (Excel)</MenuItem>
           <MenuItem onSelect={() => downloadAll(ctx, account, group, g)}>Download every month (Excel)</MenuItem>
           <MenuSep />
-          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>Uploads, and undo one</MenuItem>
-          <MenuItem onSelect={() => setSheet({ type: 'edit' })}>Change account details</MenuItem>
+          <MenuItem onSelect={() => setSheet({ type: 'uploads' })}>{bankCan(ctx, group, 'delete') ? 'Uploads, and undo one' : 'Uploads'}</MenuItem>
+          {edit && <MenuItem onSelect={() => setSheet({ type: 'edit' })}>Change account details</MenuItem>}
         </Menu>
-        <button class="menu-btn add" aria-label="Upload a statement" onClick={() => setSheet({ type: 'upload' })}>＋</button>
+        {add && <button class="menu-btn add" aria-label="Upload a statement" onClick={() => setSheet({ type: 'upload' })}>＋</button>}
       </div>
 
       <div class="monthbar">
@@ -308,7 +317,7 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
         )}
       </div>
 
-      {toName > 0 && (
+      {toName > 0 && edit && (
         <button class="btn" onClick={() => setSheet({ type: 'names' })}>
           Name {toName} {toName === 1 ? 'row' : 'rows'} with new remarks
         </button>
@@ -325,7 +334,7 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
 
       <div class="card rows">
         {!m.ready && <div class="empty">Loading…</div>}
-        {m.ready && !m.rows.length && <div class="empty">No rows in {monthLabel(month)}. Upload its statement with ＋.</div>}
+        {m.ready && !m.rows.length && <div class="empty">No rows in {monthLabel(month)}.{add ? ' Upload its statement with ＋.' : ''}</div>}
         {m.ready && m.rows.length > 0 && !shown.length && <div class="empty">Nothing matches.</div>}
         {shown.map(({ r, v }) => (
           <BankRow key={r.id} r={r} v={v} cash={cash[r.id]} card={isCard} onOpen={() => setSheet({ type: 'row', id: r.id })} />
@@ -343,7 +352,7 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
       {sheet && sheet.type === 'upload' && (
         <UploadSheet
           ctx={ctx}
-          visible={visible}
+          visible={visible.filter((g) => bankCan(ctx, g, 'add'))}
           gd={gd}
           onClose={() => setSheet(null)}
           onOpen={(v) => {
@@ -390,7 +399,8 @@ function BankRow({ r, v, cash, card, onOpen }) {
 
 function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) {
   const [naming, setNaming] = useState(false);
-  const loans = usePnlLoans(group === 'jacquard' && !!view.party);
+  const edit = bankCan(ctx, group, 'edit');
+  const loans = usePnlLoans(edit && group === 'jacquard' && !!view.party && ctx.access.can('pnl'));
   const loanOf = view.party && g.parties && g.parties[view.party] ? g.parties[view.party].loan || '' : '';
   const [scope, setScope] = useState(row.cat || !view.party ? 'row' : 'party');
   const isIn = row.cr > 0;
@@ -441,25 +451,28 @@ function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) 
           {view.party && !row.party && view.key && <small class="muted"> · from “{view.key}”</small>}
           {row.party && <small class="muted"> · this row only</small>}
         </span>
-        <button class="btn small alt" onClick={() => setNaming(true)}>
-          {view.party ? 'Change' : 'Name it'}
-        </button>
+        {edit && (
+          <button class="btn small alt" onClick={() => setNaming(true)}>
+            {view.party ? 'Change' : 'Name it'}
+          </button>
+        )}
       </div>
 
       <h3 class="h3">Category</h3>
-      {view.party && (
+      {!edit && <p style="margin-top:0">{view.cat ? view.cat + (view.guessed ? ' (a guess)' : '') : <span class="muted">No category</span>}</p>}
+      {edit && view.party && (
         <div class="seg">
           <button class={scope === 'party' ? 'on md' : ''} onClick={() => setScope('party')}>All of {view.party.length > 16 ? view.party.slice(0, 15) + '…' : view.party}</button>
           <button class={scope === 'row' ? 'on md' : ''} onClick={() => setScope('row')}>Only this row</button>
         </div>
       )}
-      <CatChips ctx={ctx} group={group} g={g} value={view.cat} guessed={view.guessed} side={isIn ? 'in' : 'out'} onPick={pickCat} />
-      {row.cat && (
+      {edit && <CatChips ctx={ctx} group={group} g={g} value={view.cat} guessed={view.guessed} side={isIn ? 'in' : 'out'} onPick={pickCat} />}
+      {edit && row.cat && (
         <button class="linkbtn" onClick={() => act(bank.setRow(group, acct, row.date, row.id, { cat: '' }), 'This row follows its party again.')}>
           Use the party’s category for this row
         </button>
       )}
-      {group === 'jacquard' && view.party && loans.length > 0 && (
+      {edit && group === 'jacquard' && view.party && loans.length > 0 && (
         <label class="f" style="margin-top:12px">
           Loan these payments belong to
           <select value={loanOf} onChange={(e) => act(bank.setParty(group, view.party, { loan: e.target.value }, ctx.name), e.target.value ? 'Linked: the Loans tab now checks its EMIs against the bank.' : 'Not linked.')}>
@@ -477,7 +490,7 @@ function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) 
   );
 }
 
-function CatChips({ ctx, group, g, value, guessed, side, onPick }) {
+function CatChips({ ctx, group, g, value, guessed, side, onPick, readOnly }) {
   const cats = allCats(g.cats);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -509,7 +522,7 @@ function CatChips({ ctx, group, g, value, guessed, side, onPick }) {
           </div>
         </div>
       ))}
-      {!adding ? (
+      {readOnly ? null : !adding ? (
         <button class="linkbtn" onClick={() => setAdding(true)}>
           ＋ New category
         </button>
@@ -1032,7 +1045,6 @@ function AccountForm({ ctx, visible, group, initial, onSaved, onCancel }) {
               </button>
             ))}
           </div>
-          {!visible.includes('personal') && <p class="small muted" style="margin-top:-6px">Personal and trading accounts need your own login (More › Your own login).</p>}
         </>
       )}
       <button class="btn" disabled={busy} onClick={save}>
@@ -1073,7 +1085,9 @@ function UploadsSheet({ ctx, visible, gd, acct, onClose }) {
   }
   return (
     <Sheet title="Uploads" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">Undo takes back the rows an upload added (for example, a statement put on the wrong account). Rows it found already saved stay.</p>
+      {visible.some((g) => bankCan(ctx, g, 'delete')) && (
+        <p class="small muted" style="margin-top:-6px">Undo takes back the rows an upload added (for example, a statement put on the wrong account). Rows it found already saved stay.</p>
+      )}
       {!items.length && <div class="empty">No uploads yet.</div>}
       {items.map((u) => {
         const a = (gd(u.group).accounts || {})[u.acct] || {};
@@ -1089,7 +1103,7 @@ function UploadsSheet({ ctx, visible, gd, acct, onClose }) {
                 {u.at ? ', ' + prettyDate(dateOfMs(u.at)) + ' ' + timeIST(u.at) : ''}
               </div>
             </div>
-            {u.added > 0 && (
+            {u.added > 0 && bankCan(ctx, u.group, 'delete') && (
               <button class={'btn small ' + (sure === u.id ? 'danger' : 'alt')} onClick={() => undo(u)}>
                 {sure === u.id ? 'Undo?' : 'Undo'}
               </button>
@@ -1207,7 +1221,7 @@ function CategoriesSheet({ ctx, visible, gd, onClose }) {
           </button>
         ))}
       </div>
-      <CatChips ctx={ctx} group={grp} g={gd(grp)} value="" side="out" onPick={() => {}} />
+      <CatChips ctx={ctx} group={grp} g={gd(grp)} value="" side="out" onPick={() => {}} readOnly={!bankCan(ctx, grp, 'edit')} />
     </Sheet>
   );
 }

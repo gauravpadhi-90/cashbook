@@ -17,7 +17,11 @@ export function UpadView({ ctx }) {
 
   const paise = toPaise(amount);
 
+  // Giving upad needs Add on Salary pay (and on the cashbook for cash upad); removing it Delete.
+  const mayGive = ctx.can('sal_pay', 'add') && (mode !== 'cash' || ctx.can('cash_jacquard', 'add'));
+  const mayRemove = (a) => ctx.can('sal_pay', 'delete') && (!a.cashEntryId || ctx.can('cash_jacquard', 'delete'));
   function give() {
+    if (!mayGive) return toast(ctx.can('sal_pay', 'add') ? "Cash upad also goes in the cashbook, and this login can't add there. Choose Bank / UPI." : "This login can't add here.");
     const worker = data.workers[wid];
     if (!worker) return toast('Choose a worker.');
     if (!(paise > 0)) return toast('Enter the amount.');
@@ -44,6 +48,7 @@ export function UpadView({ ctx }) {
 
   return (
     <div class="page">
+      {ctx.can('sal_pay', 'add') && (
       <div class="card">
         <h2>Give upad</h2>
         <label class="f">Worker
@@ -69,6 +74,7 @@ export function UpadView({ ctx }) {
         <p class="small muted" style="margin-top:-4px">{mode === 'cash' ? 'Cash upad also goes into the jacquard cashbook.' : 'Bank upad is not added to the cashbook.'}</p>
         <button class="btn" onClick={give}>Save upad</button>
       </div>
+      )}
 
       <div class="card">
         <h2>Upad still to cut</h2>
@@ -88,7 +94,7 @@ export function UpadView({ ctx }) {
               <div class="meta">{shortDate(a.date)} · {a.mode === 'cash' ? 'cash' : 'bank'}{a.note ? ' · ' + a.note : ''}{a.by ? ' · ' + a.by : ''}</div>
             </div>
             <div class="amt out">{rupees(toPaise(a.amount))}</div>
-            <button class="btn small alt" style="margin-left:8px" onClick={() => remove(a)}>{armed === 'rm:' + a.id ? 'Sure?' : 'Remove'}</button>
+            {mayRemove(a) && <button class="btn small alt" style="margin-left:8px" onClick={() => remove(a)}>{armed === 'rm:' + a.id ? 'Sure?' : 'Remove'}</button>}
           </div>
         ))}
       </div>

@@ -13,6 +13,11 @@ export function EntryForm({ ctx, entry, date, onClose }) {
   const { entries, settings } = data;
   const editing = !!entry;
   const other = OTHER_UNIT[unit];
+  // A transfer is written in both books, so it needs the right in both.
+  const both = (right) => ctx.can(right) && (!(entry && entry.transferId) || ctx.can(right, 'cash_' + entry.twinUnit));
+  const readOnly = editing && !both('edit');
+  const canBin = editing && both('delete');
+  const canTransfer = ctx.can('add', 'cash_' + other);
   const [kind, setKind] = useState(editing ? (entry.transferId ? 'transfer' : entry.type) : 'out');
   const [direction, setDirection] = useState('to');
   const [amount, setAmount] = useState(editing ? String(entry.amount) : '');
@@ -140,14 +145,16 @@ export function EntryForm({ ctx, entry, date, onClose }) {
   }
 
   return (
-    <Sheet title={editing ? 'Edit entry' : 'New entry'} onClose={onClose}>
+    <Sheet title={readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry'} onClose={onClose}>
       {!editing && (
         <div class="seg">
           <button class={kind === 'in' ? 'on in' : ''} onClick={() => setKind('in')}>Cash in</button>
           <button class={kind === 'out' ? 'on out' : ''} onClick={() => setKind('out')}>Cash out</button>
-          <button class={kind === 'transfer' ? 'on tr' : ''} onClick={() => setKind('transfer')}>Transfer</button>
+          {canTransfer && <button class={kind === 'transfer' ? 'on tr' : ''} onClick={() => setKind('transfer')}>Transfer</button>}
         </div>
       )}
+      {readOnly && <p class="small muted" style="margin-top:-6px">This login can see entries but not change them.</p>}
+      <fieldset class="plainset" disabled={readOnly}>
       {editing && kind !== 'transfer' && (
         <div class="seg">
           <button class={kind === 'in' ? 'on in' : ''} onClick={() => setKind('in')}>Cash in</button>
@@ -183,7 +190,7 @@ export function EntryForm({ ctx, entry, date, onClose }) {
             <option value="" disabled>Choose a category</option>
             {options.map((c) => <option key={c} value={c}>{c}</option>)}
             {offCurrent && <option value={offCurrent}>{offCurrent} (switched off)</option>}
-            <option value="__new">+ New category…</option>
+            {ctx.can('edit') && <option value="__new">+ New category…</option>}
           </select>
         </label>
       )}
@@ -201,15 +208,16 @@ export function EntryForm({ ctx, entry, date, onClose }) {
         <input type="date" value={when} min={settings.startDate} max={today} onInput={(e) => setWhen(e.target.value)} />
       </label>
 
+      </fieldset>
       <div class="photo-row">
         {photo.loading ? (
           <span class="small muted">Loading photo…</span>
         ) : photo.data ? (
           <>
             <img class="thumb" src={photo.data} alt="Bill" onClick={() => setViewer(true)} />
-            <button class="btn small alt" onClick={() => setPhoto({ data: null, changed: true, loading: false })}>Remove photo</button>
+            {!readOnly && <button class="btn small alt" onClick={() => setPhoto({ data: null, changed: true, loading: false })}>Remove photo</button>}
           </>
-        ) : (
+        ) : readOnly ? null : (
           <button class="btn small alt" onClick={() => fileRef.current && fileRef.current.click()}>📷 Add bill photo</button>
         )}
         <input ref={fileRef} type="file" accept="image/*" style="display:none" onChange={pickPhoto} />
@@ -222,9 +230,9 @@ export function EntryForm({ ctx, entry, date, onClose }) {
         </p>
       )}
 
-      <button class="btn" disabled={photo.loading} onClick={() => save(false)}>{editing ? 'Save changes' : 'Save'}</button>
+      {!readOnly && <button class="btn" disabled={photo.loading} onClick={() => save(false)}>{editing ? 'Save changes' : 'Save'}</button>}
       {!editing && <button class="btn alt" style="margin-top:8px" disabled={photo.loading} onClick={() => save(true)}>Save and add another</button>}
-      {editing && (
+      {canBin && (
         <button class="btn danger" style="margin-top:8px" onClick={bin}>
           {sure ? 'Tap again to move it to the bin' : entry.transferId ? 'Delete (both books)' : 'Delete'}
         </button>

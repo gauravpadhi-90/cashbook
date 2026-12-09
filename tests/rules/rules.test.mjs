@@ -210,6 +210,9 @@ test('salary: workers and machines, pay, and the settings document', async () =>
   await give('pay@test.app', { sal_pay: ['see', 'add', 'edit'] });
   const p = as('pay@test.app');
   await assertSucceeds(updateDoc(doc(p, 'salary/jacquard/workerPay/w1'), { amount: 9000 }));
+  // A new job card PIN moves his card: pay may change the card's id, nothing else of the worker.
+  await assertSucceeds(updateDoc(doc(p, 'salary/jacquard/workers/w1'), { cardId: 'd'.repeat(64) }));
+  await assertFails(updateDoc(doc(p, 'salary/jacquard/workers/w1'), { name: 'Z' }));
   await assertSucceeds(updateDoc(doc(p, 'salary/jacquard'), { designNames: { d1: { name: 'X', active: true } } }));
   await assertSucceeds(setDoc(doc(p, 'salary/jacquard/advances/a1'), { amount: 100 }));
   await assertFails(updateDoc(doc(p, 'salary/jacquard/advances/a1'), { deleted: true }));

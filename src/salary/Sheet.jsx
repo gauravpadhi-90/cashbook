@@ -9,6 +9,8 @@ import {
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
 import { Menu, MenuItem, MenuSep, Sheet, errorText } from '../app/ui.jsx';
+import { changeKind, NOT_ALLOWED } from '../lib/access.js';
+import { boxValue } from '../lib/salary.js';
 
 // The salary sheet, laid out like the folding register: one page per machine, dates down the side
 // (1–15, total, 16 to the month's end, total), the machine's workers across the top.
@@ -206,6 +208,12 @@ export function SheetView({ ctx, mode }) {
     }
     const box = boxOf(col, onMachine);
     if (col.kind === 'inc') box.reason = col.reason;
+    // Filling an empty box needs Add, changing a filled one Edit, emptying it Delete.
+    const kind = changeKind(boxValue(before, box), value);
+    if (kind && !ctx.can('sal_sheet', kind)) {
+      toast(NOT_ALLOWED[kind]);
+      return;
+    }
     const change = cellChange(before, box, value);
     const key = boxKey(date, box);
     const n = ++seq.current;
@@ -307,6 +315,7 @@ export function SheetView({ ctx, mode }) {
   }
 
   function tapCell(date, col) {
+    if (!ctx.canChange('sal_sheet')) return toast('This login can see the sheet but not change it.');
     if (date > today) return toast("That date hasn't come yet.");
     if (sel && sel.date === date && sel.key === col.key) return;
     if (!commit()) return;
@@ -375,6 +384,7 @@ export function SheetView({ ctx, mode }) {
     setSheet(null);
   }
   function saveReason(col) {
+    if (!ctx.can('sal_sheet', 'edit')) return toast(NOT_ALLOWED.edit);
     const reason = reasonDraft.trim();
     setExtra((x) => ({ ...x, [pm]: (x[pm] || []).map((c) => (c.kind === 'inc' && c.workerId === col.workerId ? { ...c, reason } : c)) }));
     const items = [];
@@ -392,6 +402,7 @@ export function SheetView({ ctx, mode }) {
       .catch((e) => toast(errorText(e)));
   }
   function openDesign(date) {
+    if (!ctx.can('sal_sheet', 'edit') && !ctx.can('sal_sheet', 'delete')) return toast('This login can see the designs but not change them.');
     if (!commit()) return;
     close();
     setSheet({ type: 'design', date });
@@ -399,6 +410,7 @@ export function SheetView({ ctx, mode }) {
   function chooseDesign(date, id) {
     setSheet(null);
     if (designOn(machine, date) === id) return; // already running that design
+    if (!ctx.can('sal_sheet', 'edit')) return toast(NOT_ALLOWED.edit);
     sal
       .setMachineDesign(machine, id, date, dname(id), name)
       .then(() => toast(dname(id) + ' on ' + machine.name + ' from ' + shortDate(date) + '.'))
@@ -406,6 +418,7 @@ export function SheetView({ ctx, mode }) {
   }
   function removeDesign(date) {
     setSheet(null);
+    if (!ctx.can('sal_sheet', 'delete')) return toast(NOT_ALLOWED.delete);
     sal
       .removeMachineDesign(machine, date, name)
       .then(() => toast('Design change on ' + shortDate(date) + ' removed.'))

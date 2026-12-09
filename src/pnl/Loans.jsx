@@ -48,7 +48,7 @@ export function LoansView({ ctx }) {
       <div class="menubar">
         <span class="menu-title">🏦 Loans</span>
         <span class="grow" />
-        <button class="menu-btn add" aria-label="Add a loan" onClick={() => setSheet({ type: 'add' })}>＋</button>
+        {ctx.can('pnl', 'add') && <button class="menu-btn add" aria-label="Add a loan" onClick={() => setSheet({ type: 'add' })}>＋</button>}
       </div>
 
       {!loans.length && (
@@ -57,7 +57,7 @@ export function LoansView({ ctx }) {
           <p class="small muted" style="margin-top:-4px">
             Add each loan of the jacquard unit once: EMI loans, CC or OD, gold loans and hand loans. The P&L then shows the month without loans, with their interest, or with interest and principal.
           </p>
-          <button class="btn" onClick={() => setSheet({ type: 'add' })}>＋ Add a loan</button>
+          {ctx.can('pnl', 'add') && <button class="btn" onClick={() => setSheet({ type: 'add' })}>＋ Add a loan</button>}
         </div>
       )}
 
@@ -242,7 +242,7 @@ function LoanForm({ ctx, loan, onClose, onBack }) {
           ? 'That looks like a rate a year. If the statement says a year, tap % a year.'
           : '';
   return (
-    <Sheet title={isNew ? 'Add a loan' : 'Change ' + loan.name} onClose={onClose}>
+    <Sheet title={isNew ? 'Add a loan' : 'Opening details · ' + loan.name} onClose={onClose}>
       {isNew && (
         <div class="seg segwrap">
           {ORDER.map((t) => (
@@ -329,6 +329,11 @@ const EVENT_WORDS = {
 
 function LoanDetail({ ctx, loan, onClose }) {
   const { today, toast, name } = ctx;
+  // New entries (a payment, a rate change…) are Adds; the loan's own details are Edits; taking an
+  // entry or the loan away is a Delete.
+  const mayAdd = ctx.can('pnl', 'add');
+  const mayEdit = ctx.can('pnl', 'edit');
+  const mayDelete = ctx.can('pnl', 'delete');
   const f = loanFigures(loan, today);
   const [form, setForm] = useState(null);
   const [sure, setSure] = useState('');
@@ -354,7 +359,7 @@ function LoanDetail({ ctx, loan, onClose }) {
       .catch((e) => toast(errorText(e)));
   };
   const x = (eid) =>
-    eid ? (
+    eid && mayDelete ? (
       <button class={'x mini' + (sure === eid ? ' sure' : '')} aria-label="Remove this entry" onClick={() => remove(eid)}>
         {sure === eid ? 'Remove?' : '×'}
       </button>
@@ -373,7 +378,7 @@ function LoanDetail({ ctx, loan, onClose }) {
         <div><div class="k">Rate · EMI</div><div class="v small2">{f.rateNow.rate + (f.rateNow.unit === 'month' ? '% a month' : '%') + ' · ' + rs(rateNow ? rateNow.emi : Math.round(num(loan.emi) * 100))}</div></div>
       </div>
     );
-    actions = (
+    actions = mayAdd && (
       <div class="actgrid">
         <button class="btn small" onClick={() => setForm('outstanding')}>Update outstanding</button>
         <button class="btn small alt" onClick={() => setForm('part')}>Part payment</button>
@@ -393,7 +398,7 @@ function LoanDetail({ ctx, loan, onClose }) {
         what = 'EMI not paid';
         const b = eventFor('bounce', r.date);
         eid = b && b.id;
-        if (!r.paid) extra = <button class="linkbtn" onClick={() => setForm('late:' + r.date)}>Mark paid</button>;
+        if (!r.paid && mayAdd) extra = <button class="linkbtn" onClick={() => setForm('late:' + r.date)}>Mark paid</button>;
         else what += ' · paid later';
       } else if (r.kind === 'late') {
         what = 'Paid late (EMI of ' + shortDate(r.for) + ') · interest ' + rs(r.interest) + (r.gst ? ' + GST ' + rs(r.gst) : '');
@@ -452,7 +457,7 @@ function LoanDetail({ ctx, loan, onClose }) {
         ))}
       </div>
     );
-    actions = (
+    actions = mayAdd && (
       <div class="actgrid">
         <button class="btn small" onClick={() => setForm('used')}>Amount used</button>
         <button class="btn small alt" onClick={() => setForm('interest')}>Month's interest</button>
@@ -468,7 +473,7 @@ function LoanDetail({ ctx, loan, onClose }) {
         <div><div class="k">Interest due</div><div class="v small2">{rs(f.interestDue)}</div><div class="small muted">{rateText(loan)}</div></div>
       </div>
     );
-    actions = (
+    actions = mayAdd && (
       <div class="actgrid">
         <button class="btn small" onClick={() => setForm('pay')}>Payment</button>
         <button class="btn small alt" onClick={() => setForm('more')}>Took more</button>
@@ -484,18 +489,24 @@ function LoanDetail({ ctx, loan, onClose }) {
         {loan.lender ? ' · ' + loan.lender : ''}
         {rateText(loan, f) ? ' · ' + rateText(loan, f) : ''}
       </p>
+      {mayEdit && (
+        <button class="btn small alt editdetails" onClick={() => setForm('edit')}>
+          ✏️ Edit opening details
+        </button>
+      )}
       {numbers}
       {actions}
       {list}
-      <div class="actgrid" style="margin-top:12px">
-        <button class="btn small alt" onClick={() => setForm('edit')}>Change details</button>
-        {loan.closed ? (
-          <button class="btn small alt" onClick={() => pnl.reopenLoan(loan, name).then(() => toast('Open again.')).catch((e) => toast(errorText(e)))}>Open again</button>
-        ) : (
-          <button class="btn small alt" onClick={() => setForm('close')}>Close the loan</button>
-        )}
-      </div>
-      {sure !== 'loan' ? (
+      {mayEdit && (
+        <div class="actgrid" style="margin-top:12px">
+          {loan.closed ? (
+            <button class="btn small alt" onClick={() => pnl.reopenLoan(loan, name).then(() => toast('Open again.')).catch((e) => toast(errorText(e)))}>Open again</button>
+          ) : (
+            <button class="btn small alt" onClick={() => setForm('close')}>Close the loan</button>
+          )}
+        </div>
+      )}
+      {!mayDelete ? null : sure !== 'loan' ? (
         <button class="linkbtn out" onClick={() => setSure('loan')}>Remove this loan</button>
       ) : (
         <div class="checkcard" style="margin-top:10px">

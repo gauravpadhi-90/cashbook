@@ -10,6 +10,7 @@ import { bankCatOn } from '../lib/passbook.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { shortDate, stampIST, isDate, addDays, daysBetween } from '../lib/dates.js';
 import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
+import { LoginsSheet } from './Logins.jsx';
 
 // The P&L's settings, set once and changed rarely: prices, the expense list, electricity,
 // which cashbook categories count, and the start date.
@@ -21,8 +22,12 @@ const fromFile = (s) => !!s.listStart && s.listStart !== 'empty';
 const historyText = (h, unit) => h.map((x) => (x.amount === 0 ? 'stopped ' + fromText(x.from) : money(x.amount) + (unit ? ' ' + unit : '') + ' ' + fromText(x.from))).join(' · ');
 
 export function SetupView({ ctx }) {
-  const { pd, data, start, today, name, setName } = ctx;
-  const [sheet, setSheet] = useState('');
+  const { pd, data, start, today, name, setName, access } = ctx;
+  const [sheet, setSheet] = useState(ctx.startSheet || '');
+  useEffect(() => {
+    // Opened from a link to the logins: the link is used once.
+    if (ctx.startSheet && typeof history !== 'undefined') history.replaceState(null, '', location.pathname + location.search);
+  }, []);
   const [changing, setChanging] = useState(false);
   const designs = data.designList.filter((d) => d.active !== false);
   const priced = designs.filter((d) => amountOn(pd.prices[d.id], today) !== null).length;
@@ -57,6 +62,14 @@ export function SetupView({ ctx }) {
         </button>
       </div>
 
+      {(access.master || (!(access.logins && access.logins.me) && access.legacy && access.can('pnl', 'edit'))) && (
+        <div class="card">
+          <button class="linkrow" onClick={() => setSheet('logins')}>
+            🔐 Logins <span>who may see, add, edit or delete ›</span>
+          </button>
+        </div>
+      )}
+
       <div class="card">
         <h2>This phone</h2>
         <p class="muted" style="margin-top:-4px">Changes from this phone are marked <b>{name}</b>.</p>
@@ -67,8 +80,8 @@ export function SetupView({ ctx }) {
         )}
       </div>
 
-      <a class="btn alt linkbtnblock" href="../salary/">Open the Salary app</a>
-      <a class="btn alt linkbtnblock" href="../">Open the Cashbook</a>
+      {access.sees('sal_') && <a class="btn alt linkbtnblock" href="../salary/">Open the Salary app</a>}
+      {(access.sees('cash_') || access.sees('bank_')) && <a class="btn alt linkbtnblock" href="../">Open the Cashbook</a>}
       {pnl.mode === 'firebase' && <button class="btn alt" onClick={() => pnl.signOut()}>Sign out</button>}
       {pnl.mode === 'local' && <p class="small muted">Trial mode: data stays in this browser only.</p>}
 
@@ -79,6 +92,7 @@ export function SetupView({ ctx }) {
       {sheet === 'bankcats' && <BankCatsSheet ctx={ctx} onClose={close} />}
       {sheet === 'start' && <StartSheet ctx={ctx} onClose={close} />}
       {sheet === 'history' && <HistorySheet onClose={close} />}
+      {sheet === 'logins' && <LoginsSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }
@@ -126,6 +140,8 @@ function PriceForm({ ctx, design, onBack, onClose }) {
   const [amount, setAmount] = useState(cur === null ? '' : String(cur));
   const [from, setFrom] = useState(history.length ? today : FROM_START);
   const [busy, setBusy] = useState(false);
+  // The first price of a design is an Add; a new price from a date is an Edit.
+  const may = history.length ? ctx.can('pnl', 'edit') : ctx.can('pnl', 'add') || ctx.can('pnl', 'edit');
   async function save() {
     if (!(Number(amount) > 0)) return toast('Enter the price.');
     if (history.length && !isDate(from)) return toast('Choose the date it starts.');
@@ -154,7 +170,7 @@ function PriceForm({ ctx, design, onBack, onClose }) {
         <p class="small muted">The first price counts for every day.</p>
       )}
       {history.length > 0 && <p class="small muted">So far: {historyText(history, '/m')}</p>}
-      <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      {may ? <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button> : <p class="small muted">This login can see the prices but not change them.</p>}
       <button class="linkbtn" onClick={onBack}>‹ Back to the prices</button>
     </Sheet>
   );
@@ -184,7 +200,11 @@ function ExpensesSheet({ ctx, onClose }) {
     return (
       <Sheet title="Expense list" onClose={onClose}>
         <p style="margin-top:0">Your regular costs: fixed salaries, daily salaries, rent, EMIs and the rest. Each one counts on every day, worked out from how often it's paid.</p>
-        <button class="btn" disabled={busy} onClick={() => run(pnl.startList(name), 'List started.')}>Start the list</button>
+        {ctx.can('pnl', 'add') ? (
+          <button class="btn" disabled={busy} onClick={() => run(pnl.startList(name), 'List started.')}>Start the list</button>
+        ) : (
+          <p class="small muted">Not started yet.</p>
+        )}
       </Sheet>
     );
   }
@@ -195,7 +215,7 @@ function ExpensesSheet({ ctx, onClose }) {
         <div class="checkcard">
           <b>Check this list</b>
           <p>It was started from your old Excel. Check each amount, remove anyone who is also in the Salary app (they're counted from there), and add your EMIs. Then tap List checked.</p>
-          <button class="btn small" disabled={busy} onClick={() => run(pnl.markListChecked(name), 'Marked as checked.')}>List checked</button>
+          {ctx.can('pnl', 'edit') && <button class="btn small" disabled={busy} onClick={() => run(pnl.markListChecked(name), 'Marked as checked.')}>List checked</button>}
         </div>
       )}
       {headingOrder(items).map((h) => {
@@ -232,7 +252,7 @@ function ExpensesSheet({ ctx, onClose }) {
         );
       })}
       {!items.length && !staff.length && <div class="empty">Nothing on the list yet.</div>}
-      <button class="btn" onClick={() => setEdit('new')}>＋ Add an expense</button>
+      {ctx.can('pnl', 'add') && <button class="btn" onClick={() => setEdit('new')}>＋ Add an expense</button>}
       <p class="small muted">Monthly amounts are divided by the days in the month, daily ones count on the days the looms run, per-meter ones are × the meters woven, and yearly ones are divided by the days in the year. EMIs count in full, as money going out.</p>
     </Sheet>
   );
@@ -252,6 +272,7 @@ function ExpenseForm({ ctx, item, onBack, onClose }) {
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const h = heading === '__new' ? newHeading.trim() : heading;
+  const may = isNew ? ctx.can('pnl', 'add') : ctx.can('pnl', 'edit');
 
   async function act(fn, ok) {
     setBusy(true);
@@ -285,6 +306,7 @@ function ExpenseForm({ ctx, item, onBack, onClose }) {
 
   return (
     <Sheet title={isNew ? 'New expense' : item.name} onClose={onClose}>
+      <fieldset class="plainset" disabled={!may}>
       <label class="f">Name
         <input value={nm} placeholder="Loom loan EMI" onInput={(e) => setNm(e.target.value)} maxLength={50} />
       </label>
@@ -316,13 +338,14 @@ function ExpenseForm({ ctx, item, onBack, onClose }) {
         {!isNew && <small>Days before keep the old amount.</small>}
       </label>
       {!isNew && item.history.length > 0 && <p class="small muted">So far: {historyText(item.history, HOW_UNIT[item.how])}</p>}
-      <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : isNew ? 'Add' : 'Save'}</button>
-      {!isNew && cur !== 0 && (
+      </fieldset>
+      {may ? <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : isNew ? 'Add' : 'Save'}</button> : <p class="small muted">This login can see the list but not change it.</p>}
+      {may && !isNew && cur !== 0 && (
         <button class="btn alt" style="margin-top:8px" disabled={busy || !isDate(from)} onClick={() => act(() => pnl.changeAmount(item, { from, amount: 0 }, name), 'Stopped from ' + shortDate(from) + '.')}>
           Stop from {isDate(from) ? shortDate(from) : 'a date'}
         </button>
       )}
-      {!isNew && !sure && (
+      {!isNew && !sure && ctx.can('pnl', 'delete') && (
         <button class="linkbtn out" onClick={() => setSure(true)}>Delete from every day, also the past</button>
       )}
       {!isNew && sure && (
@@ -366,8 +389,9 @@ function PowerSheet({ ctx, onClose }) {
   }
   return (
     <Sheet title="Electricity" onClose={onClose}>
+      <fieldset class="plainset" disabled={!(hist.length ? ctx.can('pnl', 'edit') : ctx.canChange('pnl'))}>
       <p class="small muted" style="margin-top:0">
-        Each day: (next morning's DGVCL reading − this morning's) × ₹{cur === null ? POWER_RATE : cur}, like your August Excel. The supervisor types the reading every morning in the Meter tab of his Production app (the Salary app has the same tab).
+        Each day: (next morning's DGVCL reading − this morning's) × ₹{cur === null ? POWER_RATE : cur}, like your old Excel. The supervisor types the reading every morning in the Meter tab of his Production app (the Salary app has the same tab).
       </p>
       <label class="f">₹ for each 1 the reading goes up
         <input type="number" inputMode="decimal" value={amount} onInput={(e) => setAmount(e.target.value)} />
@@ -379,6 +403,7 @@ function PowerSheet({ ctx, onClose }) {
         </label>
       )}
       <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </fieldset>
       <h3 class="h3" style="margin-top:16px">Latest readings</h3>
       <div class="card">
         {!rows.length && <div class="empty">No readings yet.</div>}
@@ -413,7 +438,7 @@ function BankCatsSheet({ ctx, onClose }) {
           return (
             <div class="catline" key={c}>
               <span class={'grow' + (yes ? '' : ' off')}>{c}</span>
-              <button class={'toggle' + (yes ? ' on' : '')} aria-label={(yes ? 'Stop counting ' : 'Count ') + c} onClick={() => pnl.setBankCat(c, !yes, name).catch((e) => toast(errorText(e)))}>
+              <button class={'toggle' + (yes ? ' on' : '')} disabled={!ctx.can('pnl', 'edit')} aria-label={(yes ? 'Stop counting ' : 'Count ') + c} onClick={() => pnl.setBankCat(c, !yes, name).catch((e) => toast(errorText(e)))}>
                 <i />
               </button>
             </div>
@@ -444,6 +469,7 @@ function CategoriesSheet({ ctx, onClose }) {
               <span class={'grow' + (on ? '' : ' off')}>{c}</span>
               <button
                 class={'toggle' + (on ? ' on' : '')}
+                disabled={!ctx.can('pnl', 'edit')}
                 aria-label={(on ? 'Stop counting ' : 'Count ') + c}
                 onClick={() => pnl.setCategory(c, !on, name).catch((e) => toast(errorText(e)))}
               >
@@ -466,6 +492,7 @@ function StartSheet({ ctx, onClose }) {
   return (
     <Sheet title="P&L starts on" onClose={onClose}>
       <p class="small muted" style="margin-top:0">Days before this aren't counted.{first ? ' The Salary app has entries from ' + shortDate(first) + '.' : ''}</p>
+      <fieldset class="plainset" disabled={!ctx.can('pnl', 'edit')}>
       <label class="f">Start date
         <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
       </label>
@@ -482,6 +509,7 @@ function StartSheet({ ctx, onClose }) {
       >
         Save
       </button>
+      </fieldset>
     </Sheet>
   );
 }
@@ -492,12 +520,12 @@ function HistorySheet({ onClose }) {
   const [st, setSt] = useState({ ready: false, items: [] });
   useEffect(() => sal.watchCol(['log'], setSt), []);
   const items = st.items
-    .filter((it) => String(it.action || '').startsWith('pnl-') || (it.action === 'day' && (it.changes || []).some((c) => c.startsWith('DGVCL reading'))))
+    .filter((it) => /^(pnl|login)-/.test(String(it.action || '')) || (it.action === 'day' && (it.changes || []).some((c) => c.startsWith('DGVCL reading'))))
     .sort((a, b) => (b.at || 0) - (a.at || 0))
     .slice(0, 150);
   return (
     <Sheet title="P&L change history" onClose={onClose}>
-      <p class="small muted" style="margin-top:0">Prices, the expense list, bank payments, settings and meter readings. The Salary app's More › Change history has these too.</p>
+      <p class="small muted" style="margin-top:0">Prices, the expense list, bank payments, loans, settings, logins and meter readings. The Salary app's More › Change history has these too.</p>
       <div class="card">
         {!st.ready && <div class="empty">Loading…</div>}
         {st.ready && !items.length && <div class="empty">No changes yet.</div>}

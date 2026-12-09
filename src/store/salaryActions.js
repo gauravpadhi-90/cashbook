@@ -83,13 +83,28 @@ export function makeSalaryStore(backend) {
 
     // worker: { id?, name, kind, active }; pay: { amount, pin }; old: previous worker + pay (when editing)
     // office: { id, others } when a master PIN is set: the office list is rewritten with this worker in it.
-    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by, office }) {
+    // parts: what this login may change (P&L › Setup › Logins): staff (name, kind, still working) needs
+    // Salary · workers & machines; pay (salary and PIN, so also his job card) needs Salary · pay.
+    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by, office, parts = { staff: true, pay: true } }) {
       const id = worker.id || backend.newId();
+      if (!parts.pay) {
+        // Name, kind and still working only. His job card (if he has one) gets the new name.
+        const cardId = old && old.cardId;
+        const writes = [{ path: S('workers', id), mode: old ? 'merge' : 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false } }];
+        if (cardId) writes.push({ path: S('cards', cardId), mode: 'merge', data: { name: worker.name, kind: worker.kind } });
+        writes.push(log({ action: old ? 'worker-edit' : 'worker-add', name: worker.name, kind: worker.kind, by }));
+        await backend.commit(writes);
+        return id;
+      }
+      if (!parts.staff && old) worker = { ...worker, name: old.name, kind: old.kind, active: old.active !== false };
       const { cardId, payId } = await cardIds(pay.pin);
       const writes = [
-        { path: S('workers', id), mode: 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId } },
+        parts.staff || !old
+          ? { path: S('workers', id), mode: 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId } }
+          : { path: S('workers', id), mode: 'merge', data: { cardId } },
         { path: S('workerPay', id), mode: 'set', data: { amount: Number(pay.amount) || 0, pin: pay.pin, payId } },
       ];
+      if (!parts.staff && old && old.cardId === cardId) writes.shift(); // same PIN: his worker record stays as it is
       const pinChanged = !oldPay || oldPay.pin !== pay.pin;
       if (pinChanged) {
         // Job card moves to the new PIN: rebuilt from the day sheets and the pays.
@@ -438,6 +453,14 @@ export function describeSalaryLog(it) {
       return who + ' removed ' + it.name + ' from the P&L list';
     case 'pnl-list-start':
       return who + ' started the P&L expense list ' + (it.source === 'empty' ? 'empty' : 'from the old Excel (' + it.count + ' items)');
+    case 'login-add':
+      return who + ' made the login ' + (it.name ? it.name + ' (' + it.email + ')' : it.email);
+    case 'login-rights':
+      return who + ' changed what ' + (it.name || it.email) + ' may do';
+    case 'login-remove':
+      return who + ' removed the login ' + (it.name ? it.name + ' (' + it.email + ')' : it.email);
+    case 'login-bring':
+      return who + ' brought ' + it.count + (it.count === 1 ? ' login' : ' logins') + ' from before into Logins, with what they could do';
     case 'pnl-list-checked':
       return who + ' marked the P&L expense list as checked';
     case 'pnl-bank-add':

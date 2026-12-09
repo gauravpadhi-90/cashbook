@@ -31,9 +31,9 @@ export function Book({ ctx }) {
       <MenuItem checked={view === 'list'} onSelect={() => setView('list')}>List view</MenuItem>
     </Menu>
   );
-  const addBtn = (
+  const addBtn = ctx.can('add') ? (
     <button class="menu-btn add" aria-label="Add entry" onClick={() => { setOpenId(''); setForm({}); }}>＋</button>
-  );
+  ) : null;
   const sheets = (
     <>
       {searching && (

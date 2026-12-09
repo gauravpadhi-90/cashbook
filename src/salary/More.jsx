@@ -9,21 +9,30 @@ import { Sheet, NamePicker, run, errorText } from '../app/ui.jsx';
 function WorkerForm({ ctx, worker, onClose }) {
   const { data, toast, name } = ctx;
   const old = worker || null;
+  // What this login may change: his name, kind and whether he still works here (workers & machines),
+  // his salary and job card PIN (pay). Switching a worker off also needs only Delete.
+  const staffEdit = old ? ctx.can('sal_staff', 'edit') : ctx.can('sal_staff', 'add');
+  const canOff = staffEdit || (old && ctx.can('sal_staff', 'delete'));
+  const seesPay = ctx.can('sal_pay');
+  const payEdit = seesPay && (old ? ctx.can('sal_pay', 'edit') : ctx.can('sal_pay', 'add') || ctx.can('sal_pay', 'edit'));
   const oldPay = old ? data.workerPay[old.id] || null : null;
   const usedPins = Object.entries(data.workerPay).filter(([id]) => id !== '_master' && (!old || id !== old.id)).map(([, p]) => p.pin);
   const [wname, setWname] = useState(old ? old.name : '');
   const [kind, setKind] = useState(old ? old.kind : 'meter');
   const [amount, setAmount] = useState(oldPay && oldPay.amount ? String(oldPay.amount) : '');
-  const [pin, setPin] = useState(oldPay && oldPay.pin ? oldPay.pin : newPin(usedPins) || '');
+  const [pin, setPin] = useState(oldPay && oldPay.pin ? oldPay.pin : payEdit ? newPin(usedPins) || '' : '');
   const [active, setActive] = useState(old ? old.active !== false : true);
   const [busy, setBusy] = useState(false);
+  const any = staffEdit || payEdit || canOff;
 
   async function save() {
     const n = wname.trim();
     if (!n) return toast('Enter the name.');
-    if (kind !== 'meter' && !(Number(amount) > 0)) return toast(kind === 'monthly' ? 'Enter the monthly salary.' : 'Enter the daily wage.');
-    if (!validPin(pin)) return toast('The PIN must be 4 digits.');
-    if (usedPins.includes(pin)) return toast('Another worker has this PIN.');
+    if (payEdit) {
+      if (kind !== 'meter' && !(Number(amount) > 0)) return toast(kind === 'monthly' ? 'Enter the monthly salary.' : 'Enter the daily wage.');
+      if (!validPin(pin)) return toast('The PIN must be 4 digits.');
+      if (usedPins.includes(pin)) return toast('Another worker has this PIN.');
+    }
     const mnames = {};
     for (const m of data.machineList) mnames[m.id] = m.name;
     setBusy(true);
@@ -31,6 +40,7 @@ function WorkerForm({ ctx, worker, onClose }) {
       await sal.saveWorker({
         worker: { id: old ? old.id : undefined, name: n, kind, active },
         pay: { amount: kind === 'meter' ? 0 : Number(amount), pin },
+        parts: { staff: staffEdit || canOff, pay: payEdit },
         old,
         oldPay,
         days: data.days,
@@ -50,34 +60,41 @@ function WorkerForm({ ctx, worker, onClose }) {
   }
 
   return (
-    <Sheet title={old ? 'Edit worker' : 'New worker'} onClose={onClose}>
-      <label class="f">Name
-        <input value={wname} onInput={(e) => setWname(e.target.value)} />
-      </label>
-      <div class="seg">
-        {Object.entries(KINDS).map(([k, label]) => (
-          <button key={k} class={kind === k ? 'on md' : ''} onClick={() => setKind(k)}>{label}</button>
-        ))}
-      </div>
-      {kind !== 'meter' && (
-        <label class="f">{kind === 'monthly' ? 'Monthly salary (₹)' : 'Daily wage (₹)'}
-          <input type="number" inputMode="decimal" min="0" step="1" value={amount} onInput={(e) => setAmount(e.target.value)} />
+    <Sheet title={!any ? (old ? old.name : 'Worker') : old ? 'Edit worker' : 'New worker'} onClose={onClose}>
+      <fieldset class="plainset" disabled={!staffEdit}>
+        <label class="f">Name
+          <input value={wname} onInput={(e) => setWname(e.target.value)} />
         </label>
-      )}
-      {kind === 'meter' && <p class="small muted" style="margin-top:-4px">Paid per meter at the rate of the design on the machine.</p>}
-      <label class="f">Job card PIN (4 digits)
-        <div class="row" style="gap:8px;margin-top:4px">
-          <input class="plain grow" inputMode="numeric" maxLength={4} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
-          <button class="btn small alt" onClick={() => setPin(newPin(usedPins) || '')}>New PIN</button>
+        <div class="seg">
+          {Object.entries(KINDS).map(([k, label]) => (
+            <button key={k} class={kind === k ? 'on md' : ''} onClick={() => setKind(k)}>{label}</button>
+          ))}
         </div>
-      </label>
-      <p class="small muted" style="margin-top:-6px">He types this PIN to see his own job card. Changing it moves his card to the new PIN.</p>
+      </fieldset>
+      {seesPay && (
+        <fieldset class="plainset" disabled={!payEdit}>
+          {kind !== 'meter' && (
+            <label class="f">{kind === 'monthly' ? 'Monthly salary (₹)' : 'Daily wage (₹)'}
+              <input type="number" inputMode="decimal" min="0" step="1" value={amount} onInput={(e) => setAmount(e.target.value)} />
+            </label>
+          )}
+          {kind === 'meter' && <p class="small muted" style="margin-top:-4px">Paid per meter at the rate of the design on the machine.</p>}
+          <label class="f">Job card PIN (4 digits)
+            <div class="row" style="gap:8px;margin-top:4px">
+              <input class="plain grow" inputMode="numeric" maxLength={4} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+              <button class="btn small alt" onClick={() => setPin(newPin(usedPins) || '')}>New PIN</button>
+            </div>
+          </label>
+          <p class="small muted" style="margin-top:-6px">He types this PIN to see his own job card. Changing it moves his card to the new PIN.</p>
+        </fieldset>
+      )}
+      {!seesPay && !old && <p class="small muted">His salary and job card PIN are set by a login that may change pay.</p>}
       {old && (
         <label class="row" style="gap:10px;margin-bottom:12px">
-          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Still working here
+          <input type="checkbox" checked={active} disabled={!canOff} onChange={(e) => setActive(e.target.checked)} /> Still working here
         </label>
       )}
-      <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      {any ? <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button> : <p class="small muted">This login can see the workers but not change them.</p>}
     </Sheet>
   );
 }
@@ -119,8 +136,8 @@ function MasterPinCard({ ctx }) {
       <p class="small muted" style="margin:6px 0 10px">Opens every worker's job card and his total pay. On the job card page tap Office and type it. Keep it to yourself.</p>
       {!edit ? (
         <div class="row" style="gap:8px">
-          <button class="btn small alt" onClick={() => { setPin(newMasterPin()); setEdit(true); setSure(false); }}>{master ? 'Change' : 'Set master PIN'}</button>
-          {master && <button class="btn small alt" onClick={remove}>{sure ? 'Tap again to remove' : 'Remove'}</button>}
+          {ctx.can('sal_pay', 'edit') && <button class="btn small alt" onClick={() => { setPin(newMasterPin()); setEdit(true); setSure(false); }}>{master ? 'Change' : 'Set master PIN'}</button>}
+          {master && ctx.can('sal_pay', 'delete') && <button class="btn small alt" onClick={remove}>{sure ? 'Tap again to remove' : 'Remove'}</button>}
         </div>
       ) : (
         <div>
@@ -144,8 +161,8 @@ function WorkersSheet({ ctx, onClose }) {
   const list = sortByName(data.workerList);
   return (
     <Sheet title="Workers" onClose={onClose}>
-      <MasterPinCard ctx={ctx} />
-      <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add worker</button>
+      {ctx.can('sal_pay') && <MasterPinCard ctx={ctx} />}
+      {ctx.can('sal_staff', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add worker</button>}
       <div class="card">
         {!list.length && <div class="empty">No workers yet.</div>}
         {list.map((w) => {
@@ -156,7 +173,7 @@ function WorkersSheet({ ctx, onClose }) {
                 <div class="cat">{w.name}{w.active === false ? ' (left)' : ''}</div>
                 <div class="meta">{KINDS[w.kind]}{w.kind !== 'meter' && p.amount ? ' · ' + rupees(toPaise(p.amount)) + (w.kind === 'monthly' ? '/month' : '/day') : ''}</div>
               </div>
-              <div class="small muted">PIN {p.pin || '—'}</div>
+              {ctx.can('sal_pay') && <div class="small muted">PIN {p.pin || '—'}</div>}
             </button>
           );
         })}
@@ -179,6 +196,7 @@ function DesignsSheet({ ctx, onClose }) {
     setRate(d ? String(d.rate) : '');
     setActive(d ? d.active !== false : true);
   };
+  const may = edit && (edit.id ? ctx.can('sal_pay', 'edit') : ctx.can('sal_pay', 'add'));
   function save() {
     if (!dname.trim()) return toast('Enter the design name.');
     if (!(Number(rate) > 0)) return toast('Enter the rate per meter.');
@@ -187,7 +205,7 @@ function DesignsSheet({ ctx, onClose }) {
   }
   return (
     <Sheet title="Designs and rates" onClose={onClose}>
-      <button class="btn" style="margin-bottom:12px" onClick={() => open(null)}>+ Add design</button>
+      {ctx.can('sal_pay', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => open(null)}>+ Add design</button>}
       <div class="card">
         {!list.length && <div class="empty">No designs yet.</div>}
         {list.map((d) => (
@@ -198,33 +216,50 @@ function DesignsSheet({ ctx, onClose }) {
         ))}
       </div>
       {edit && (
-        <Sheet title={edit.id ? 'Edit design' : 'New design'} onClose={() => setEdit(null)}>
-          <label class="f">Design name
-            <input value={dname} onInput={(e) => setDname(e.target.value)} />
-          </label>
-          <label class="f">Rate per meter (₹)
-            <input type="number" inputMode="decimal" min="0" step="0.01" value={rate} onInput={(e) => setRate(e.target.value)} />
-          </label>
-          {edit.id && <p class="small muted" style="margin-top:-6px">A new rate also changes pay for days not yet paid.</p>}
-          {edit.id && (
-            <label class="row" style="gap:10px;margin-bottom:12px">
-              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> In use
+        <Sheet title={!may ? edit.name || 'Design' : edit.id ? 'Edit design' : 'New design'} onClose={() => setEdit(null)}>
+          <fieldset class="plainset" disabled={!may}>
+            <label class="f">Design name
+              <input value={dname} onInput={(e) => setDname(e.target.value)} />
             </label>
-          )}
-          <button class="btn" onClick={save}>Save</button>
+            <label class="f">Rate per meter (₹)
+              <input type="number" inputMode="decimal" min="0" step="0.01" value={rate} onInput={(e) => setRate(e.target.value)} />
+            </label>
+            {edit.id && <p class="small muted" style="margin-top:-6px">A new rate also changes pay for days not yet paid.</p>}
+            {edit.id && (
+              <label class="row" style="gap:10px;margin-bottom:12px">
+                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> In use
+              </label>
+            )}
+          </fieldset>
+          {may ? <button class="btn" onClick={save}>Save</button> : <p class="small muted">This login can see the designs but not change them.</p>}
         </Sheet>
       )}
     </Sheet>
   );
 }
 
+// Design names, with their rates when this login sees pay (otherwise the names kept for the sheet).
+function designInfo(ctx) {
+  const { data } = ctx;
+  if (ctx.can('sal_pay')) return data.designs;
+  const out = {};
+  for (const [id, d] of Object.entries(ctx.designNames || {})) out[id] = { id, name: d.name, active: d.active };
+  return out;
+}
+const designWords = (d) => (d ? d.name + (d.rate != null ? ' · ₹' + d.rate + '/m' : '') : '');
+
 function MachineForm({ ctx, machine, onClose }) {
-  const { data, today, toast, name } = ctx;
+  const { today, toast, name } = ctx;
+  const info = designInfo(ctx);
+  const edit = machine ? ctx.can('sal_staff', 'edit') : ctx.can('sal_staff', 'add');
+  const canOff = edit || (machine && ctx.can('sal_staff', 'delete'));
+  // The design from a date is also set on the daily sheet.
+  const canDesign = ctx.can('sal_staff', 'edit') || ctx.can('sal_sheet', 'edit');
   const [mname, setMname] = useState(machine ? machine.name : '');
   const [active, setActive] = useState(machine ? machine.active !== false : true);
   const [designId, setDesignId] = useState('');
   const [from, setFrom] = useState(today);
-  const designs = sortByName(data.designList.filter((d) => d.active !== false));
+  const designs = sortByName(Object.values(info).filter((d) => d.active !== false));
   const current = machine ? designOn(machine, today) : null;
 
   function saveMachine() {
@@ -235,40 +270,46 @@ function MachineForm({ ctx, machine, onClose }) {
   function setDesign() {
     if (!designId) return toast('Choose a design.');
     if (!from || from > today) return toast('Choose a date that is not in the future.');
-    run(sal.setMachineDesign(machine, designId, from, data.designs[designId].name, name), toast, 'Design set.');
+    run(sal.setMachineDesign(machine, designId, from, info[designId].name, name), toast, 'Design set.');
     setDesignId('');
   }
 
   return (
     <Sheet title={machine ? machine.name : 'New machine'} onClose={onClose}>
-      <label class="f">Machine name or number
-        <input value={mname} onInput={(e) => setMname(e.target.value)} placeholder="M1" />
-      </label>
+      <fieldset class="plainset" disabled={!edit}>
+        <label class="f">Machine name or number
+          <input value={mname} onInput={(e) => setMname(e.target.value)} placeholder="M1" />
+        </label>
+      </fieldset>
       {machine && (
         <label class="row" style="gap:10px;margin-bottom:12px">
-          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Running
+          <input type="checkbox" checked={active} disabled={!canOff} onChange={(e) => setActive(e.target.checked)} /> Running
         </label>
       )}
-      <button class="btn" onClick={saveMachine}>Save</button>
+      {(edit || canOff) && <button class="btn" onClick={saveMachine}>Save</button>}
 
       {machine && (
         <div class="card" style="margin-top:14px">
           <h3 class="h3">Design on this machine</h3>
-          <p class="small muted" style="margin:-4px 0 8px">Now: <b>{current && data.designs[current] ? data.designs[current].name + ' (₹' + data.designs[current].rate + '/m)' : 'none set'}</b></p>
-          <label class="f">New design
-            <select value={designId} onChange={(e) => setDesignId(e.target.value)}>
-              <option value="">Choose a design</option>
-              {designs.map((d) => <option key={d.id} value={d.id}>{d.name} · ₹{d.rate}/m</option>)}
-            </select>
-          </label>
-          <label class="f">From date
-            <input type="date" value={from} max={today} onInput={(e) => setFrom(e.target.value)} />
-          </label>
-          <button class="btn alt" onClick={setDesign}>Set design from this date</button>
+          <p class="small muted" style="margin:-4px 0 8px">Now: <b>{current && info[current] ? designWords(info[current]) : 'none set'}</b></p>
+          {canDesign && (
+            <>
+              <label class="f">New design
+                <select value={designId} onChange={(e) => setDesignId(e.target.value)}>
+                  <option value="">Choose a design</option>
+                  {designs.map((d) => <option key={d.id} value={d.id}>{designWords(d)}</option>)}
+                </select>
+              </label>
+              <label class="f">From date
+                <input type="date" value={from} max={today} onInput={(e) => setFrom(e.target.value)} />
+              </label>
+              <button class="btn alt" onClick={setDesign}>Set design from this date</button>
+            </>
+          )}
           {(machine.designs || []).length > 0 && (
             <div style="margin-top:10px">
               {(machine.designs || []).slice().reverse().map((d) => (
-                <div class="pl small" key={d.from}><span>From {shortDate(d.from)}</span><b>{data.designs[d.designId] ? data.designs[d.designId].name : '?'}</b></div>
+                <div class="pl small" key={d.from}><span>From {shortDate(d.from)}</span><b>{info[d.designId] ? info[d.designId].name : '?'}</b></div>
               ))}
             </div>
           )}
@@ -284,9 +325,11 @@ function MachinesSheet({ ctx, onClose }) {
   const [group, setGroup] = useState(null);
   const groups = [...((data.config && data.config.machineGroups) || [])].sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true }));
   const list = sortByName(data.machineList);
+  const info = designInfo(ctx);
+  const groupsEdit = ctx.can('sal_staff', 'edit') || ctx.can('sal_staff', 'add');
   return (
     <Sheet title="Machines" onClose={onClose}>
-      <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add machine</button>
+      {ctx.can('sal_staff', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add machine</button>}
       <div class="card">
         {!list.length && <div class="empty">No machines yet.</div>}
         {list.map((m) => {
@@ -295,7 +338,7 @@ function MachinesSheet({ ctx, onClose }) {
             <button class="entry" key={m.id} onClick={() => setForm({ machine: m })}>
               <div class="grow">
                 <div class="cat">{m.name}{m.active === false ? ' (stopped)' : ''}</div>
-                <div class="meta">{d && data.designs[d] ? data.designs[d].name + ' · ₹' + data.designs[d].rate + '/m' : 'No design set'}</div>
+                <div class="meta">{d && info[d] ? designWords(info[d]) : 'No design set'}</div>
               </div>
               <span class="muted">›</span>
             </button>
@@ -307,16 +350,16 @@ function MachinesSheet({ ctx, onClose }) {
       <div class="card">
         {!groups.length && <div class="empty">No groups yet.</div>}
         {groups.map((g) => (
-          <button class="entry" key={g.id} onClick={() => setGroup(g)}>
+          <button class="entry" key={g.id} disabled={!groupsEdit && !ctx.can('sal_staff', 'delete')} onClick={() => setGroup(g)}>
             <div class="grow">
               <div class="cat">{g.name}</div>
               <div class="meta">{groupMachineNames(g, data.machines) || 'No machines'}</div>
             </div>
-            <span class="muted">›</span>
+            {(groupsEdit || ctx.can('sal_staff', 'delete')) && <span class="muted">›</span>}
           </button>
         ))}
       </div>
-      <button class="btn alt" onClick={() => setGroup({})}>+ New group</button>
+      {ctx.can('sal_staff', 'add') && <button class="btn alt" onClick={() => setGroup({})}>+ New group</button>}
       {form && <MachineForm ctx={ctx} machine={form.machine && data.machines[form.machine.id]} onClose={() => setForm(null)} />}
       {group && <GroupForm ctx={ctx} group={group} onClose={() => setGroup(null)} />}
     </Sheet>
@@ -370,66 +413,10 @@ function GroupForm({ ctx, group, onClose }) {
         ))}
       </div>
       {!list.length && <div class="empty">Add machines first.</div>}
-      <button class="btn" style="margin-top:14px" onClick={save}>Save</button>
-      {!isNew && (
+      {(isNew ? ctx.can('sal_staff', 'add') : ctx.can('sal_staff', 'edit')) && <button class="btn" style="margin-top:14px" onClick={save}>Save</button>}
+      {!isNew && ctx.can('sal_staff', 'delete') && (
         <button class="btn alt" style="margin-top:8px" onClick={remove}>{sure ? 'Tap again to remove the group' : 'Remove group'}</button>
       )}
-    </Sheet>
-  );
-}
-
-function SupervisorsSheet({ ctx, onClose }) {
-  const { data, toast, name } = ctx;
-  const list = (data.config && data.config.supervisors) || [];
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [armed, setArmed] = useState('');
-
-  async function add() {
-    const e = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return toast('Enter a proper email address.');
-    if (password.length < 6) return toast('The password needs at least 6 characters.');
-    setBusy(true);
-    try {
-      const r = await sal.addSupervisor(e, password, list, name);
-      toast(r.existed ? 'This email already had a login; it is now a supervisor (its old password stays).' : 'Supervisor login made.');
-      setEmail('');
-      setPassword('');
-    } catch (x) {
-      const c = String((x && x.code) || '');
-      toast(c.includes('weak-password') ? 'Choose a stronger password.' : c.includes('invalid-email') ? 'That email is not valid.' : errorText(x));
-    }
-    setBusy(false);
-  }
-
-  function remove(e) {
-    if (armed !== e) return setArmed(e);
-    setArmed('');
-    run(sal.removeSupervisor(e, list, name), toast, 'Removed.');
-  }
-
-  return (
-    <Sheet title="Supervisor logins" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">A supervisor can enter meters, incentive meters and attendance. He can't see rates, pay, upad or the cashbook.</p>
-      <div class="card">
-        {!list.length && <div class="empty">No supervisor yet.</div>}
-        {list.map((e) => (
-          <div class="entry" key={e}>
-            <div class="grow">{e}</div>
-            <button class="btn small alt" onClick={() => remove(e)}>{armed === e ? 'Sure?' : 'Remove'}</button>
-          </div>
-        ))}
-      </div>
-      <h3 class="h3">Add a supervisor</h3>
-      <label class="f">His email (used to sign in)
-        <input type="email" autocomplete="off" value={email} onInput={(e) => setEmail(e.target.value)} />
-      </label>
-      <label class="f">Password for him (6 or more characters)
-        <input type="text" autocomplete="off" value={password} onInput={(e) => setPassword(e.target.value)} />
-      </label>
-      <button class="btn" disabled={busy} onClick={add}>{busy ? 'Making the login…' : 'Make supervisor login'}</button>
-      <p class="small muted">He opens the salary app link and signs in with this email and password.</p>
     </Sheet>
   );
 }
@@ -459,7 +446,8 @@ function cardLink() {
 }
 
 export function MoreView({ ctx }) {
-  const { owner, name, setName, toast } = ctx;
+  const { name, setName, toast, access, production } = ctx;
+  const seesStaff = !production && (ctx.can('sal_staff') || ctx.can('sal_pay'));
   const [sheet, setSheet] = useState('');
   const [changing, setChanging] = useState(false);
   const link = cardLink();
@@ -484,17 +472,17 @@ export function MoreView({ ctx }) {
         {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>}
       </div>
 
-      {owner && (
+      {!production && (seesStaff || ctx.can('pnl') || access.master) && (
         <div class="card">
-          <button class="linkrow" onClick={() => setSheet('workers')}>👷 Workers and PINs <span>›</span></button>
-          <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>
-          <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines and their designs <span>›</span></button>
-          <button class="linkrow" onClick={() => setSheet('supervisors')}>🧑‍💼 Supervisor logins <span>›</span></button>
-          <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>
+          {seesStaff && <button class="linkrow" onClick={() => setSheet('workers')}>👷 {ctx.can('sal_pay') ? 'Workers and PINs' : 'Workers'} <span>›</span></button>}
+          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>}
+          {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines and their designs <span>›</span></button>}
+          {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
+          {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}
         </div>
       )}
 
-      {owner && (
+      {seesStaff && (
       <div class="card">
         <h2>Workers' job card</h2>
         <p class="small muted" style="margin:-4px 0 8px">Every worker opens this one link and types his own 4-digit PIN to see his meters and pay.</p>
@@ -503,15 +491,14 @@ export function MoreView({ ctx }) {
       </div>
       )}
 
-      {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../pnl/">Open the P&L</a>}
-      {owner && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../">Open the cashbook</a>}
+      {!production && ctx.can('pnl') && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../pnl/">Open the P&L</a>}
+      {!production && (access.sees('cash_') || access.sees('bank_')) && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../">Open the cashbook</a>}
       {sal.mode === 'firebase' && <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>}
       {sal.mode === 'local' && <p class="small muted">Trial mode: data stays in this browser only.</p>}
 
       {sheet === 'workers' && <WorkersSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'designs' && <DesignsSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'machines' && <MachinesSheet ctx={ctx} onClose={() => setSheet('')} />}
-      {sheet === 'supervisors' && <SupervisorsSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'history' && <HistorySheet onClose={() => setSheet('')} />}
     </div>
   );

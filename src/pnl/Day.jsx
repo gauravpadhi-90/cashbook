@@ -35,7 +35,7 @@ export function DayView({ ctx }) {
         <button class="menu-btn" disabled={date >= today} onClick={() => setDate(addDays(date, 1))} aria-label="Next day">›</button>
         <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
           <MenuItem onSelect={() => setDate(today)}>📅 Go to today</MenuItem>
-          <MenuItem onSelect={() => setSheet({ type: 'bank' })}>🏦 Add a payment made by bank</MenuItem>
+          {ctx.can('pnl', 'add') && <MenuItem onSelect={() => setSheet({ type: 'bank' })}>🏦 Add a payment made by bank</MenuItem>}
         </Menu>
       </div>
 
@@ -124,12 +124,12 @@ export function DayView({ ctx }) {
                           {it.note && <small>{it.note}</small>}
                         </span>
                         <b>{rs(it.amount)}</b>
-                        {g.key === 'bank' && it.id && !String(it.id).startsWith('pb-') && (
+                        {g.key === 'bank' && it.id && !String(it.id).startsWith('pb-') && ctx.can('pnl', 'delete') && (
                           <button class="x mini" aria-label={'Remove ' + it.name} onClick={() => setSheet({ type: 'unbank', id: it.id })}>×</button>
                         )}
                       </div>
                     ))}
-                    {g.key === 'bank' && (
+                    {g.key === 'bank' && ctx.can('pnl', 'add') && (
                       <button class="linkbtn" onClick={() => setSheet({ type: 'bank' })}>＋ Add a payment made by bank</button>
                     )}
                   </div>

@@ -91,7 +91,7 @@ export function LinksView({ ctx }) {
           key={l.id}
           l={l}
           toast={toast}
-          onRemove={() =>
+          onRemove={!ctx.can('pnl', 'delete') ? null : () =>
             pnl
               .removeLink(l, name)
               .then(() => toast('Removed.'))
@@ -100,7 +100,7 @@ export function LinksView({ ctx }) {
         />
       ))}
       {!pd.links.length && <p class="small muted" style="margin:0 4px 10px">Add any other link, like the Zari Watch page on the factory PC.</p>}
-      <button class="btn alt" onClick={() => setAdding(true)}>＋ Add a link</button>
+      {ctx.can('pnl', 'add') && <button class="btn alt" onClick={() => setAdding(true)}>＋ Add a link</button>}
 
       {adding && <AddLink ctx={ctx} onClose={() => setAdding(false)} />}
     </div>
