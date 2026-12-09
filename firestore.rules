@@ -1,68 +1,91 @@
 rules_version = '2';
-
-// Safety rules for the cashbook.
-// - Only the one shared cashbook account may read or write (its email goes below).
-// - Only the two units exist: jacquard and viscose.
-// - Entries keep the server time they were added; they are never wiped, only moved to the bin.
-// - A day's cash count can be created only on that same India date, with the server's own time,
-//   and is locked afterwards; only the reason for a difference can be added later.
-// - The change history can only grow: nothing in it can be changed or deleted.
-// - Bill photos are kept small.
-// - Salary app: owner and supervisors (see below); workers read only their own job card with their PIN.
-// - P&L app: its prices, expense list and bank payments (salary/jacquard/pnl) are the owner's only;
-//   the DGVCL meter reading is typed by the supervisor on the day sheet (days.reading).
-// - Your own login (its email goes below) can do everything the shared cashbook login can, and is
-//   the only one that can open the personal and trading bank accounts.
-// - Bank passbook (bank/jacquard, bank/viscose): both logins; bank/personal: your own login only.
-//   Its change history can only grow.
+// Safety rules for the Cashbook, Salary, Production, Job card and P&L apps.
+// Who may do what:
+// - Your own login (its email goes below as replace-with-your-email) is the master: it sees and
+//   changes everything, and only it opens Logins (access/) and the personal and trading bank
+//   accounts (bank/personal).
+// - Every other login gets, per area, the rights the master ticks in P&L › Setup › Logins: see, add,
+//   edit, delete. They are kept in access/{email}; these rules read them on every request.
+//   Areas: cash_jacquard, cash_viscose (Cashbook); bank_jacquard, bank_viscose (Bank tab);
+//   sal_sheet (daily sheet, Production link); sal_staff (workers, machines, machine groups);
+//   sal_pay (salaries, PINs, design rates, pay, upad); pnl (P&L and loans: seeing it also reads the
+//   jacquard cashbook, passbook and salaries it is worked out from).
+// - A login whose rights the master hasn't saved yet keeps what it had before the logins page: the
+//   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
+//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, and
+//   they see the workers and machines.
+// Also: entries are never wiped, only moved to the bin; a day's cash count only on that India date,
+// locked afterwards (only the reason for a difference can be added); the opening cash and start date
+// are set once and never changed; change histories only grow; bill photos stay small; job cards
+// are read with a PIN, without signing in.
 service cloud.firestore {
   match /databases/{database}/documents {
-
+    function signedIn() {
+      return request.auth != null && 'email' in request.auth.token;
+    }
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
     function isMe() {
-      return request.auth != null
-        && 'email' in request.auth.token
-        && request.auth.token.email.lower() == 'replace-with-your-email';
+      return signedIn() && myEmail() == 'replace-with-your-email';
+    }
+    function isShared() {
+      return signedIn() && myEmail() == 'replace-with-cashbook-email';
+    }
+    function accessPath() {
+      return /databases/$(database)/documents/access/$(myEmail());
+    }
+    function salaryPath() {
+      return /databases/$(database)/documents/salary/jacquard;
+    }
+    function oldSupervisor() {
+      return exists(salaryPath()) && myEmail() in get(salaryPath()).data.get('supervisors', []);
+    }
+    function oldRights(area) {
+      return isShared()
+        ? ['see', 'add', 'edit', 'delete']
+        : (area == 'sal_sheet' && oldSupervisor()
+          ? ['see', 'add', 'edit', 'delete']
+          : (area == 'sal_staff' && oldSupervisor() ? ['see'] : []));
+    }
+    // A login's rights in an area: from its access document once the master has saved it.
+    function rights(area) {
+      return exists(accessPath()) ? get(accessPath()).data.get('areas', {}).get(area, []) : oldRights(area);
+    }
+    function can(area, right) {
+      return isMe() || (signedIn() && right in rights(area));
+    }
+    function canChange(area) {
+      return isMe() || (signedIn() && rights(area).hasAny(['add', 'edit', 'delete']));
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
     }
 
-    function isOwner() {
-      return isMe() || (request.auth != null
-        && 'email' in request.auth.token
-        && request.auth.token.email.lower() == 'replace-with-cashbook-email');
+    // ---- Logins: only the master ----
+    match /access/{email} {
+      allow read: if isMe() || (signedIn() && myEmail() == email);
+      allow write: if isMe();
     }
 
-    function bankOk(group) {
-      return (group in ['jacquard', 'viscose'] && isOwner()) || (group == 'personal' && isMe());
-    }
-
-    match /bank/{group} {
-      allow read, write: if bankOk(group);
-
-      match /months/{id} {
-        allow read, write: if bankOk(group);
-      }
-      match /uploads/{id} {
-        allow read, write: if bankOk(group);
-      }
-      match /log/{item} {
-        allow read: if bankOk(group);
-        allow create: if bankOk(group) && request.resource.data.at == request.time;
-        allow update, delete: if false;
-      }
-    }
-
+    // ---- Cashbook ----
     function okUnit(unit) {
       return unit in ['jacquard', 'viscose'];
     }
-
+    function cash(unit) {
+      return 'cash_' + unit;
+    }
+    // The P&L is worked out from the jacquard cashbook: whoever sees the P&L reads it too.
+    function readBook(unit) {
+      return okUnit(unit) && (can(cash(unit), 'see') || (unit == 'jacquard' && can('pnl', 'see')));
+    }
     function two(n) {
       return (n < 10 ? '0' : '') + string(n);
     }
-
     function todayIST() {
       let t = request.time + duration.value(330, 'm');
       return string(t.year()) + '-' + two(t.month()) + '-' + two(t.day());
     }
-
     function validEntry(d) {
       return d.type in ['in', 'out']
         && d.amount is number
@@ -70,36 +93,145 @@ service cloud.firestore {
         && d.date is string
         && d.date.size() == 10;
     }
-
-    // Salary app: the owner sees everything; supervisors (emails listed on salary/jacquard)
-    // enter meters, incentive, attendance and the morning's DGVCL meter reading, and may change
-    // a machine's design from a date.
-    // Job cards are read with a PIN, without signing in.
-    function isSupervisor() {
-      return request.auth != null
-        && 'email' in request.auth.token
-        && exists(/databases/$(database)/documents/salary/jacquard)
-        && request.auth.token.email.lower() in get(/databases/$(database)/documents/salary/jacquard).data.get('supervisors', []);
+    // The book's own document: the opening cash and start date are set once and never changed;
+    // categories need Edit; the logins record (which email is the master) only the master, or the
+    // shared login while there is no master yet.
+    function bookChangeOk(unit) {
+      let ch = changed();
+      return (!ch.hasAny(['settings']) || (resource.data.get('settings', null) == null && can(cash(unit), 'add')))
+        && (isMe() || (ch.hasOnly(['settings', 'categories', 'logins'])
+          && (!ch.hasAny(['categories']) || can(cash(unit), 'edit'))
+          && (!ch.hasAny(['logins']) || (isShared() && resource.data.get('logins', {}).get('me', '') == ''))));
     }
-
-    match /salary/{unit} {
-      allow read: if unit == 'jacquard' && (isOwner() || isSupervisor());
-      allow write: if unit == 'jacquard' && isOwner();
-
-      match /workers/{id} {
-        allow read: if isOwner() || isSupervisor();
-        allow write: if isOwner();
-      }
-      match /machines/{id} {
-        allow read: if isOwner() || isSupervisor();
-        allow write: if isOwner();
-        // The supervisor may change only the design a machine runs from a date.
-        allow update: if isSupervisor()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['designs']);
+    // Moving an entry to the bin or back needs Delete, and changes nothing else.
+    function binChange() {
+      return request.resource.data.get('deleted', false) != resource.data.get('deleted', false);
+    }
+    function binOnly() {
+      return changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'restoredBy', 'restoredAt']);
+    }
+    match /books/{unit} {
+      allow read: if readBook(unit);
+      allow create: if okUnit(unit) && can(cash(unit), 'add')
+        && request.resource.data.keys().hasOnly(['settings', 'categories']);
+      allow update: if okUnit(unit) && bookChangeOk(unit);
+      allow delete: if false;
+      match /entries/{entry} {
+        allow read: if readBook(unit);
+        allow create: if okUnit(unit) && can(cash(unit), 'add')
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == request.time
+          && request.resource.data.get('deleted', false) == false;
+        allow update: if okUnit(unit)
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == resource.data.addedAt
+          && (binChange() ? (binOnly() && can(cash(unit), 'delete')) : can(cash(unit), 'edit'));
+        allow delete: if false;
       }
       match /days/{day} {
-        allow read: if isOwner() || isSupervisor();
-        allow create, update: if (isOwner() || isSupervisor())
+        allow read: if readBook(unit);
+        allow create: if okUnit(unit) && can(cash(unit), 'add')
+          && day == todayIST()
+          && request.resource.data.countedAt == request.time;
+        allow update: if okUnit(unit) && can(cash(unit), 'add')
+          && changed().hasOnly(['reason', 'fixEntryId', 'fixedBy', 'fixedAt']);
+        allow delete: if false;
+      }
+      match /log/{item} {
+        allow read: if okUnit(unit) && can(cash(unit), 'see');
+        allow create: if okUnit(unit) && canChange(cash(unit)) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+      match /photos/{photo} {
+        allow read: if okUnit(unit) && can(cash(unit), 'see');
+        allow create, update: if okUnit(unit) && (can(cash(unit), 'add') || can(cash(unit), 'edit'))
+          && request.resource.data.data is string
+          && request.resource.data.data.size() < 900000;
+        allow delete: if okUnit(unit) && can(cash(unit), 'edit');
+      }
+    }
+
+    // ---- Bank passbook (Cashbook › Bank) ----
+    // jacquard and viscose by their ticks (whoever sees the P&L also reads the jacquard passbook);
+    // personal and trading: the master only.
+    function readBank(group) {
+      return (group == 'personal' && isMe())
+        || (group in ['jacquard', 'viscose'] && (can('bank_' + group, 'see') || (group == 'jacquard' && can('pnl', 'see'))));
+    }
+    function bankCan(group, right) {
+      return (group == 'personal' && isMe()) || (group in ['jacquard', 'viscose'] && can('bank_' + group, right));
+    }
+    function bankChange(group) {
+      return (group == 'personal' && isMe()) || (group in ['jacquard', 'viscose'] && canChange('bank_' + group));
+    }
+    match /bank/{group} {
+      allow read: if readBank(group);
+      allow create, update: if bankChange(group);
+      allow delete: if false;
+      match /months/{id} {
+        allow read: if readBank(group);
+        allow create, update: if bankChange(group);
+        allow delete: if false;
+      }
+      match /uploads/{id} {
+        allow read: if readBank(group);
+        allow create: if bankCan(group, 'add');
+        allow update: if false;
+        allow delete: if bankCan(group, 'delete');
+      }
+      match /log/{item} {
+        allow read: if readBank(group);
+        allow create: if bankChange(group) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // ---- Salary, Production, Job card and P&L (salary/jacquard) ----
+    function salSee() {
+      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_pay', 'see');
+    }
+    function salChange() {
+      return canChange('sal_sheet') || canChange('sal_staff') || canChange('sal_pay');
+    }
+    function pnlSee() {
+      return can('pnl', 'see');
+    }
+    function onlyChanged(keys) {
+      return changed().hasOnly(keys);
+    }
+    // The salary settings: design names (pay), machine groups (workers and machines), the old
+    // supervisors list (master only).
+    function configChangeOk() {
+      let ch = changed();
+      return isMe() || (ch.hasOnly(['unit', 'designNames', 'machineGroups'])
+        && (!ch.hasAny(['unit']) || salChange())
+        && (!ch.hasAny(['designNames']) || canChange('sal_pay'))
+        && (!ch.hasAny(['machineGroups']) || canChange('sal_staff')));
+    }
+    match /salary/{unit} {
+      allow read: if unit == 'jacquard' && (salSee() || pnlSee());
+      allow create: if unit == 'jacquard' && (isMe() || (salChange()
+        && request.resource.data.keys().hasOnly(['unit', 'designNames', 'machineGroups'])));
+      allow update: if unit == 'jacquard' && configChangeOk();
+      allow delete: if false;
+      match /workers/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        allow update: if can('sal_staff', 'edit') || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        allow delete: if can('sal_staff', 'delete');
+      }
+      match /machines/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        // The design a machine runs from a date is set on the daily sheet.
+        allow update: if can('sal_staff', 'edit')
+          || ((can('sal_sheet', 'edit') || can('sal_sheet', 'delete')) && onlyChanged(['designs']))
+          || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        allow delete: if can('sal_staff', 'delete');
+      }
+      match /days/{day} {
+        allow read: if salSee() || pnlSee();
+        allow create, update: if canChange('sal_sheet')
           && day.size() == 10
           && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'reading', 'updatedBy', 'updatedAt'])
           && request.resource.data.updatedAt == request.time;
@@ -108,59 +240,47 @@ service cloud.firestore {
       match /cards/{card} {
         allow get: if card.size() == 64;
         allow list: if false;
-        allow create, update: if isOwner() || isSupervisor();
-        allow delete: if isOwner();
+        allow create, update: if salChange();
+        allow delete: if canChange('sal_pay') || can('sal_staff', 'delete');
       }
       match /cardPay/{card} {
         allow get: if card.size() == 64;
         allow list: if false;
-        allow write: if isOwner();
+        allow write: if canChange('sal_pay');
       }
       match /log/{item} {
-        allow read: if isOwner();
-        allow create: if (isOwner() || isSupervisor()) && request.resource.data.at == request.time;
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if (salChange() || canChange('pnl')) && request.resource.data.at == request.time;
         allow update, delete: if false;
       }
-      match /{other}/{id} {
-        allow read, write: if isOwner() && other in ['workerPay', 'designs', 'advances', 'pays', 'pnl'];
+      match /workerPay/{id} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if can('sal_pay', 'add') || can('sal_pay', 'edit');
+        allow update: if can('sal_pay', 'edit');
+        allow delete: if can('sal_pay', 'delete');
       }
-    }
-
-    match /books/{unit} {
-      allow read, write: if isOwner() && okUnit(unit);
-
-      match /entries/{entry} {
-        allow read: if isOwner() && okUnit(unit);
-        allow create: if isOwner() && okUnit(unit)
-          && validEntry(request.resource.data)
-          && request.resource.data.addedAt == request.time;
-        allow update: if isOwner() && okUnit(unit)
-          && validEntry(request.resource.data)
-          && request.resource.data.addedAt == resource.data.addedAt;
+      match /designs/{id} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if can('sal_pay', 'add');
+        allow update: if can('sal_pay', 'edit');
         allow delete: if false;
       }
-
-      match /days/{day} {
-        allow read: if isOwner() && okUnit(unit);
-        allow create: if isOwner() && okUnit(unit)
-          && day == todayIST()
-          && request.resource.data.countedAt == request.time;
-        allow update: if isOwner() && okUnit(unit)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason', 'fixEntryId', 'fixedBy', 'fixedAt']);
+      match /advances/{id} {
+        allow read: if can('sal_pay', 'see');
+        allow create: if can('sal_pay', 'add');
+        // Removing an upad marks it deleted.
+        allow update: if can('sal_pay', 'delete');
         allow delete: if false;
       }
-
-      match /log/{item} {
-        allow read: if isOwner() && okUnit(unit);
-        allow create: if isOwner() && okUnit(unit) && request.resource.data.at == request.time;
-        allow update, delete: if false;
+      match /pays/{id} {
+        allow read: if can('sal_pay', 'see');
+        allow create, update: if can('sal_pay', 'add');
+        allow delete: if can('sal_pay', 'delete');
       }
-
-      match /photos/{photo} {
-        allow read, delete: if isOwner() && okUnit(unit);
-        allow create, update: if isOwner() && okUnit(unit)
-          && request.resource.data.data is string
-          && request.resource.data.data.size() < 900000;
+      match /pnl/{id} {
+        allow read: if pnlSee();
+        allow create, update: if canChange('pnl');
+        allow delete: if can('pnl', 'delete');
       }
     }
   }
