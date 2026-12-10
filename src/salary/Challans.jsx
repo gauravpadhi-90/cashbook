@@ -319,20 +319,30 @@ export function ChallanView({ ctx }) {
         )}
       </div>
       {m.count > 0 && (
-        <div class="card">
-          {m.items.map((c) => {
-            const kept = c.photo && c.photo.state === 'kept';
-            const wait = waiting.includes(c.id);
-            return (
-              <button class="entry" key={c.id} onClick={() => setDetail(c.id)}>
-                <div class="grow">
-                  <div class="cat">No. {c.no} · {c.party}</div>
-                  <div class="meta">{shortDate(c.date)} · {plural(Number(c.sarees) || 0, 'saree', 'sarees')}{!kept && !wait && !(c.photo && c.photo.state) ? ' · no photo' : ''}</div>
-                </div>
-                <span>{wait ? '⏳' : kept ? '📷' : ''}</span>
-              </button>
-            );
-          })}
+        <div class="card tablecard">
+          <table class="ctable">
+            <thead>
+              <tr><th>No.</th><th>Date</th><th>Party</th><th class="num">Sarees</th><th class="ph" aria-label="Photo">📷</th></tr>
+            </thead>
+            <tbody>
+              {m.items.map((c) => {
+                const st = (c.photo && c.photo.state) || '';
+                const mark = waiting.includes(c.id) || st === 'sending' ? '⏳' : st === 'kept' ? '📷' : '–';
+                return (
+                  <tr key={c.id} tabIndex={0} onClick={() => setDetail(c.id)} onKeyDown={(e) => e.key === 'Enter' && setDetail(c.id)}>
+                    <td class="no">{c.no}</td>
+                    <td class="dt">{shortDate(c.date)}</td>
+                    <td>{c.party}</td>
+                    <td class="num">{fmtInt(c.sarees)}</td>
+                    <td class="ph" aria-label={mark === '📷' ? 'Photo kept' : mark === '⏳' ? 'Photo on its way' : 'No photo'}>{mark}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr><td colSpan={3}>Total</td><td class="num">{fmtInt(m.total)}</td><td /></tr>
+            </tfoot>
+          </table>
         </div>
       )}
 

@@ -182,3 +182,16 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .machinegrid button { border: 1px solid var(--line); background: var(--card); padding: 14px 4px; border-radius: 12px; font-weight: 800; font-size: 16px; color: var(--ink, inherit); }
 .machinegrid button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
 .machinegrid.beamgrid { grid-template-columns: 1fr 1fr; }
+
+/* The Challan tab's table: one row per challan, the month's total at the bottom. */
+.tablecard { padding: 4px 10px; }
+.ctable { width: 100%; border-collapse: collapse; font-size: 15px; }
+.ctable th { text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); padding: 10px 6px 8px; border-bottom: 1px solid var(--line); }
+.ctable td { padding: 11px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ctable tbody tr { cursor: pointer; }
+.ctable tbody tr:active, .ctable tbody tr:focus-visible { background: var(--soft); outline: none; }
+.ctable .no { font-weight: 700; white-space: nowrap; }
+.ctable .dt { white-space: nowrap; color: var(--muted); }
+.ctable .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ctable .ph { text-align: center; width: 30px; padding-left: 2px; padding-right: 2px; }
+.ctable tfoot td { font-weight: 800; border-bottom: 0; padding-top: 12px; }

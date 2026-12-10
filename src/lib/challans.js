@@ -22,6 +22,15 @@ export function byNewest(a, b) {
 // Challan nos. compared without case, spaces or leading zeros (0245 = 245, A-012 = a-12).
 const noKey = (s) => key(s).replace(/\s+/g, '').replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, ''));
 
+// Challan-book order: by date, then challan no. (245 before 1000), then when it was saved.
+export function byBook(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  const n = String(a.no || '').localeCompare(String(b.no || ''), 'en', { numeric: true, sensitivity: 'base' });
+  if (n) return n;
+  const d = time(a) - time(b);
+  return Number.isNaN(d) ? 0 : d;
+}
+
 // Another challan with the same no., or null.
 export function sameNo(list, no, exceptId = '') {
   const k = noKey(no);
@@ -59,13 +68,14 @@ export function partyNames(list) {
   return [...seen.values()];
 }
 
-// A month's challans, newest first, with the month's total and each party's (most sarees first).
-// A party typed in other capitals or spacing counts as the same party, shown in its latest spelling.
+// A month's challans in challan-book order (oldest first), with the month's total and each party's
+// (most sarees first). A party typed in other capitals or spacing counts as the same party, shown in
+// its latest spelling.
 export function monthChallans(list, month) {
-  const items = (list || []).filter((c) => String(c.date || '').slice(0, 7) === month).sort(byNewest);
+  const items = (list || []).filter((c) => String(c.date || '').slice(0, 7) === month);
   const map = new Map();
   let total = 0;
-  for (const c of items) {
+  for (const c of [...items].sort(byNewest)) {
     const n = Number(c.sarees) || 0;
     total += n;
     const k = key(c.party);
@@ -75,7 +85,7 @@ export function monthChallans(list, month) {
     map.set(k, p);
   }
   const parties = [...map.values()].sort((a, b) => b.sarees - a.sarees || a.party.localeCompare(b.party));
-  return { items, total, count: items.length, parties };
+  return { items: items.sort(byBook), total, count: items.length, parties };
 }
 
 // The form, checked in the order it is filled in: { error } or { data: { no, date, party, sarees } }.

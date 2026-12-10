@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanNo, cleanParty, sameParty, byNewest, sameNo, nextChallanNo, partyNames, monthChallans, checkChallan,
+  cleanNo, cleanParty, sameParty, byNewest, byBook, sameNo, nextChallanNo, partyNames, monthChallans, checkChallan,
   photoFolders, photoName,
 } from '../src/lib/challans.js';
 import { describeSalaryLog } from '../src/store/salaryActions.js';
@@ -48,9 +48,13 @@ test('parties: earlier names once, newest first, in their latest spelling', () =
   assert.ok(!sameParty('', ''));
 });
 
-test('a month: newest first, the total and each party (most sarees first)', () => {
+test('a month: in challan-book order (oldest first), the total and each party (most sarees first)', () => {
   const m = monthChallans(C, '2026-12');
-  assert.deepEqual(m.items.map((c) => c.id), ['c', 'b', 'a']);
+  assert.deepEqual(m.items.map((c) => c.id), ['a', 'b', 'c']);
+  // The same date: by challan no. (numbers by value), then by when saved.
+  const same = [{ id: 'x', no: '1000', date: '2026-12-05', at: 1 }, { id: 'y', no: '245', date: '2026-12-05', at: 2 }, { id: 'z', no: '245', date: '2026-12-05', at: 0 }];
+  assert.deepEqual(monthChallans(same, '2026-12').items.map((c) => c.id), ['z', 'y', 'x']);
+  assert.ok(byBook(C[0], C[1]) < 0);
   assert.equal(m.total, 260);
   assert.equal(m.count, 3);
   assert.deepEqual(m.parties.map((p) => [p.party, p.sarees, p.count]), [['sunrise process', 180, 2], ['Moonlight Dyeing', 80, 1]]);
