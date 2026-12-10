@@ -446,9 +446,9 @@ export function describeSalaryLog(it) {
     case 'beam-rates':
       return who + ' set the passing charge: ' + (it.change || '');
     case 'challan-add':
-      return who + ' added challan ' + it.no + ': ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees to ' + it.party + ' (' + it.date + ')';
+      return who + ' added challan ' + it.no + ': ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees' + (it.lines ? ' (' + it.lines + ')' : '') + ' to ' + it.party + ' (' + it.date + ')';
     case 'challan-edit':
-      return who + ' changed challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
+      return who + ' changed challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees' + (it.lines ? ': ' + it.lines : '') + ', ' + it.date + ')';
     case 'challan-delete':
       return who + ' deleted challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
     case 'invoice-add':

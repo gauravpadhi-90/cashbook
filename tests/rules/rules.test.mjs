@@ -334,6 +334,11 @@ test('challans: the Challans tick; the adder adds only his photo; nothing about 
   await assertFails(setDoc(doc(s, P + 'c6'), ch({ rate: 50 }))); // nothing about money
   await assertFails(setDoc(doc(s, P + 'c7'), ch({ photo: { state: 'kept', id: 'x' } })));
   await assertFails(setDoc(doc(s, P + 'c8'), ch({ at: Timestamp.fromMillis(1000) }))); // the server's time only
+  // Sarees by quality: one line or more (20 at most).
+  await assertSucceeds(setDoc(doc(s, P + 'c20'), ch({ lines: [{ design: 'd1', name: 'Butta', sarees: 70 }, { design: 'd2', name: 'Pallu', sarees: 50 }] })));
+  await assertFails(setDoc(doc(s, P + 'c21'), ch({ lines: [] })));
+  await assertFails(setDoc(doc(s, P + 'c22'), ch({ lines: 'Butta 120' })));
+  await assertSucceeds(updateDoc(doc(s, P + 'c20'), { sarees: 110, lines: [{ design: 'd1', name: 'Butta', sarees: 110 }] }));
 
   // Add only: his challans and their photos, nothing else; the day sheet's names, never pay.
   const adder = 'adder@test.app';

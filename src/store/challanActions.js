@@ -1,11 +1,11 @@
 // Delivery challans (salary/jacquard/challans): the few details the supervisor types from each
 // handwritten challan sent for job work, and its photo in Google Drive. Nothing about money.
-// { no, date, party, sarees, email, by, at, photo: { state, id, size, email, at }, editedBy, editedAt,
-//   invoice: { id, no, date } }
+// { no, date, party, sarees (the total), lines: [{ design, name, sarees }] (by quality: the Salary app's
+//   designs), email, by, at, photo: { state, id, size, email, at }, editedBy, editedAt, invoice: { id, no, date } }
 // Invoices (salary/jacquard/invoices, the Invoices tick): the bill the accountant makes in Vyapar,
 // given to every challan on it. { no, date, party, vyapar (its total in rupees, or null), by, at }
-// Party prices (salary/jacquard/billing/prices, set by the master only):
-// { gst, parties: { key: { name, prices: [{ from, price }] } } }
+// Party prices (salary/jacquard/billing/prices, set by the master only): a price per saree for each
+// quality and party, from a date: { gst, parties: { key: { name, designs: { designId: [{ from, price }] } } } }
 import { NOW, DEL } from './now.js';
 
 export function makeChallanStore(backend) {
@@ -16,19 +16,23 @@ export function makeChallanStore(backend) {
     mode: backend.mode,
 
     // Returns the new id at once (its photo waits under it) and done, when Firebase has it.
-    addChallan({ no, date, party, sarees, email, by }) {
+    addChallan({ no, date, party, sarees, lines, email, by }) {
       const id = backend.newId();
+      const data = { no, date, party, sarees, email, by, at: NOW };
+      if (lines && lines.length) data.lines = lines;
       const done = backend.commit([
-        { path: S('challans', id), mode: 'create', data: { no, date, party, sarees, email, by, at: NOW } },
-        log({ action: 'challan-add', no, party, sarees, date, by }),
+        { path: S('challans', id), mode: 'create', data },
+        log({ action: 'challan-add', no, party, sarees, lines: linesWords(lines), date, by }),
       ]);
       return { id, done };
     },
 
-    editChallan(challan, { no, date, party, sarees }, by) {
+    editChallan(challan, { no, date, party, sarees, lines }, by) {
+      const data = { no, date, party, sarees, editedBy: by, editedAt: NOW };
+      if (lines && lines.length) data.lines = lines;
       return backend.commit([
-        { path: S('challans', challan.id), mode: 'update', data: { no, date, party, sarees, editedBy: by, editedAt: NOW } },
-        log({ action: 'challan-edit', no, party, sarees, date, by }),
+        { path: S('challans', challan.id), mode: 'update', data },
+        log({ action: 'challan-edit', no, party, sarees, lines: linesWords(lines), date, by }),
       ]);
     },
 
@@ -108,4 +112,5 @@ export function makeChallanStore(backend) {
 }
 
 const nos = (challans) => challans.map((c) => c.no).join(', ');
+const linesWords = (lines) => (lines || []).map((l) => l.name + ' ' + l.sarees).join(', ');
 const sarees = (challans) => challans.reduce((n, c) => n + (Number(c.sarees) || 0), 0);
