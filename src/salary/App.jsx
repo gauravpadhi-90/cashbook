@@ -75,9 +75,20 @@ function Main({ user, production }) {
   const beams = useCol('beams', on && (seesBeams || seesPay));
   const beamQualities = useCol('beamQualities', on);
   const beamReports = useCol('beamReports', on && seesBeams);
-  // Delivery challans: for logins with the Challans tick.
-  const seesChallans = access.can('sal_challan');
+  // Delivery challans: for logins with the Challans tick. Their invoices, the party prices and the
+  // amounts (the Invoices tick) only ever show in the Salary app, never on the Production link.
+  const billing = !production && access.can('sal_bill');
+  const seesChallans = access.can('sal_challan') || billing;
   const challans = useCol('challans', on && seesChallans);
+  const invoices = useCol('invoices', on && billing);
+  const [prices, setPrices] = useState({ ready: false, data: null });
+  useEffect(() => {
+    if (!(on && billing)) {
+      setPrices({ ready: true, data: null });
+      return undefined;
+    }
+    return sal.watchDoc(['billing', 'prices'], setPrices);
+  }, [on, billing]);
   const [drive, setDrive] = useState({ ready: false, data: null });
   useEffect(() => (on ? files.watchSettings(setDrive) : undefined), [on]);
   const driveUrl = (drive.data && drive.data.url) || '';
@@ -116,8 +127,11 @@ function Main({ user, production }) {
       beamQualityList: beamQualities.items,
       beamReports: beamReports.items,
       challans: challans.items,
+      invoices: byId(invoices.items),
+      invoiceList: invoices.items,
+      prices: prices.data || { gst: 0, parties: {} },
     };
-  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports, challans]);
+  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports, challans, invoices, prices]);
 
   // Design names without rates, for the sheet. The owner reads the designs; the supervisor reads the
   // copy of their names kept in the salary settings (the owner's app keeps that copy up to date).
@@ -209,13 +223,14 @@ function Main({ user, production }) {
 
   const cols = [workers, machines, days, workerPay, designs, advances, pays];
   const beamCols = [beams, beamQualities, beamReports];
-  const ready = cols.concat(beamCols, [challans]).every((c) => c.ready);
+  const ready = cols.concat(beamCols, [challans, invoices, prices]).every((c) => c.ready);
   // Until the new safety rules are pasted the beams (or the challans) can't be read: the rest still works.
   const err = cols.find((c) => c.error);
   const beamsRefused = beamCols.some((c) => c.error);
   const challansRefused = !!challans.error;
+  const billingRefused = billing && !!(invoices.error || prices.error);
   const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused };
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused };
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
   const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);

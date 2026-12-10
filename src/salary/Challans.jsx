@@ -10,11 +10,14 @@ import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js
 import { fileErrorText } from '../lib/files.js';
 import { NOT_ALLOWED } from '../lib/access.js';
 import { Sheet, Menu, MenuItem, PhotoViewer, run, errorText } from '../app/ui.jsx';
+import { invoiceMark } from '../lib/invoices.js';
+import { ToBill, InvoiceForm, InvoiceSheet, PartyPricesSheet } from './Invoices.jsx';
 
 // The Challan tab (Production and Salary apps, the Challans tick): delivery challans for job work.
 // The challan stays handwritten; the supervisor types its challan no., date, party name and total
 // sarees, and takes a photo of it (kept in Google Drive). Each month's challans with the sarees sent
-// to each party. Nothing about money.
+// to each party. Nothing about money here; in the Salary app the Invoices tick adds the invoices
+// (Invoices.jsx): an Invoice column, To bill, and a lock on challans that are on an invoice.
 
 const CHALLAN_PATH = (id) => ['salary', 'jacquard', 'challans', id];
 const plural = (n, one, many) => fmtInt(n) + ' ' + (n === 1 ? one : many);
@@ -154,7 +157,7 @@ function ChallanForm({ ctx, challan, onClose }) {
         <input value={party} placeholder={parties.length ? 'Tap one below, or type a new one' : 'The process house'} onInput={(e) => setParty(e.target.value)} />
       </label>
       {parties.length > 0 && (
-        <div class="chips" style="margin:-4px 0 12px">
+        <div class="chips wrap" style="margin:-4px 0 12px">
           {parties.slice(0, 8).map((p) => (
             <button key={p} class={sameParty(party, p) ? 'on' : ''} onClick={() => setParty(p)}>{p}</button>
           ))}
@@ -179,7 +182,7 @@ function ChallanForm({ ctx, challan, onClose }) {
 
 // ---- One challan: details, photo, change, delete ----
 
-function ChallanDetail({ ctx, id, waiting, onEdit, onClose }) {
+function ChallanDetail({ ctx, id, waiting, onEdit, onInvoice, onClose }) {
   const { data, toast, name } = ctx;
   const c = data.challans.find((x) => x.id === id);
   const canEdit = ctx.can('sal_challan', 'edit');
@@ -214,6 +217,7 @@ function ChallanDetail({ ctx, id, waiting, onEdit, onClose }) {
   }
   function remove() {
     if (!ctx.can('sal_challan', 'delete')) return toast(NOT_ALLOWED.delete);
+    if (c.invoice) return toast('This challan is on an invoice: take it off the invoice first.');
     if (!armed) return setArmed(true);
     const fileId = photo.state === 'kept' ? photo.id : '';
     challanStore
@@ -234,6 +238,10 @@ function ChallanDetail({ ctx, id, waiting, onEdit, onClose }) {
         <div class="pl"><span>Date</span><b>{shortDate(c.date)}</b></div>
         <div class="pl"><span>Party</span><b>{c.party}</b></div>
         <div class="pl"><span>Total sarees</span><b>{fmtInt(c.sarees)}</b></div>
+        {c.invoice && ctx.billing && (
+          <div class="pl"><span>Invoice</span><button class="linkbtn" style="padding:0" onClick={() => onInvoice(c.invoice.id)}>{c.invoice.no} · {shortDate(c.invoice.date)} ›</button></div>
+        )}
+        {c.invoice && !ctx.billing && <div class="pl"><span>Bill</span><b>🔒 On a bill</b></div>}
         <div class="small muted" style="margin-top:6px">
           Saved by {c.by}{c.at ? ' · ' + shortDate(dateOfMs(c.at)) + ', ' + timeIST(c.at) : ''}{c.editedBy ? ' · changed by ' + c.editedBy : ''}
         </div>
@@ -253,8 +261,11 @@ function ChallanDetail({ ctx, id, waiting, onEdit, onClose }) {
         )}
       </div>
 
-      {canEdit && <button class="btn alt small" onClick={() => onEdit(c)}>Change details</button>}
-      {ctx.can('sal_challan', 'delete') && (
+      {c.invoice && (canEdit || ctx.can('sal_challan', 'delete')) && (
+        <p class="lock">🔒 This challan is on {ctx.billing ? 'invoice ' + c.invoice.no : 'a bill'}, so it can't be changed or deleted. {ctx.billing ? 'Take it off the invoice first.' : 'Ask the office to take it off the bill first.'}</p>
+      )}
+      {canEdit && !c.invoice && <button class="btn alt small" onClick={() => onEdit(c)}>Change details</button>}
+      {ctx.can('sal_challan', 'delete') && !c.invoice && (
         <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed ? 'Tap again to delete this challan' : 'Delete this challan'}</button>
       )}
       {view && <PhotoViewer src={view} onClose={() => setView('')} />}
@@ -271,8 +282,12 @@ export function ChallanView({ ctx }) {
   const [form, setForm] = useState(null);
   const [detail, setDetail] = useState('');
   const [openId, setOpenId] = useState('');
+  const [newInvoice, setNewInvoice] = useState(false);
+  const [invoiceId, setInvoiceId] = useState('');
+  const [prices, setPrices] = useState(false);
   const waiting = useWaiting();
   const m = useMemo(() => monthChallans(data.challans, month), [data.challans, month]);
+  const billing = ctx.billing && !ctx.billingRefused;
 
   useEffect(() => {
     if (waiting.length && (ctx.drive || files.trial)) flushChallanPhotos(ctx);
@@ -286,9 +301,10 @@ export function ChallanView({ ctx }) {
     <div class="page">
       <div class="menubar">
         <div class="menu-date" style="flex:1">Delivery challans</div>
-        {waiting.length > 0 && (
+        {(waiting.length > 0 || billing) && (
           <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
-            <MenuItem onSelect={sendNow}>⏳ Send the {plural(waiting.length, 'waiting photo', 'waiting photos')}</MenuItem>
+            {waiting.length > 0 && <MenuItem onSelect={sendNow}>⏳ Send the {plural(waiting.length, 'waiting photo', 'waiting photos')}</MenuItem>}
+            {billing && <MenuItem onSelect={() => setPrices(true)}>🏷️ Party prices</MenuItem>}
           </Menu>
         )}
       </div>
@@ -301,6 +317,11 @@ export function ChallanView({ ctx }) {
       {waiting.length > 0 && (
         <div class="card small">⏳ {waiting.length === 1 ? '1 challan photo is' : waiting.length + ' challan photos are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
       )}
+
+      {ctx.billing && ctx.billingRefused && (
+        <div class="warn">Firebase refused the invoices: its safety rules are older than the app. The master taps Update safety rules in P&L › Setup.</div>
+      )}
+      {billing && !ctx.challansRefused && <ToBill ctx={ctx} onNew={() => setNewInvoice(true)} onOpen={setDetail} />}
 
       <div class="menubar">
         <button class="menu-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
@@ -322,7 +343,7 @@ export function ChallanView({ ctx }) {
         <div class="card tablecard">
           <table class="ctable">
             <thead>
-              <tr><th>No.</th><th>Date</th><th>Party</th><th class="num">Sarees</th><th class="ph" aria-label="Photo">📷</th></tr>
+              <tr><th>No.</th><th>Date</th><th>Party</th><th class="num">Sarees</th>{billing && <th>Invoice</th>}<th class="ph" aria-label="Photo">📷</th></tr>
             </thead>
             <tbody>
               {m.items.map((c) => {
@@ -334,13 +355,23 @@ export function ChallanView({ ctx }) {
                     <td class="dt">{shortDate(c.date)}</td>
                     <td>{c.party}</td>
                     <td class="num">{fmtInt(c.sarees)}</td>
+                    {billing && (
+                      <td class="inv">
+                        {c.invoice ? (
+                          <button class="invcell" aria-label={'Invoice ' + c.invoice.no} onClick={(e) => { e.stopPropagation(); setInvoiceId(c.invoice.id); }}>
+                            <b>{c.invoice.no}</b> {invoiceMark(data.invoices[c.invoice.id], data.challans, data.prices)}
+                            <div class="idt">{shortDate(c.invoice.date)}</div>
+                          </button>
+                        ) : <span class="muted">–</span>}
+                      </td>
+                    )}
                     <td class="ph" aria-label={mark === '📷' ? 'Photo kept' : mark === '⏳' ? 'Photo on its way' : 'No photo'}>{mark}</td>
                   </tr>
                 );
               })}
             </tbody>
             <tfoot>
-              <tr><td colSpan={3}>Total</td><td class="num">{fmtInt(m.total)}</td><td /></tr>
+              <tr><td colSpan={3}>Total</td><td class="num">{fmtInt(m.total)}</td>{billing && <td />}<td /></tr>
             </tfoot>
           </table>
         </div>
@@ -356,9 +387,16 @@ export function ChallanView({ ctx }) {
             setDetail('');
             setForm({ challan: c });
           }}
+          onInvoice={(iid) => {
+            setDetail('');
+            setInvoiceId(iid);
+          }}
           onClose={() => setDetail('')}
         />
       )}
+      {newInvoice && <InvoiceForm ctx={ctx} onClose={() => setNewInvoice(false)} />}
+      {invoiceId && <InvoiceSheet key={invoiceId} ctx={ctx} id={invoiceId} onClose={() => setInvoiceId('')} />}
+      {prices && <PartyPricesSheet ctx={ctx} onClose={() => setPrices(false)} />}
     </div>
   );
 }

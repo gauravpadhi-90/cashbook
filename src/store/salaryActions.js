@@ -451,6 +451,18 @@ export function describeSalaryLog(it) {
       return who + ' changed challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
     case 'challan-delete':
       return who + ' deleted challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
+    case 'invoice-add':
+      return who + ' made invoice ' + it.no + ' (' + it.date + ', ' + it.party + ') on challans ' + it.challans + ': ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees';
+    case 'invoice-edit':
+      return who + ' changed invoice ' + it.no + ' (' + it.date + ', ' + it.party + ')' + (it.vyapar != null ? ', Vyapar total ₹' + Number(it.vyapar).toLocaleString('en-IN') : '');
+    case 'invoice-more':
+      return who + ' added challans ' + it.challans + ' to invoice ' + it.no + ' (' + it.party + ')';
+    case 'invoice-less':
+      return who + ' took challan ' + it.challans + ' off invoice ' + it.no + ' (' + it.party + ')';
+    case 'invoice-delete':
+      return who + ' deleted invoice ' + it.no + ' (' + it.party + '; challans ' + it.challans + ')';
+    case 'prices':
+      return who + ' set ' + (it.change || 'the party prices');
     case 'groups':
       return who + ' ' + (it.change || 'changed the machine groups');
     case 'master-set':
