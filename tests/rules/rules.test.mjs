@@ -370,6 +370,75 @@ test('challans: the Challans tick; the adder adds only his photo; nothing about 
   await assertFails(getDoc(doc(nobody(), P + 'c9')));
 });
 
+test('invoices: the Invoices tick; many challans on one invoice in one save; a challan on an invoice is locked; prices by the master', async () => {
+  const P = 'salary/jacquard/';
+  const ch = (x = {}) => ({ no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 120, email: SUP, by: 'Supervisor', at: serverTimestamp(), ...x });
+  const s = as(SUP);
+  for (let i = 1; i <= 14; i++) await assertSucceeds(setDoc(doc(s, P + 'challans/k' + i), ch({ no: String(200 + i) })));
+  await assertFails(setDoc(doc(s, P + 'challans/k99'), ch({ invoice: { id: 'i1', no: 'X', date: '2026-12-10' } }))); // never at the start
+
+  // The accountant: the Invoices tick only. He reads the challans, not pay, and can't add challans.
+  const acc = 'acc@test.app';
+  await give(acc, { sal_bill: ['see', 'add', 'edit', 'delete'] });
+  const a = as(acc);
+  await assertSucceeds(getDocs(collection(a, P + 'challans')));
+  await assertFails(getDoc(doc(a, P + 'workerPay/w1')));
+  await assertFails(setDoc(doc(a, P + 'challans/x1'), ch({ email: acc })));
+
+  // One invoice on 12 challans, saved together.
+  const inv = (x = {}) => ({ no: 'TC/14', date: '2026-12-10', party: 'Sunrise Process', vyapar: 13041, by: 'Accountant', at: serverTimestamp(), ...x });
+  const ref = { id: 'i1', no: 'TC/14', date: '2026-12-10' };
+  const batch = writeBatch(a);
+  batch.set(doc(a, P + 'invoices/i1'), inv());
+  for (let i = 1; i <= 12; i++) batch.update(doc(a, P + 'challans/k' + i), { invoice: ref });
+  batch.set(doc(a, P + 'log/l1'), { action: 'invoice-add', at: serverTimestamp() });
+  await assertSucceeds(batch.commit());
+  await assertFails(updateDoc(doc(a, P + 'challans/k13'), { invoice: { id: 'nope', no: 'X', date: '2026-12-10' } })); // no such invoice
+  await assertFails(setDoc(doc(a, P + 'invoices/i2'), inv({ vyapar: -5 })));
+  await assertFails(setDoc(doc(a, P + 'invoices/i3'), inv({ rate: 90 })));
+
+  // The supervisor: a challan on an invoice can't be changed or deleted (its photo still can);
+  // he doesn't see invoices or prices.
+  await assertFails(updateDoc(doc(s, P + 'challans/k1'), { sarees: 130 }));
+  await assertFails(deleteDoc(doc(s, P + 'challans/k1')));
+  await assertFails(updateDoc(doc(s, P + 'challans/k1'), { invoice: deleteField() }));
+  await assertSucceeds(updateDoc(doc(s, P + 'challans/k1'), { photo: { state: 'sending', email: SUP, at: serverTimestamp() } }));
+  await assertSucceeds(updateDoc(doc(s, P + 'challans/k13'), { sarees: 130 })); // not on an invoice
+  await assertFails(getDocs(collection(s, P + 'invoices')));
+  await assertFails(getDoc(doc(s, P + 'billing/prices')));
+
+  // The accountant changes an invoice and takes a challan off; nothing else on a challan.
+  await assertSucceeds(updateDoc(doc(a, P + 'invoices/i1'), { vyapar: 13050, editedBy: 'Accountant', editedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(a, P + 'invoices/i1'), { by: 'Someone' }));
+  await assertFails(updateDoc(doc(a, P + 'invoices/i1'), { vyapar: -1 }));
+  await assertSucceeds(updateDoc(doc(a, P + 'challans/k12'), { invoice: deleteField() }));
+  await assertFails(updateDoc(doc(a, P + 'challans/k11'), { sarees: 1 }));
+  await assertFails(updateDoc(doc(a, P + 'challans/k11'), { invoice: ref, sarees: 1 }));
+
+  // Add only: puts challans on an invoice; can't change, take off or delete.
+  const adder = 'billadd@test.app';
+  await give(adder, { sal_bill: ['see', 'add'] });
+  const b = as(adder);
+  await assertSucceeds(updateDoc(doc(b, P + 'challans/k12'), { invoice: ref }));
+  await assertFails(updateDoc(doc(b, P + 'invoices/i1'), { vyapar: 1 }));
+  await assertFails(updateDoc(doc(b, P + 'challans/k12'), { invoice: deleteField() }));
+  await assertFails(deleteDoc(doc(b, P + 'invoices/i1')));
+
+  // Prices: the master sets them; the Invoices tick reads them.
+  const prices = { gst: 5, parties: { 'sunrise-process': { name: 'Sunrise Process', prices: [{ from: '2026-12-01', price: 90 }] } }, by: 'Owner', at: serverTimestamp() };
+  await assertFails(setDoc(doc(a, P + 'billing/prices'), prices));
+  await assertSucceeds(setDoc(doc(as(ME), P + 'billing/prices'), prices));
+  await assertFails(setDoc(doc(as(ME), P + 'billing/prices'), { ...prices, gst: 80 }));
+  await assertSucceeds(getDoc(doc(a, P + 'billing/prices')));
+
+  // Deleting the invoice takes it off all its challans together; they unlock.
+  const del = writeBatch(a);
+  del.delete(doc(a, P + 'invoices/i1'));
+  for (let i = 1; i <= 12; i++) del.update(doc(a, P + 'challans/k' + i), { invoice: deleteField() });
+  await assertSucceeds(del.commit());
+  await assertSucceeds(updateDoc(doc(s, P + 'challans/k1'), { sarees: 130 }));
+});
+
 test('the Drive link: every login reads it, only the master sets it; statement files by the sender', async () => {
   await assertSucceeds(setDoc(doc(as(ME), 'settings/drive'), { url: 'https://script.google.com/macros/s/x/exec' }));
   await assertSucceeds(getDoc(doc(as(SUP), 'settings/drive')));

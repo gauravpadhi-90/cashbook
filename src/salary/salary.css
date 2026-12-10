@@ -195,3 +195,20 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ctable .ph { text-align: center; width: 30px; padding-left: 2px; padding-right: 2px; }
 .ctable tfoot td { font-weight: 800; border-bottom: 0; padding-top: 12px; }
+.ctable .inv { font-size: 13px; white-space: nowrap; }
+.ctable .invcell { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--primary); text-align: left; }
+.ctable .invcell .idt { color: var(--muted); font-size: 12px; }
+.ctable .tick { width: 30px; padding-left: 2px; padding-right: 2px; text-align: center; }
+.ctable .tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.ctable.pick tbody tr.on td { background: #fbf2e8; }
+.ctable tbody tr.still { cursor: default; }
+.ctable .x { width: 44px; text-align: center; padding-left: 2px; padding-right: 2px; }
+.ctable .xbtn { border: 0; background: transparent; color: var(--bad); font-weight: 800; font-size: 15px; padding: 2px 6px; border-radius: 8px; }
+.ctable .xbtn.armed { background: #fde8ea; font-size: 12px; }
+.sums .total { font-weight: 800; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+.okline { color: var(--good); font-weight: 700; font-size: 14px; margin-top: 8px; }
+.lock { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+
+/* Party chips that wrap onto more lines (challan and invoice forms). */
+.chips.wrap { flex-wrap: wrap; }
+.chips.wrap button { flex: 0 1 auto; padding: 8px 12px; }

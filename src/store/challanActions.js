@@ -1,7 +1,12 @@
 // Delivery challans (salary/jacquard/challans): the few details the supervisor types from each
 // handwritten challan sent for job work, and its photo in Google Drive. Nothing about money.
-// { no, date, party, sarees, email, by, at, photo: { state, id, size, email, at }, editedBy, editedAt }
-import { NOW } from './now.js';
+// { no, date, party, sarees, email, by, at, photo: { state, id, size, email, at }, editedBy, editedAt,
+//   invoice: { id, no, date } }
+// Invoices (salary/jacquard/invoices, the Invoices tick): the bill the accountant makes in Vyapar,
+// given to every challan on it. { no, date, party, vyapar (its total in rupees, or null), by, at }
+// Party prices (salary/jacquard/billing/prices, set by the master only):
+// { gst, parties: { key: { name, prices: [{ from, price }] } } }
+import { NOW, DEL } from './now.js';
 
 export function makeChallanStore(backend) {
   const S = (...r) => ['salary', 'jacquard', ...r];
@@ -42,5 +47,65 @@ export function makeChallanStore(backend) {
     photoKept(id, { id: fileId, size }, email) {
       return backend.commit([{ path: S('challans', id), mode: 'update', data: { photo: { state: 'kept', id: fileId, size: size || 0, email, at: NOW } } }]);
     },
+
+    // ---- Invoices: one bill, many challans; all of it is saved together or not at all ----
+
+    // Returns the new invoice's id at once and done, when Firebase has it.
+    saveInvoice({ no, date, party, vyapar, challans, by }) {
+      const id = backend.newId();
+      const ref = { id, no, date };
+      const writes = [{ path: S('invoices', id), mode: 'create', data: { no, date, party, vyapar: vyapar == null ? null : vyapar, by, at: NOW } }];
+      for (const c of challans) writes.push({ path: S('challans', c.id), mode: 'update', data: { invoice: ref } });
+      writes.push(log({ action: 'invoice-add', no, date, party, challans: nos(challans), sarees: sarees(challans), by }));
+      return { id, done: backend.commit(writes) };
+    },
+
+    // A new no. or date goes on every challan of the invoice too.
+    editInvoice(invoice, { no, date, vyapar }, challans, by) {
+      const writes = [{ path: S('invoices', invoice.id), mode: 'update', data: { no, date, vyapar: vyapar == null ? null : vyapar, editedBy: by, editedAt: NOW } }];
+      if (no !== invoice.no || date !== invoice.date) {
+        for (const c of challans) writes.push({ path: S('challans', c.id), mode: 'update', data: { invoice: { id: invoice.id, no, date } } });
+      }
+      writes.push(log({ action: 'invoice-edit', no, date, party: invoice.party, vyapar: vyapar == null ? null : vyapar, by }));
+      return backend.commit(writes);
+    },
+
+    addToInvoice(invoice, challans, by) {
+      const writes = [{ path: S('invoices', invoice.id), mode: 'update', data: { editedBy: by, editedAt: NOW } }];
+      for (const c of challans) writes.push({ path: S('challans', c.id), mode: 'update', data: { invoice: { id: invoice.id, no: invoice.no, date: invoice.date } } });
+      writes.push(log({ action: 'invoice-more', no: invoice.no, party: invoice.party, challans: nos(challans), by }));
+      return backend.commit(writes);
+    },
+
+    // Taking the last challan off an invoice deletes the invoice.
+    removeFromInvoice(invoice, challan, left, by) {
+      const writes = [{ path: S('challans', challan.id), mode: 'update', data: { invoice: DEL } }];
+      if (left > 0) {
+        writes.push({ path: S('invoices', invoice.id), mode: 'update', data: { editedBy: by, editedAt: NOW } });
+        writes.push(log({ action: 'invoice-less', no: invoice.no, party: invoice.party, challans: challan.no, by }));
+      } else {
+        writes.push({ path: S('invoices', invoice.id), mode: 'delete' });
+        writes.push(log({ action: 'invoice-delete', no: invoice.no, party: invoice.party, challans: challan.no, by }));
+      }
+      return backend.commit(writes);
+    },
+
+    deleteInvoice(invoice, challans, by) {
+      const writes = [{ path: S('invoices', invoice.id), mode: 'delete' }];
+      for (const c of challans) writes.push({ path: S('challans', c.id), mode: 'update', data: { invoice: DEL } });
+      writes.push(log({ action: 'invoice-delete', no: invoice.no, party: invoice.party, challans: nos(challans), by }));
+      return backend.commit(writes);
+    },
+
+    // The master only: the whole price list (with the GST %) and a line for the history.
+    savePrices({ gst, parties }, change, by) {
+      return backend.commit([
+        { path: S('billing', 'prices'), mode: 'set', data: { gst: Number(gst) || 0, parties: parties || {}, by, at: NOW } },
+        log({ action: 'prices', change, by }),
+      ]);
+    },
   };
 }
+
+const nos = (challans) => challans.map((c) => c.no).join(', ');
+const sarees = (challans) => challans.reduce((n, c) => n + (Number(c.sarees) || 0), 0);

@@ -9,9 +9,10 @@ rules_version = '2';
 //   Areas: cash_jacquard, cash_viscose (Cashbook); bank_jacquard, bank_viscose (Bank tab);
 //   sal_sheet (daily sheet, Production link); sal_staff (workers, machines, machine groups);
 //   sal_beam (beam passing, beam card photos, checking Beam finished reports); sal_challan
-//   (delivery challans for job work and their photos); sal_pay (salaries, PINs, design rates,
-//   passing charges, pay, upad); pnl (P&L and loans: seeing it also reads the jacquard cashbook,
-//   passbook and salaries it is worked out from).
+//   (delivery challans for job work and their photos); sal_bill (invoices on the challans, with
+//   the party prices and amounts: seeing it also reads the challans; only the master sets prices);
+//   sal_pay (salaries, PINs, design rates, passing charges, pay, upad); pnl (P&L and loans: seeing
+//   it also reads the jacquard cashbook, passbook and salaries it is worked out from).
 // - A login whose rights the master hasn't saved yet keeps what it had before the logins page: the
 //   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
 //   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, beams
@@ -201,7 +202,7 @@ service cloud.firestore {
     // ---- Salary, Production, Job card and P&L (salary/jacquard) ----
     function salSee() {
       return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_beam', 'see') || can('sal_challan', 'see')
-        || can('sal_pay', 'see');
+        || can('sal_bill', 'see') || can('sal_pay', 'see');
     }
     function salChange() {
       return canChange('sal_sheet') || canChange('sal_staff') || canChange('sal_pay');
@@ -243,12 +244,42 @@ service cloud.firestore {
     }
     // A delivery challan for job work: the few details typed from the handwritten challan.
     function validChallan(d) {
-      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt'])
+      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt', 'invoice'])
         && d.no is string && d.no.size() > 0 && d.no.size() <= 20
         && d.date is string && d.date.size() == 10
         && d.party is string && d.party.size() > 0 && d.party.size() <= 60
         && d.sarees is int && d.sarees > 0 && d.sarees <= 100000
         && d.email is string && d.by is string;
+    }
+    // Invoices on the challans (the Invoices tick). Each challan on an invoice carries its id, no. and
+    // date; the invoice it names must be there once the save is done.
+    function invoicePath(id) {
+      return /databases/$(database)/documents/salary/jacquard/invoices/$(id);
+    }
+    function validInvoiceRef(v) {
+      return v is map && v.keys().hasOnly(['id', 'no', 'date'])
+        && v.id is string && v.id.size() > 0 && v.id.size() <= 40
+        && v.no is string && v.no.size() > 0 && v.no.size() <= 30
+        && v.date is string && v.date.size() == 10
+        && existsAfter(invoicePath(v.id));
+    }
+    // Putting a challan on an invoice needs Add; moving it to a new no. or date, Edit; taking it off,
+    // Edit or Delete. Nothing else on the challan changes with it.
+    function invoiceChangeOk() {
+      let before = resource.data.get('invoice', null);
+      let after = request.resource.data.get('invoice', null);
+      return onlyChanged(['invoice'])
+        && ((before == null && after != null && can('sal_bill', 'add') && validInvoiceRef(after))
+          || (before != null && after != null && can('sal_bill', 'edit') && validInvoiceRef(after))
+          || (before != null && after == null && (can('sal_bill', 'edit') || can('sal_bill', 'delete'))));
+    }
+    function validInvoice(d) {
+      return d.keys().hasOnly(['no', 'date', 'party', 'vyapar', 'by', 'at', 'editedBy', 'editedAt'])
+        && d.no is string && d.no.size() > 0 && d.no.size() <= 30
+        && d.date is string && d.date.size() == 10
+        && d.party is string && d.party.size() > 0 && d.party.size() <= 60
+        && (d.get('vyapar', null) == null || (d.vyapar is number && d.vyapar > 0))
+        && d.by is string;
     }
     match /salary/{unit} {
       allow read: if unit == 'jacquard' && (salSee() || pnlSee());
@@ -295,7 +326,8 @@ service cloud.firestore {
       }
       match /log/{item} {
         allow read: if can('sal_pay', 'see') || pnlSee();
-        allow create: if (salChange() || canChange('sal_beam') || canChange('sal_challan') || canChange('pnl'))
+        allow create: if (salChange() || canChange('sal_beam') || canChange('sal_challan') || canChange('sal_bill')
+            || canChange('pnl'))
           && request.resource.data.at == request.time;
         allow update, delete: if false;
       }
@@ -357,16 +389,37 @@ service cloud.firestore {
       }
       // Delivery challans (job work), each with a photo of the handwritten challan in Google Drive:
       // added by the login itself at the server's time; whoever added one can add its photo;
-      // changing anything else needs Edit (who added it, and when, never change).
+      // changing anything else needs Edit (who added it, and when, never change). A challan on an
+      // invoice is locked: it can't be changed or deleted until it is taken off the invoice.
       match /challans/{id} {
-        allow read: if can('sal_challan', 'see');
+        allow read: if can('sal_challan', 'see') || can('sal_bill', 'see');
         allow create: if can('sal_challan', 'add') && validChallan(request.resource.data)
-          && !request.resource.data.keys().hasAny(['photo', 'editedBy', 'editedAt'])
+          && !request.resource.data.keys().hasAny(['photo', 'editedBy', 'editedAt', 'invoice'])
           && request.resource.data.email == myEmail() && request.resource.data.at == request.time;
-        allow update: if (can('sal_challan', 'edit') && validChallan(request.resource.data)
-            && !changed().hasAny(['email', 'by', 'at']))
-          || (can('sal_challan', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
-        allow delete: if can('sal_challan', 'delete');
+        allow update: if (can('sal_challan', 'edit') && resource.data.get('invoice', null) == null
+            && validChallan(request.resource.data) && !changed().hasAny(['email', 'by', 'at', 'invoice']))
+          || ((can('sal_challan', 'edit') || (can('sal_challan', 'add') && resource.data.email == myEmail()))
+            && onlyChanged(['photo']))
+          || invoiceChangeOk();
+        allow delete: if can('sal_challan', 'delete') && resource.data.get('invoice', null) == null;
+      }
+      // Invoices: who made it, and when, never change. Only logins with the Invoices tick read them.
+      match /invoices/{id} {
+        allow read: if can('sal_bill', 'see');
+        allow create: if can('sal_bill', 'add') && validInvoice(request.resource.data)
+          && !request.resource.data.keys().hasAny(['editedBy', 'editedAt']) && request.resource.data.at == request.time;
+        allow update: if can('sal_bill', 'edit') && validInvoice(request.resource.data)
+          && !changed().hasAny(['by', 'at', 'party']);
+        allow delete: if can('sal_bill', 'delete');
+      }
+      // The party prices (a price per saree for each party, from a date) and the GST %: the master
+      // sets them; logins with the Invoices tick read them.
+      match /billing/{doc} {
+        allow read: if can('sal_bill', 'see');
+        allow write: if isMe() && doc == 'prices'
+          && request.resource.data.keys().hasOnly(['gst', 'parties', 'by', 'at'])
+          && request.resource.data.gst is number && request.resource.data.gst >= 0 && request.resource.data.gst <= 50
+          && request.resource.data.parties is map;
       }
     }
   }

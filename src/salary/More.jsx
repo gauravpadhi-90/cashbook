@@ -6,6 +6,7 @@ import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { shortDate, stampIST } from '../lib/dates.js';
 import { Sheet, NamePicker, run, errorText } from '../app/ui.jsx';
+import { PartyPricesSheet } from './Invoices.jsx';
 
 function WorkerForm({ ctx, worker, onClose }) {
   const { data, toast, name } = ctx;
@@ -666,13 +667,14 @@ export function MoreView({ ctx }) {
         {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>}
       </div>
 
-      {!production && (seesStaff || ctx.can('pnl') || access.master) && (
+      {!production && (seesStaff || ctx.can('pnl') || ctx.can('sal_bill') || access.master) && (
         <div class="card">
           {seesStaff && <button class="linkrow" onClick={() => setSheet('workers')}>👷 {ctx.can('sal_pay') ? 'Workers and PINs' : 'Workers'} <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines, their designs and beams <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Passing charges <span>›</span></button>}
+          {(access.master || ctx.can('sal_bill')) && <button class="linkrow" onClick={() => setSheet('prices')}>🏷️ Party prices (challan invoices) <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
           {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}
         </div>
@@ -698,6 +700,7 @@ export function MoreView({ ctx }) {
       {sheet === 'beamq' && <BeamQualitiesSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'charges' && <PassingChargesSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'history' && <HistorySheet onClose={() => setSheet('')} />}
+      {sheet === 'prices' && <PartyPricesSheet ctx={ctx} onClose={() => setSheet('')} />}
     </div>
   );
 }
