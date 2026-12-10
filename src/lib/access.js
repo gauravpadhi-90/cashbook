@@ -15,6 +15,7 @@ export const AREAS = [
   { id: 'sal_sheet', name: 'Salary · daily sheet', short: 'Daily sheet', what: 'Meters, attendance, meter reading, machine designs; the Production link' },
   { id: 'sal_staff', name: 'Salary · workers & machines', short: 'Workers & machines', what: 'Workers, machines, machine groups: no money' },
   { id: 'sal_beam', name: 'Salary · beams', short: 'Beams', what: 'Beam passing, card photos, checking Beam finished reports: no money' },
+  { id: 'sal_challan', name: 'Salary · challans', short: 'Challans', what: 'Delivery challans for job work, with their photos: no money' },
   { id: 'sal_pay', name: 'Salary · pay', short: 'Salary pay', what: 'Salaries, PINs, design rates, passing charges, pay, upad' },
   { id: 'pnl', name: 'P&L & loans', short: 'P&L', what: 'P&L, loans, links, the P&L setup. Seeing it also reads the jacquard cashbook, passbook and salaries it is worked out from' },
 ];
@@ -35,8 +36,9 @@ export function tidyAreas(areas) {
 
 export const EVERYTHING = Object.fromEntries(AREA_IDS.map((id) => [id, [...RIGHTS]]));
 // What a supervisor could do before logins had ticks: the daily sheet, and see the workers and machines.
-// Beams came later; supervisors pass beams and check Beam finished reports too.
-export const SUPERVISOR = { sal_sheet: [...RIGHTS], sal_staff: ['see'], sal_beam: [...RIGHTS] };
+// Beams and challans came later; supervisors pass beams, check Beam finished reports and enter the
+// delivery challans too.
+export const SUPERVISOR = { sal_sheet: [...RIGHTS], sal_staff: ['see'], sal_beam: [...RIGHTS], sal_challan: [...RIGHTS] };
 
 export const PRESETS = [
   { id: 'all', name: 'Everything', areas: EVERYTHING },

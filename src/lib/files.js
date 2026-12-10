@@ -1,9 +1,9 @@
-// Files kept in the other Gmail's Google Drive (beam card photos, bank statements), through the
+// Files kept in the other Gmail's Google Drive (beam card and challan photos, bank statements), through the
 // small Google script set up in P&L › Setup › Google Drive (drive-script/Code.gs). Every call
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 3;
+export const SCRIPT_VERSION = 4;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -86,6 +86,7 @@ export function fileErrorText(e) {
   if (code === 'script-missing') return 'The Google Drive link is wrong. Paste it again in P&L › Setup › Google Drive.';
   if (code === 'script-not-web-app') return 'The script is not shared as a web app for Anyone. Deploy it again.';
   if (code === 'unknown-action') return 'The Google script is old. Copy it again from P&L › Setup › Google Drive.';
+  if (code === 'bad-path') return 'The Google script is older than the app. The master taps Update the script in P&L › Setup.';
   if (code === 'no-phone') return 'Turn on notifications on this phone first.';
   if (code === 'not-master') return 'Only your own (master) login can do this.';
   if (code === 'not-ready') return "The app and its website don't match yet. Close and reopen the app, or try again in a few minutes.";

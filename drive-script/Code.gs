@@ -1,4 +1,4 @@
-// Tashi files: keeps the apps' files (beam card photos, bank statements) in this Gmail's Google
+// Tashi files: keeps the apps' files (beam card photos, challan photos, bank statements) in this Gmail's Google
 // Drive, in a folder called "Tashi files", and sends the Production app's phone notifications.
 // Paste it from the app (P&L › Setup › Google Drive › Copy script); don't change it by hand.
 //
@@ -12,7 +12,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 3;
+var VERSION = 4;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -32,6 +32,7 @@ var EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,2
 // The records a file can belong to.
 var PATHS = {
   beam: /^salary\/jacquard\/beams\/[A-Za-z0-9]{8,40}$/,
+  challan: /^salary\/jacquard\/challans\/[A-Za-z0-9]{8,40}$/,
   bank: /^bank\/(jacquard|viscose|personal)\/uploads\/[A-Za-z0-9_-]{8,60}$/,
 };
 
@@ -128,9 +129,10 @@ function checkPath(kind, path) {
   if (!re || !re.test(String(path || ''))) throw new Error('bad-path');
 }
 
-// A beam keeps its card photo in "photo", a bank upload its statement file in "drive".
+// A beam keeps its card photo in "photo", a delivery challan its challan photo in "photo", a bank
+// upload its statement file in "drive".
 function fileRef(doc, kind) {
-  return (doc && (kind === 'beam' ? doc.photo : doc.drive)) || {};
+  return (doc && (kind === 'beam' || kind === 'challan' ? doc.photo : doc.drive)) || {};
 }
 
 // ---- Files ----

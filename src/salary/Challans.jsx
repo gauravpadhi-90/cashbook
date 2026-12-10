@@ -1,0 +1,354 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { challanStore, files } from './store.js';
+import {
+  nextChallanNo, sameNo, sameParty, partyNames, monthChallans, checkChallan, photoFolders, photoName,
+} from '../lib/challans.js';
+import { fmtInt } from '../lib/beams.js';
+import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
+import { shrinkPhoto } from '../lib/photo.js';
+import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js';
+import { fileErrorText } from '../lib/files.js';
+import { NOT_ALLOWED } from '../lib/access.js';
+import { Sheet, Menu, MenuItem, PhotoViewer, run, errorText } from '../app/ui.jsx';
+
+// The Challan tab (Production and Salary apps, the Challans tick): delivery challans for job work.
+// The challan stays handwritten; the supervisor types its challan no., date, party name and total
+// sarees, and takes a photo of it (kept in Google Drive). Each month's challans with the sarees sent
+// to each party. Nothing about money.
+
+const CHALLAN_PATH = (id) => ['salary', 'jacquard', 'challans', id];
+const plural = (n, one, many) => fmtInt(n) + ' ' + (n === 1 ? one : many);
+
+// ---- Photos waiting on this phone, sent to Google Drive when it can ----
+
+let flushing = null;
+export function flushChallanPhotos(ctx) {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    const list = (await waitAll()).filter((x) => x.kind === 'challan');
+    let sent = 0;
+    let error = null;
+    for (const it of list) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        error = { code: 'offline' };
+        break;
+      }
+      try {
+        await challanStore.photoSending(it.challanId, ctx.access.email);
+        const r = await files.put(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(it.challanId), folders: it.folders, name: it.name, mime: it.mime, blob: it.blob });
+        await challanStore.photoKept(it.challanId, r, ctx.access.email);
+        if (it.oldId) files.bin(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(it.challanId), id: it.oldId }).catch(() => {});
+        await waitRemove(it.key);
+        sent += 1;
+      } catch (e) {
+        const code = String((e && (e.code || e.message)) || '');
+        // The challan was deleted, or this login may not change it: the photo can never go.
+        if (code === 'not-found' || code.includes('permission')) await waitRemove(it.key);
+        error = e;
+        if (['no-drive', 'offline', 'login-expired', 'script-missing', 'script-not-web-app', 'bad-path'].includes(code)) break;
+      }
+    }
+    return { sent, error };
+  })().finally(() => {
+    flushing = null;
+  });
+  return flushing;
+}
+
+function useWaiting() {
+  const [ids, setIds] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const read = () => waitAll().then((l) => alive && setIds(l.filter((x) => x.kind === 'challan').map((x) => x.challanId)));
+    read();
+    const off = onWaitingChange(read);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return ids;
+}
+
+async function queuePhoto({ id, challan, blob, oldId }) {
+  await waitAdd({
+    key: 'challan:' + id,
+    kind: 'challan',
+    challanId: id,
+    folders: photoFolders(challan),
+    name: photoName(challan),
+    mime: 'image/jpeg',
+    blob,
+    oldId: oldId || '',
+    at: Date.now(),
+  });
+}
+
+function afterSave(ctx, done, okText) {
+  done
+    .then(() => flushChallanPhotos(ctx))
+    .then((r) => ctx.toast(r && r.error ? okText + ' The photo waits on this phone: ' + fileErrorText(r.error) : okText))
+    .catch((e) => ctx.toast(errorText(e)));
+}
+
+// ---- A new challan, or changing one ----
+
+function ChallanForm({ ctx, challan, onClose }) {
+  const { data, today, toast, name } = ctx;
+  const list = data.challans;
+  const editing = !!challan;
+  const [no, setNo] = useState(() => (editing ? challan.no : nextChallanNo(list)));
+  const [date, setDate] = useState(editing ? challan.date : today);
+  const [party, setParty] = useState(editing ? challan.party : '');
+  const [sarees, setSarees] = useState(editing ? String(challan.sarees) : '');
+  const [photo, setPhoto] = useState({ blob: null, url: '' });
+  const [busy, setBusy] = useState(false);
+  const parties = useMemo(() => partyNames(list), [list]);
+  const dup = sameNo(list, no, editing ? challan.id : '');
+  useEffect(() => () => photo.url && URL.revokeObjectURL(photo.url), [photo.url]);
+
+  async function pick(file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      setPhoto({ blob, url: URL.createObjectURL(blob) });
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+
+  async function save() {
+    const chk = checkChallan({ no, date, party, sarees, today });
+    if (chk.error) return toast(chk.error);
+    const d = chk.data;
+    if (editing) {
+      if (!ctx.can('sal_challan', 'edit')) return toast(NOT_ALLOWED.edit);
+      run(challanStore.editChallan(challan, d, name), toast, 'Challan ' + d.no + ' saved.');
+      onClose();
+      return;
+    }
+    if (!ctx.can('sal_challan', 'add')) return toast(NOT_ALLOWED.add);
+    setBusy(true);
+    try {
+      const { id, done } = challanStore.addChallan({ ...d, email: ctx.access.email, by: name });
+      if (photo.blob) await queuePhoto({ id, challan: d, blob: photo.blob });
+      onClose();
+      afterSave(ctx, done, 'Challan ' + d.no + ' saved: ' + plural(d.sarees, 'saree', 'sarees') + ' to ' + d.party + '.');
+    } catch (e) {
+      setBusy(false);
+      toast(errorText(e));
+    }
+  }
+
+  const label = editing ? 'Save' : dup ? 'Save anyway' : photo.blob ? 'Save challan' : 'Save without photo';
+  return (
+    <Sheet title={editing ? 'Change challan ' + challan.no : 'New challan'} onClose={onClose}>
+      <label class="f">Challan no.
+        <input value={no} inputMode={/^\d*$/.test(no) ? 'numeric' : 'text'} onInput={(e) => setNo(e.target.value)} />
+      </label>
+      {dup && <div class="warn small">No. {dup.no} is already entered: {shortDate(dup.date)}, {dup.party}, {plural(Number(dup.sarees) || 0, 'saree', 'sarees')}.</div>}
+      <label class="f">Date
+        <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
+      </label>
+      <label class="f">Party name
+        <input value={party} placeholder={parties.length ? 'Tap one below, or type a new one' : 'The process house'} onInput={(e) => setParty(e.target.value)} />
+      </label>
+      {parties.length > 0 && (
+        <div class="chips" style="margin:-4px 0 12px">
+          {parties.slice(0, 8).map((p) => (
+            <button key={p} class={sameParty(party, p) ? 'on' : ''} onClick={() => setParty(p)}>{p}</button>
+          ))}
+        </div>
+      )}
+      <label class="f">Total sarees
+        <input type="number" inputMode="numeric" min="1" step="1" value={sarees} onInput={(e) => setSarees(e.target.value)} />
+      </label>
+      {!editing && (
+        <div class="photo-row">
+          {photo.url && <img class="thumb" src={photo.url} alt="Challan photo" />}
+          <label class="btn alt small" style="flex:1;text-align:center">
+            📷 {photo.blob ? 'Take again' : 'Photo of the challan'}
+            <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(e.target.files && e.target.files[0])} />
+          </label>
+        </div>
+      )}
+      <button class="btn" style="margin-top:12px" disabled={busy} onClick={save}>{label}</button>
+    </Sheet>
+  );
+}
+
+// ---- One challan: details, photo, change, delete ----
+
+function ChallanDetail({ ctx, id, waiting, onEdit, onClose }) {
+  const { data, toast, name } = ctx;
+  const c = data.challans.find((x) => x.id === id);
+  const canEdit = ctx.can('sal_challan', 'edit');
+  const mine = c && c.email === ctx.access.email && ctx.can('sal_challan', 'add');
+  const [armed, setArmed] = useState(false);
+  const [view, setView] = useState('');
+  const [opening, setOpening] = useState(false);
+  useEffect(() => () => view && URL.revokeObjectURL(view), [view]);
+  if (!c) return null;
+  const photo = c.photo || {};
+  const isWaiting = waiting.includes(c.id);
+
+  async function openPhoto() {
+    setOpening(true);
+    try {
+      const f = await files.open(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(c.id), id: photo.id });
+      setView(URL.createObjectURL(f.blob));
+    } catch (e) {
+      toast(fileErrorText(e));
+    }
+    setOpening(false);
+  }
+  async function newPhoto(file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      await queuePhoto({ id: c.id, challan: c, blob, oldId: photo.state === 'kept' ? photo.id : '' });
+      afterSave(ctx, Promise.resolve(), 'Photo saved.');
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+  function remove() {
+    if (!ctx.can('sal_challan', 'delete')) return toast(NOT_ALLOWED.delete);
+    if (!armed) return setArmed(true);
+    const fileId = photo.state === 'kept' ? photo.id : '';
+    challanStore
+      .deleteChallan(c, name)
+      .then(() => {
+        toast('Challan ' + c.no + ' deleted.');
+        if (fileId) files.bin(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(c.id), id: fileId }).catch(() => {});
+      })
+      .catch((e) => toast(errorText(e)));
+    waitRemove('challan:' + c.id).catch(() => {});
+    onClose();
+  }
+
+  return (
+    <Sheet title={'Challan ' + c.no} onClose={onClose}>
+      <div class="card">
+        <div class="pl"><span>Challan no.</span><b>{c.no}</b></div>
+        <div class="pl"><span>Date</span><b>{shortDate(c.date)}</b></div>
+        <div class="pl"><span>Party</span><b>{c.party}</b></div>
+        <div class="pl"><span>Total sarees</span><b>{fmtInt(c.sarees)}</b></div>
+        <div class="small muted" style="margin-top:6px">
+          Saved by {c.by}{c.at ? ' · ' + shortDate(dateOfMs(c.at)) + ', ' + timeIST(c.at) : ''}{c.editedBy ? ' · changed by ' + c.editedBy : ''}
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="h3">Challan photo</h3>
+        {photo.state === 'kept' && !isWaiting && <button class="btn alt" disabled={opening} onClick={openPhoto}>{opening ? 'Opening…' : '📷 Open the photo'}</button>}
+        {isWaiting && <p class="small">⏳ The photo is waiting on this phone and goes to Google Drive when it can.</p>}
+        {!isWaiting && photo.state === 'sending' && <p class="small muted">The photo is on its way from another phone.</p>}
+        {!isWaiting && !photo.state && <p class="small muted">No photo yet.</p>}
+        {(canEdit || mine) && (
+          <label class="btn alt small" style="display:block;text-align:center;margin-top:8px">
+            📷 {photo.state || isWaiting ? 'Take a new photo' : 'Add the photo'}
+            <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => newPhoto(e.target.files && e.target.files[0])} />
+          </label>
+        )}
+      </div>
+
+      {canEdit && <button class="btn alt small" onClick={() => onEdit(c)}>Change details</button>}
+      {ctx.can('sal_challan', 'delete') && (
+        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed ? 'Tap again to delete this challan' : 'Delete this challan'}</button>
+      )}
+      {view && <PhotoViewer src={view} onClose={() => setView('')} />}
+    </Sheet>
+  );
+}
+
+// ---- The tab ----
+
+export function ChallanView({ ctx }) {
+  const { data, today, toast } = ctx;
+  const canAdd = ctx.can('sal_challan', 'add');
+  const [month, setMonth] = useState(monthKey(today));
+  const [form, setForm] = useState(null);
+  const [detail, setDetail] = useState('');
+  const [openId, setOpenId] = useState('');
+  const waiting = useWaiting();
+  const m = useMemo(() => monthChallans(data.challans, month), [data.challans, month]);
+
+  useEffect(() => {
+    if (waiting.length && (ctx.drive || files.trial)) flushChallanPhotos(ctx);
+  }, [ctx.drive, waiting.length]);
+
+  function sendNow() {
+    flushChallanPhotos(ctx).then((r) => toast(r.error ? fileErrorText(r.error) : r.sent ? 'Sent ' + plural(r.sent, 'photo', 'photos') + '.' : 'Nothing to send.'));
+  }
+
+  return (
+    <div class="page">
+      <div class="menubar">
+        <div class="menu-date" style="flex:1">Delivery challans</div>
+        {waiting.length > 0 && (
+          <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
+            <MenuItem onSelect={sendNow}>⏳ Send the {plural(waiting.length, 'waiting photo', 'waiting photos')}</MenuItem>
+          </Menu>
+        )}
+      </div>
+
+      {ctx.challansRefused && (
+        <div class="warn">Firebase refused the challans: its safety rules are older than the app. The master taps Update safety rules in P&L › Setup.</div>
+      )}
+      {canAdd && !ctx.challansRefused && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New challan</button>}
+
+      {waiting.length > 0 && (
+        <div class="card small">⏳ {waiting.length === 1 ? '1 challan photo is' : waiting.length + ' challan photos are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
+      )}
+
+      <div class="menubar">
+        <button class="menu-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
+        <div class="menu-date">Challans · {monthLabel(month)}</div>
+        <button class="menu-btn" disabled={month >= monthKey(today)} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
+      </div>
+      <div class="card">
+        {!m.count && <div class="empty">No challans in {monthLabel(month)}.</div>}
+        {m.count > 0 && (
+          <>
+            <div class="pl"><span>{plural(m.count, 'challan', 'challans')}</span><b>{plural(m.total, 'saree', 'sarees')}</b></div>
+            {m.parties.map((p) => (
+              <div class="pl small" key={p.party}><span>{p.party} · {plural(p.count, 'challan', 'challans')}</span><b>{fmtInt(p.sarees)}</b></div>
+            ))}
+          </>
+        )}
+      </div>
+      {m.count > 0 && (
+        <div class="card">
+          {m.items.map((c) => {
+            const kept = c.photo && c.photo.state === 'kept';
+            const wait = waiting.includes(c.id);
+            return (
+              <button class="entry" key={c.id} onClick={() => setDetail(c.id)}>
+                <div class="grow">
+                  <div class="cat">No. {c.no} · {c.party}</div>
+                  <div class="meta">{shortDate(c.date)} · {plural(Number(c.sarees) || 0, 'saree', 'sarees')}{!kept && !wait && !(c.photo && c.photo.state) ? ' · no photo' : ''}</div>
+                </div>
+                <span>{wait ? '⏳' : kept ? '📷' : ''}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {form && <ChallanForm ctx={ctx} challan={form.challan || null} onClose={() => setForm(null)} />}
+      {detail && (
+        <ChallanDetail
+          ctx={ctx}
+          id={detail}
+          waiting={waiting}
+          onEdit={(c) => {
+            setDetail('');
+            setForm({ challan: c });
+          }}
+          onClose={() => setDetail('')}
+        />
+      )}
+    </div>
+  );
+}

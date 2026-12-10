@@ -8,13 +8,14 @@ rules_version = '2';
 //   edit, delete. They are kept in access/{email}; these rules read them on every request.
 //   Areas: cash_jacquard, cash_viscose (Cashbook); bank_jacquard, bank_viscose (Bank tab);
 //   sal_sheet (daily sheet, Production link); sal_staff (workers, machines, machine groups);
-//   sal_beam (beam passing, beam card photos, checking Beam finished reports); sal_pay (salaries,
-//   PINs, design rates, passing charges, pay, upad); pnl (P&L and loans: seeing it also reads the
-//   jacquard cashbook, passbook and salaries it is worked out from).
+//   sal_beam (beam passing, beam card photos, checking Beam finished reports); sal_challan
+//   (delivery challans for job work and their photos); sal_pay (salaries, PINs, design rates,
+//   passing charges, pay, upad); pnl (P&L and loans: seeing it also reads the jacquard cashbook,
+//   passbook and salaries it is worked out from).
 // - A login whose rights the master hasn't saved yet keeps what it had before the logins page: the
 //   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
-//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet and
-//   beams, and they see the workers and machines.
+//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, beams
+//   and challans, and they see the workers and machines.
 // Also: entries are never wiped, only moved to the bin; a day's cash count only on that India date,
 // locked afterwards (only the reason for a difference can be added); the opening cash and start date
 // are set once and never changed; change histories only grow; bill photos stay small; job cards
@@ -47,7 +48,7 @@ service cloud.firestore {
     function oldRights(area) {
       return isShared()
         ? ['see', 'add', 'edit', 'delete']
-        : ((area == 'sal_sheet' || area == 'sal_beam') && oldSupervisor()
+        : ((area == 'sal_sheet' || area == 'sal_beam' || area == 'sal_challan') && oldSupervisor()
           ? ['see', 'add', 'edit', 'delete']
           : (area == 'sal_staff' && oldSupervisor() ? ['see'] : []));
     }
@@ -199,7 +200,8 @@ service cloud.firestore {
 
     // ---- Salary, Production, Job card and P&L (salary/jacquard) ----
     function salSee() {
-      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_beam', 'see') || can('sal_pay', 'see');
+      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_beam', 'see') || can('sal_challan', 'see')
+        || can('sal_pay', 'see');
     }
     function salChange() {
       return canChange('sal_sheet') || canChange('sal_staff') || canChange('sal_pay');
@@ -238,6 +240,15 @@ service cloud.firestore {
         && d.slots is list && d.slots.size() >= 1 && d.slots.size() <= 9
         && d.state == 'new' && d.at == request.time
         && exists(cardPath(d.card)) && get(cardPath(d.card)).data.get('name', '') == d.worker;
+    }
+    // A delivery challan for job work: the few details typed from the handwritten challan.
+    function validChallan(d) {
+      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt'])
+        && d.no is string && d.no.size() > 0 && d.no.size() <= 20
+        && d.date is string && d.date.size() == 10
+        && d.party is string && d.party.size() > 0 && d.party.size() <= 60
+        && d.sarees is int && d.sarees > 0 && d.sarees <= 100000
+        && d.email is string && d.by is string;
     }
     match /salary/{unit} {
       allow read: if unit == 'jacquard' && (salSee() || pnlSee());
@@ -284,7 +295,8 @@ service cloud.firestore {
       }
       match /log/{item} {
         allow read: if can('sal_pay', 'see') || pnlSee();
-        allow create: if (salChange() || canChange('sal_beam') || canChange('pnl')) && request.resource.data.at == request.time;
+        allow create: if (salChange() || canChange('sal_beam') || canChange('sal_challan') || canChange('pnl'))
+          && request.resource.data.at == request.time;
         allow update, delete: if false;
       }
       match /workerPay/{id} {
@@ -342,6 +354,19 @@ service cloud.firestore {
           && onlyChanged(['state', 'checkedBy', 'checkedAt', 'beamIds'])
           && request.resource.data.state in ['yes', 'no'];
         allow delete: if false;
+      }
+      // Delivery challans (job work), each with a photo of the handwritten challan in Google Drive:
+      // added by the login itself at the server's time; whoever added one can add its photo;
+      // changing anything else needs Edit (who added it, and when, never change).
+      match /challans/{id} {
+        allow read: if can('sal_challan', 'see');
+        allow create: if can('sal_challan', 'add') && validChallan(request.resource.data)
+          && !request.resource.data.keys().hasAny(['photo', 'editedBy', 'editedAt'])
+          && request.resource.data.email == myEmail() && request.resource.data.at == request.time;
+        allow update: if (can('sal_challan', 'edit') && validChallan(request.resource.data)
+            && !changed().hasAny(['email', 'by', 'at']))
+          || (can('sal_challan', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
+        allow delete: if can('sal_challan', 'delete');
       }
     }
   }

@@ -320,6 +320,56 @@ test('Beam finished reports from job cards: no login, his own card and name; che
   await assertFails(deleteDoc(doc(s, 'salary/jacquard/beamReports/r1')));
 });
 
+test('challans: the Challans tick; the adder adds only his photo; nothing about money; old supervisors keep it', async () => {
+  const P = 'salary/jacquard/challans/';
+  const ch = (x = {}) => ({ no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 120, email: SUP, by: 'Supervisor', at: serverTimestamp(), ...x });
+  // A supervisor from before the ticks (listed on salary/jacquard) keeps challans.
+  const s = as(SUP);
+  await assertSucceeds(setDoc(doc(s, P + 'c1'), ch()));
+  await assertSucceeds(getDocs(collection(s, 'salary/jacquard/challans')));
+  await assertFails(setDoc(doc(s, P + 'c2'), ch({ email: 'other@test.app' }))); // as someone else
+  await assertFails(setDoc(doc(s, P + 'c3'), ch({ sarees: 0 })));
+  await assertFails(setDoc(doc(s, P + 'c4'), ch({ sarees: 12.5 })));
+  await assertFails(setDoc(doc(s, P + 'c5'), ch({ no: '' })));
+  await assertFails(setDoc(doc(s, P + 'c6'), ch({ rate: 50 }))); // nothing about money
+  await assertFails(setDoc(doc(s, P + 'c7'), ch({ photo: { state: 'kept', id: 'x' } })));
+  await assertFails(setDoc(doc(s, P + 'c8'), ch({ at: Timestamp.fromMillis(1000) }))); // the server's time only
+
+  // Add only: his challans and their photos, nothing else; the day sheet's names, never pay.
+  const adder = 'adder@test.app';
+  await give(adder, { sal_challan: ['see', 'add'] });
+  const a = as(adder);
+  await assertSucceeds(setDoc(doc(a, P + 'c9'), ch({ email: adder })));
+  await assertSucceeds(log(a, 'salary/jacquard'));
+  await assertSucceeds(updateDoc(doc(a, P + 'c9'), { photo: { state: 'sending', email: adder, at: serverTimestamp() } }));
+  await assertFails(updateDoc(doc(a, P + 'c9'), { sarees: 130 }));
+  await assertFails(updateDoc(doc(a, P + 'c1'), { photo: { state: 'sending', email: adder } })); // not his
+  await assertFails(deleteDoc(doc(a, P + 'c9')));
+  await assertSucceeds(getDoc(doc(a, 'salary/jacquard/workers/w1')));
+  await assertFails(getDoc(doc(a, 'salary/jacquard/workerPay/w1')));
+
+  // See only: reads, nothing else.
+  const see = 'see@test.app';
+  await give(see, { sal_challan: ['see'] });
+  await assertSucceeds(getDocs(collection(as(see), 'salary/jacquard/challans')));
+  await assertFails(setDoc(doc(as(see), P + 'c10'), ch({ email: see })));
+
+  // Edit changes the details, never who added it or when; Delete deletes.
+  const ed = 'editor@test.app';
+  await give(ed, { sal_challan: ['see', 'edit', 'delete'] });
+  const e = as(ed);
+  await assertSucceeds(updateDoc(doc(e, P + 'c1'), { sarees: 110, party: 'Moonlight Dyeing', editedBy: 'Office', editedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(e, P + 'c1'), { email: ed }));
+  await assertFails(updateDoc(doc(e, P + 'c1'), { sarees: -1 }));
+  await assertFails(updateDoc(doc(e, P + 'c1'), { amount: 5000 }));
+  await assertSucceeds(deleteDoc(doc(e, P + 'c1')));
+
+  // No Challans tick, or not signed in: nothing.
+  await give('other@test.app', { sal_sheet: ['see'] });
+  await assertFails(getDocs(collection(as('other@test.app'), 'salary/jacquard/challans')));
+  await assertFails(getDoc(doc(nobody(), P + 'c9')));
+});
+
 test('the Drive link: every login reads it, only the master sets it; statement files by the sender', async () => {
   await assertSucceeds(setDoc(doc(as(ME), 'settings/drive'), { url: 'https://script.google.com/macros/s/x/exec' }));
   await assertSucceeds(getDoc(doc(as(SUP), 'settings/drive')));

@@ -9,6 +9,7 @@ import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
 import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
 import { UpadView } from './Upad.jsx';
+import { ChallanView } from './Challans.jsx';
 import { MoreView } from './More.jsx';
 import { useAccess } from '../app/useAccess.js';
 
@@ -47,6 +48,7 @@ const TAB = {
   sheet: { id: 'sheet', icon: '📒', label: 'Sheet' },
   meter: { id: 'meter', icon: '⚡', label: 'Meter' },
   beams: { id: 'beams', icon: '🧵', label: 'Beams' },
+  challan: { id: 'challan', icon: '🚚', label: 'Challan' },
   pay: { id: 'pay', icon: '💰', label: 'Pay' },
   upad: { id: 'upad', icon: '💸', label: 'Upad' },
   more: { id: 'more', icon: '⚙️', label: 'More' },
@@ -73,6 +75,9 @@ function Main({ user, production }) {
   const beams = useCol('beams', on && (seesBeams || seesPay));
   const beamQualities = useCol('beamQualities', on);
   const beamReports = useCol('beamReports', on && seesBeams);
+  // Delivery challans: for logins with the Challans tick.
+  const seesChallans = access.can('sal_challan');
+  const challans = useCol('challans', on && seesChallans);
   const [drive, setDrive] = useState({ ready: false, data: null });
   useEffect(() => (on ? files.watchSettings(setDrive) : undefined), [on]);
   const driveUrl = (drive.data && drive.data.url) || '';
@@ -110,8 +115,9 @@ function Main({ user, production }) {
       beamQualities: byId(beamQualities.items),
       beamQualityList: beamQualities.items,
       beamReports: beamReports.items,
+      challans: challans.items,
     };
-  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports]);
+  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports, challans]);
 
   // Design names without rates, for the sheet. The owner reads the designs; the supervisor reads the
   // copy of their names kept in the salary settings (the owner's app keeps that copy up to date).
@@ -203,15 +209,16 @@ function Main({ user, production }) {
 
   const cols = [workers, machines, days, workerPay, designs, advances, pays];
   const beamCols = [beams, beamQualities, beamReports];
-  const ready = cols.concat(beamCols).every((c) => c.ready);
-  // Until the new safety rules are pasted the beams can't be read: the rest still works.
+  const ready = cols.concat(beamCols, [challans]).every((c) => c.ready);
+  // Until the new safety rules are pasted the beams (or the challans) can't be read: the rest still works.
   const err = cols.find((c) => c.error);
   const beamsRefused = beamCols.some((c) => c.error);
+  const challansRefused = !!challans.error;
   const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused };
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused };
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
-  const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
+  const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
   const current = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
 
   let body;
@@ -220,6 +227,7 @@ function Main({ user, production }) {
   else if (current === 'sheet') body = <SheetView key="sheet" ctx={ctx} />;
   else if (current === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
   else if (current === 'beams') body = <BeamsView ctx={ctx} />;
+  else if (current === 'challan') body = <ChallanView ctx={ctx} />;
   else if (current === 'pay') body = <PayView ctx={ctx} />;
   else if (current === 'upad') body = <UpadView ctx={ctx} />;
   else body = <MoreView ctx={ctx} />;

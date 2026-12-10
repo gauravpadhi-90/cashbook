@@ -445,6 +445,12 @@ export function describeSalaryLog(it) {
       return who + ' marked ' + it.name + ' ' + it.beams + ' as running again';
     case 'beam-rates':
       return who + ' set the passing charge: ' + (it.change || '');
+    case 'challan-add':
+      return who + ' added challan ' + it.no + ': ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees to ' + it.party + ' (' + it.date + ')';
+    case 'challan-edit':
+      return who + ' changed challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
+    case 'challan-delete':
+      return who + ' deleted challan ' + it.no + ' (' + it.party + ', ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees, ' + it.date + ')';
     case 'groups':
       return who + ' ' + (it.change || 'changed the machine groups');
     case 'master-set':

@@ -39,6 +39,7 @@ function world(source) {
     if (path === 'settings/drive') return !!email;
     if (path.startsWith('salary/jacquard/beamReports/')) return true; // get by id: anyone
     if (path.startsWith('salary/jacquard/beams/') || path === 'salary/jacquard/beamReports') return ['sup@example.com', 'see@example.com'].includes(email);
+    if (path.startsWith('salary/jacquard/challans/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('bank/personal/')) return false;
     return false;
   };
@@ -264,6 +265,38 @@ test('keeping a beam card photo: only by the login that marked the beam sending'
   // Never a file it didn't make for that record.
   w.filesById.other = { getDescription: () => '', setTrashed() {} };
   assert.equal(w.post({ action: 'bin', token: SUP, kind: 'beam', path: BEAM, id: 'other' }).error, 'not-ours');
+});
+
+const CHALLAN = 'salary/jacquard/challans/chlnAAAA1111';
+
+test('keeping a challan photo: like a beam card photo, in Challans › month', () => {
+  const w = world();
+  const data = Buffer.from('challan jpeg').toString('base64');
+  const put = (token, extra = {}) => w.post({ action: 'put', token, kind: 'challan', path: CHALLAN, folders: ['Challans', '2026-12'], name: '2026-12-10 Challan 245 Sunrise Process.jpg', mime: 'image/jpeg', data, ...extra });
+  assert.equal(put(SUP).error, 'not-found'); // no challan yet
+  w.docs[CHALLAN] = { no: '245', party: 'Sunrise Process', sarees: 120, email: 'sup@example.com' };
+  assert.equal(put(SUP).error, 'not-allowed'); // not marked sending
+  w.docs[CHALLAN].photo = { state: 'sending', email: 'sup@example.com', at: new Date() };
+  assert.equal(put(SEE).error, 'not-allowed'); // a login that may only see it
+  assert.equal(put(NOBODY).error, 'not-allowed'); // Firebase refuses the read
+  assert.equal(put(SUP, { kind: 'beam' }).error, 'bad-path'); // a challan is not a beam
+  assert.equal(put(SUP, { path: 'salary/jacquard/challans/x' }).error, 'bad-path');
+  const r = put(SUP);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const file = w.filesById[r.id];
+  assert.equal(file.getDescription(), 'tashi:' + CHALLAN);
+  assert.equal(file.folder.name, '2026-12');
+  assert.equal(w.root.kids[0].kids[0].name, 'Challans');
+  w.docs[CHALLAN].photo = { state: 'kept', id: r.id, email: 'sup@example.com' };
+  const g = w.post({ action: 'get', token: SEE, kind: 'challan', path: CHALLAN, id: r.id });
+  assert.equal(Buffer.from(g.data, 'base64').toString(), 'challan jpeg');
+  assert.equal(w.post({ action: 'get', token: NOBODY, kind: 'challan', path: CHALLAN, id: r.id }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'bin', token: SUP, kind: 'challan', path: CHALLAN, id: r.id }).error, 'in-use');
+  delete w.docs[CHALLAN]; // the challan deleted: its photo goes to the bin
+  assert.equal(w.post({ action: 'bin', token: SUP, kind: 'challan', path: CHALLAN, id: r.id }).binned, true);
+  assert.equal(w.filesById[r.id].trashed, true);
+  // An old script (before version 4) doesn't know challans: the app says to update it.
+  assert.match(fileErrorText({ code: 'bad-path' }), /Update the script/);
 });
 
 test('phone notifications: register with the Beams tick, one notification per new report', () => {
