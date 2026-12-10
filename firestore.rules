@@ -242,13 +242,15 @@ service cloud.firestore {
         && d.state == 'new' && d.at == request.time
         && exists(cardPath(d.card)) && get(cardPath(d.card)).data.get('name', '') == d.worker;
     }
-    // A delivery challan for job work: the few details typed from the handwritten challan.
+    // A delivery challan for job work: the few details typed from the handwritten challan, its sarees
+    // by quality in lines (sarees is their total).
     function validChallan(d) {
-      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt', 'invoice'])
+      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'lines', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt', 'invoice'])
         && d.no is string && d.no.size() > 0 && d.no.size() <= 20
         && d.date is string && d.date.size() == 10
         && d.party is string && d.party.size() > 0 && d.party.size() <= 60
         && d.sarees is int && d.sarees > 0 && d.sarees <= 100000
+        && (d.get('lines', null) == null || (d.lines is list && d.lines.size() >= 1 && d.lines.size() <= 20))
         && d.email is string && d.by is string;
     }
     // Invoices on the challans (the Invoices tick). Each challan on an invoice carries its id, no. and

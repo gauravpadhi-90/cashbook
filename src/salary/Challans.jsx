@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { challanStore, files } from './store.js';
 import {
-  nextChallanNo, sameNo, sameParty, partyNames, monthChallans, checkChallan, photoFolders, photoName,
+  nextChallanNo, sameNo, sameParty, partyNames, monthChallans, checkChallan, photoFolders, photoName, tableLines, designChoices,
 } from '../lib/challans.js';
 import { fmtInt } from '../lib/beams.js';
 import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
@@ -103,7 +103,11 @@ function ChallanForm({ ctx, challan, onClose }) {
   const [no, setNo] = useState(() => (editing ? challan.no : nextChallanNo(list)));
   const [date, setDate] = useState(editing ? challan.date : today);
   const [party, setParty] = useState(editing ? challan.party : '');
-  const [sarees, setSarees] = useState(editing ? String(challan.sarees) : '');
+  const blank = () => ({ design: '', name: '', sarees: '' });
+  const [lines, setLines] = useState(() => (editing && challan.lines && challan.lines.length ? challan.lines.map((l) => ({ ...l, sarees: String(l.sarees) })) : [blank()]));
+  const choices = designChoices(ctx.designNames, lines.map((l) => l.design));
+  const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const total = lines.reduce((t, l) => t + (Number(l.sarees) > 0 ? Math.round(Number(l.sarees)) : 0), 0);
   const [photo, setPhoto] = useState({ blob: null, url: '' });
   const [busy, setBusy] = useState(false);
   const parties = useMemo(() => partyNames(list), [list]);
@@ -121,7 +125,7 @@ function ChallanForm({ ctx, challan, onClose }) {
   }
 
   async function save() {
-    const chk = checkChallan({ no, date, party, sarees, today });
+    const chk = checkChallan({ no, date, party, lines, today, names: ctx.designNames });
     if (chk.error) return toast(chk.error);
     const d = chk.data;
     if (editing) {
@@ -163,9 +167,36 @@ function ChallanForm({ ctx, challan, onClose }) {
           ))}
         </div>
       )}
-      <label class="f">Total sarees
-        <input type="number" inputMode="numeric" min="1" step="1" value={sarees} onInput={(e) => setSarees(e.target.value)} />
-      </label>
+      <div class="f" style="margin-bottom:6px">Sarees by quality</div>
+      {!choices.length && <div class="warn small">No qualities yet: the owner adds the designs in the Salary app › More › Designs and rates.</div>}
+      {editing && !(challan.lines && challan.lines.length) && (
+        <p class="small muted" style="margin:-2px 0 8px">Saved before qualities, with {plural(Number(challan.sarees) || 0, 'saree', 'sarees')} in total. Add its qualities.</p>
+      )}
+      <div class="card tablecard">
+        <table class="ctable lines">
+          <thead><tr><th>Quality</th><th class="num">Sarees</th><th class="offc" aria-label="Remove" /></tr></thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={i} class="still">
+                <td>
+                  <select value={l.design} aria-label={'Quality ' + (i + 1)} onChange={(e) => setLine(i, { design: e.target.value, name: (ctx.designNames[e.target.value] || {}).name || '' })}>
+                    <option value="">Choose</option>
+                    {choices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </td>
+                <td class="num">
+                  <input type="number" inputMode="numeric" min="1" step="1" aria-label={'Sarees ' + (i + 1)} value={l.sarees} onInput={(e) => setLine(i, { sarees: e.target.value })} />
+                </td>
+                <td class="offc">
+                  {lines.length > 1 && <button class="xbtn" aria-label="Remove this line" onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot><tr><td>Total</td><td class="num">{fmtInt(total)}</td><td /></tr></tfoot>
+        </table>
+        {lines.length < 20 && <button class="linkbtn" style="margin:0 4px 8px" onClick={() => setLines(lines.concat(blank()))}>＋ Add quality</button>}
+      </div>
       {!editing && (
         <div class="photo-row">
           {photo.url && <img class="thumb" src={photo.url} alt="Challan photo" />}
@@ -237,6 +268,10 @@ function ChallanDetail({ ctx, id, waiting, onEdit, onInvoice, onClose }) {
         <div class="pl"><span>Challan no.</span><b>{c.no}</b></div>
         <div class="pl"><span>Date</span><b>{shortDate(c.date)}</b></div>
         <div class="pl"><span>Party</span><b>{c.party}</b></div>
+        {(c.lines || []).map((l) => (
+          <div class="pl" key={l.design}><span>{l.name}</span><b>{fmtInt(l.sarees)}</b></div>
+        ))}
+        {!(c.lines && c.lines.length) && <div class="pl"><span>Quality</span><b class="muted">Not given</b></div>}
         <div class="pl"><span>Total sarees</span><b>{fmtInt(c.sarees)}</b></div>
         {c.invoice && ctx.billing && (
           <div class="pl"><span>Invoice</span><button class="linkbtn" style="padding:0" onClick={() => onInvoice(c.invoice.id)}>{c.invoice.no} · {shortDate(c.invoice.date)} ›</button></div>
@@ -343,20 +378,23 @@ export function ChallanView({ ctx }) {
         <div class="card tablecard">
           <table class="ctable">
             <thead>
-              <tr><th>No.</th><th>Date</th><th>Party</th><th class="num">Sarees</th>{billing && <th>Invoice</th>}<th class="ph" aria-label="Photo">📷</th></tr>
+              <tr><th>No.</th><th>Date</th><th>Party</th><th>Quality</th><th class="num">Sarees</th>{billing && <th>Invoice</th>}<th class="ph" aria-label="Photo">📷</th></tr>
             </thead>
             <tbody>
-              {m.items.map((c) => {
+              {m.items.flatMap((c) => {
                 const st = (c.photo && c.photo.state) || '';
                 const mark = waiting.includes(c.id) || st === 'sending' ? '⏳' : st === 'kept' ? '📷' : '–';
-                return (
-                  <tr key={c.id} tabIndex={0} onClick={() => setDetail(c.id)} onKeyDown={(e) => e.key === 'Enter' && setDetail(c.id)}>
-                    <td class="no">{c.no}</td>
-                    <td class="dt">{shortDate(c.date)}</td>
-                    <td>{c.party}</td>
-                    <td class="num">{fmtInt(c.sarees)}</td>
-                    {billing && (
-                      <td class="inv">
+                const ls = tableLines(c);
+                const span = ls.length;
+                return ls.map((l, i) => (
+                  <tr key={c.id + ':' + i} class={(i < span - 1 ? 'cont' : '') + (i > 0 ? ' next' : '')} tabIndex={i === 0 ? 0 : -1} onClick={() => setDetail(c.id)} onKeyDown={(e) => e.key === 'Enter' && setDetail(c.id)}>
+                    {i === 0 && <td class="no" rowSpan={span}>{c.no}</td>}
+                    {i === 0 && <td class="dt" rowSpan={span}>{shortDate(c.date)}</td>}
+                    {i === 0 && <td rowSpan={span}>{c.party}</td>}
+                    <td class="ln q">{l.name || '–'}</td>
+                    <td class="ln num">{fmtInt(l.sarees)}</td>
+                    {billing && i === 0 && (
+                      <td class="inv" rowSpan={span}>
                         {c.invoice ? (
                           <button class="invcell" aria-label={'Invoice ' + c.invoice.no} onClick={(e) => { e.stopPropagation(); setInvoiceId(c.invoice.id); }}>
                             <b>{c.invoice.no}</b> {invoiceMark(data.invoices[c.invoice.id], data.challans, data.prices)}
@@ -365,13 +403,13 @@ export function ChallanView({ ctx }) {
                         ) : <span class="muted">–</span>}
                       </td>
                     )}
-                    <td class="ph" aria-label={mark === '📷' ? 'Photo kept' : mark === '⏳' ? 'Photo on its way' : 'No photo'}>{mark}</td>
+                    {i === 0 && <td class="ph" rowSpan={span} aria-label={mark === '📷' ? 'Photo kept' : mark === '⏳' ? 'Photo on its way' : 'No photo'}>{mark}</td>}
                   </tr>
-                );
+                ));
               })}
             </tbody>
             <tfoot>
-              <tr><td colSpan={3}>Total</td><td class="num">{fmtInt(m.total)}</td>{billing && <td />}<td /></tr>
+              <tr><td colSpan={4}>Total</td><td class="num">{fmtInt(m.total)}</td>{billing && <td />}<td /></tr>
             </tfoot>
           </table>
         </div>

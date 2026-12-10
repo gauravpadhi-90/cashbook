@@ -212,3 +212,19 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 /* Party chips that wrap onto more lines (challan and invoice forms). */
 .chips.wrap { flex-wrap: wrap; }
 .chips.wrap button { flex: 0 1 auto; padding: 8px 12px; }
+
+/* Quality lines: one row per quality, the challan's own cells spanning them. */
+.ctable tr.cont td.ln { border-bottom: 0; padding-bottom: 3px; }
+.ctable tr.next td.ln { padding-top: 3px; }
+.ctable .q { color: var(--ink); }
+.ctable.lines select, .ctable.lines input { width: 100%; box-sizing: border-box; padding: 9px 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; background: var(--card); color: var(--ink); }
+.ctable.lines input { max-width: 92px; text-align: right; }
+.ctable.lines td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+
+/* Party prices: qualities down, parties across; it scrolls sideways when there are many parties. */
+.scrollx { overflow-x: auto; }
+.ctable.matrix th { white-space: nowrap; }
+.ctable.matrix td.q { font-weight: 700; white-space: nowrap; }
+.ctable .pcell { background: none; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; font: inherit; color: var(--primary); font-variant-numeric: tabular-nums; min-width: 44px; }
+.ctable .pcell.on { border-color: var(--primary); background: #fbf2e8; }
+.ctable .pcell.none { color: var(--muted); }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { challanStore } from './store.js';
 import {
   invoiceSums, vyaparCheck, challanPaise, unbilled, challansOf, partiesToBill, sameInvoiceNo, checkInvoice, parseVyapar,
-  priceParties, withPrice, gstRate,
+  priceParties, priceQualities, priceList, priceOn, withPrice, gstRate,
 } from '../lib/invoices.js';
 import { sameParty } from '../lib/challans.js';
 import { fmtInt } from '../lib/beams.js';
@@ -19,24 +19,56 @@ import { Sheet, run } from '../app/ui.jsx';
 const plural = (n, one, many) => fmtInt(n) + ' ' + (n === 1 ? one : many);
 const amt = (p) => (p == null ? '–' : rupees(p).replace('₹', ''));
 const pct = (n) => String(Math.round(Number(n) * 100) / 100);
+// A price per saree: 90, or 89.50 when it has paise.
+const priceText = (v) => {
+  const p = Math.round(Number(v) * 100);
+  return p % 100 ? (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : (p / 100).toLocaleString('en-IN');
+};
 
-// The amount before GST, GST and total of some challans, and the check against the Vyapar total.
+// Some challans by quality (to check against the lines of the Vyapar bill), the amount before GST,
+// GST and total, what is missing, and the check against the Vyapar total.
 function Sums({ sums, vyapar, party }) {
   const chk = vyaparCheck(vyapar, sums);
-  const noPrice = [...new Set(sums.missing.map((c) => shortDate(c.date)))];
+  const short = sums.missing.length > 0;
+  const noQuality = sums.missing.filter((m) => m.reason === 'no-quality').map((m) => m.challan.no);
+  const noPrice = [...new Set(sums.missing.filter((m) => m.reason === 'no-price').flatMap((m) => m.names))];
   return (
-    <div class="card sums">
-      <div class="pl"><span>Before GST</span><b>{noPrice.length ? '–' : rupees(sums.base)}</b></div>
-      <div class="pl"><span>GST {pct(sums.rate)}%</span><b>{noPrice.length ? '–' : rupees(sums.gst)}</b></div>
-      <div class="pl total"><span>Total</span><b>{noPrice.length ? '–' : rupees(sums.total)}</b></div>
-      {noPrice.length > 0 && (
-        <div class="warn small" style="margin:8px 0 0">No price for {party || 'this party'} on {noPrice.join(', ')}. The owner sets it in More › Party prices.</div>
+    <>
+      {sums.byQuality.length > 0 && (
+        <div class="card tablecard">
+          <h3 class="h3" style="margin:10px 2px 2px">By quality</h3>
+          <table class="ctable">
+            <thead><tr><th>Quality</th><th class="num">Sarees</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              {sums.byQuality.map((r) => (
+                <tr key={r.design + '|' + r.price} class="still">
+                  <td class="q">{r.name}</td>
+                  <td class="num">{fmtInt(r.sarees)}</td>
+                  <td class="num">{r.price == null ? '–' : priceText(r.price)}</td>
+                  <td class="num">{amt(r.paise)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr><td>Total</td><td class="num">{fmtInt(sums.sarees)}</td><td /><td class="num">{short ? '–' : amt(sums.base)}</td></tr></tfoot>
+          </table>
+        </div>
       )}
-      {chk.state === 'match' && <div class="okline">✓ Matches the Vyapar total{chk.diff ? ' (round-off ' + rupees(Math.abs(chk.diff)) + ')' : ''}</div>}
-      {chk.state === 'differs' && (
-        <div class="warn" style="margin:8px 0 0">⚠ Differs by {rupees(Math.abs(chk.diff))}: Vyapar's total is {chk.diff > 0 ? 'more' : 'less'} than the challans'.</div>
-      )}
-    </div>
+      <div class="card sums">
+        <div class="pl"><span>Before GST</span><b>{short ? '–' : rupees(sums.base)}</b></div>
+        <div class="pl"><span>GST {pct(sums.rate)}%</span><b>{short ? '–' : rupees(sums.gst)}</b></div>
+        <div class="pl total"><span>Total</span><b>{short ? '–' : rupees(sums.total)}</b></div>
+        {noQuality.length > 0 && (
+          <div class="warn small" style="margin:8px 0 0">Challan {noQuality.join(', ')} {noQuality.length === 1 ? 'has' : 'have'} no quality yet: open it in the Challan tab and add its qualities.</div>
+        )}
+        {noPrice.length > 0 && (
+          <div class="warn small" style="margin:8px 0 0">No price for {party || 'this party'}: {noPrice.join(', ')}. The owner sets it in More › Party prices.</div>
+        )}
+        {chk.state === 'match' && <div class="okline">✓ Matches the Vyapar total{chk.diff ? ' (round-off ' + rupees(Math.abs(chk.diff)) + ')' : ''}</div>}
+        {chk.state === 'differs' && (
+          <div class="warn" style="margin:8px 0 0">⚠ Differs by {rupees(Math.abs(chk.diff))}: Vyapar's total is {chk.diff > 0 ? 'more' : 'less'} than the challans'.</div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -287,37 +319,44 @@ export function InvoiceSheet({ ctx, id, onClose }) {
 }
 
 // ---- Party prices (More, and the Challan tab's ⋯): the master sets, the Invoices tick sees ----
+// A table: qualities (the Salary app's designs) down, parties across, each cell the price per saree
+// today. Tapping a cell shows its prices from each date and, for the master, sets a new one.
 
 export function PartyPricesSheet({ ctx, onClose }) {
   const { data, today, toast, name, access } = ctx;
   const canSet = access.master;
   const parties = priceParties(data.prices, data.challans);
+  const quals = priceQualities(ctx.designNames, data.prices);
   const [gst, setGst] = useState(String(gstRate(data.prices)));
-  const [form, setForm] = useState({});
-  const val = (key) => form[key] || { price: '', from: today };
-  const saved = (parts) => ({ gst: gstRate(data.prices), parties: { ...((data.prices && data.prices.parties) || {}), ...parts } });
+  const [cell, setCell] = useState(null); // { party: { key, name }, q: { id, name } }
+  const [form, setForm] = useState({ price: '', from: today });
+  const all = (data.prices && data.prices.parties) || {};
 
   function saveGst() {
     const g = Number(gst);
-    if (!(g >= 0 && g <= 50) || String(gst).trim() === '') return toast('Type the GST % (for example 5).');
-    run(challanStore.savePrices({ ...saved({}), gst: g }, 'GST to ' + pct(g) + '%', name), toast, 'GST saved.');
+    if (String(gst).trim() === '' || !(g >= 0 && g <= 50)) return toast('Type the GST % (for example 5).');
+    run(challanStore.savePrices({ gst: g, parties: all }, 'GST to ' + pct(g) + '%', name), toast, 'GST saved.');
   }
-  function savePrice(p) {
-    const f = val(p.key);
-    if (!(Number(f.price) > 0)) return toast('Type the price per saree.');
-    if (!f.from) return toast('Choose the date it starts from.');
-    const entry = { name: p.name, prices: withPrice(p.prices, f.from, f.price) };
-    run(
-      challanStore.savePrices(saved({ [p.key]: entry }), p.name + ': ' + rupees(Math.round(Number(f.price) * 100)) + ' per saree from ' + f.from, name),
-      toast,
-      'Price saved.'
-    );
-    setForm({ ...form, [p.key]: { price: '', from: today } });
+  function savePrice() {
+    const { party, q } = cell;
+    if (!(Number(form.price) > 0)) return toast('Type the price per saree.');
+    if (!form.from) return toast('Choose the date it starts from.');
+    const before = all[party.key] || {};
+    const designs = { ...(before.designs || {}), [q.id]: withPrice(priceList(data.prices, party.name, q.id), form.from, form.price) };
+    const parties = { ...all, [party.key]: { name: party.name, designs } };
+    const words = party.name + ' · ' + q.name + ': ' + rupees(Math.round(Number(form.price) * 100)) + ' per saree from ' + form.from;
+    run(challanStore.savePrices({ gst: gstRate(data.prices), parties }, words, name), toast, 'Price saved.');
+    setForm({ price: '', from: today });
   }
+  const open = (party, q) => {
+    setCell({ party, q });
+    setForm({ price: '', from: today });
+  };
+  const history = cell ? priceList(data.prices, cell.party.name, cell.q.id) : [];
 
   return (
     <Sheet title="Party prices" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">The price per saree for each party. Each invoice's amount is worked out from it, to check against the Vyapar total. A new price counts from its date; challans before it keep the old one.{canSet ? '' : ' Only the owner changes prices.'}</p>
+      <p class="small muted" style="margin-top:-6px">The price per saree of each quality for each party, today. Tap a price for its history{canSet ? ' or to set a new one from a date' : ''}. Each invoice's amount is worked out from them, to check against the Vyapar total.{canSet ? '' : ' Only the owner changes prices.'}</p>
       <div class="card">
         <div class="pl"><span>GST on the invoices</span><b>{pct(gstRate(data.prices))}%</b></div>
         {canSet && (
@@ -327,32 +366,53 @@ export function PartyPricesSheet({ ctx, onClose }) {
           </div>
         )}
       </div>
-      {!parties.length && <div class="card empty">No parties yet: they come from the challans.</div>}
-      {parties.map((p) => {
-        const f = val(p.key);
-        return (
-          <div class="card" key={p.key}>
-            <b>{p.name}</b>
-            {!p.prices.length && <p class="small out" style="margin:6px 0">No price yet.</p>}
-            {p.prices.map((r) => (
-              <div class="pl small" key={r.from}><span>From {shortDate(r.from)}</span><b>{rupees(Math.round(Number(r.price) * 100))} per saree</b></div>
-            ))}
-            {canSet && (
-              <>
-                <div class="grid2" style="margin-top:8px">
-                  <label class="f">Price per saree (₹)
-                    <input type="number" inputMode="decimal" min="0" value={f.price} onInput={(e) => setForm({ ...form, [p.key]: { ...f, price: e.target.value } })} />
-                  </label>
-                  <label class="f">From
-                    <input type="date" value={f.from} onInput={(e) => setForm({ ...form, [p.key]: { ...f, from: e.target.value } })} />
-                  </label>
-                </div>
-                <button class="btn small" onClick={() => savePrice(p)}>Save the price</button>
-              </>
-            )}
-          </div>
-        );
-      })}
+      {!quals.length && <div class="card empty">No qualities yet: add the designs in More › Designs and rates.</div>}
+      {quals.length > 0 && !parties.length && <div class="card empty">No parties yet: they come from the challans.</div>}
+      {quals.length > 0 && parties.length > 0 && (
+        <div class="card tablecard scrollx">
+          <table class="ctable matrix">
+            <thead><tr><th>Quality</th>{parties.map((p) => <th class="num" key={p.key}>{p.name}</th>)}</tr></thead>
+            <tbody>
+              {quals.map((q) => (
+                <tr key={q.id} class="still">
+                  <td class="q">{q.name}</td>
+                  {parties.map((p) => {
+                    const v = priceOn(data.prices, p.name, q.id, today);
+                    const on = cell && cell.party.key === p.key && cell.q.id === q.id;
+                    return (
+                      <td class="num" key={p.key}>
+                        <button class={'pcell' + (on ? ' on' : '') + (v == null ? ' none' : '')} aria-label={q.name + ', ' + p.name} onClick={() => open(p, q)}>{v == null ? '–' : priceText(v)}</button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {cell && (
+        <div class="card">
+          <b>{cell.q.name} · {cell.party.name}</b>
+          {!history.length && <p class="small out" style="margin:6px 0">No price yet.</p>}
+          {history.map((r) => (
+            <div class="pl small" key={r.from}><span>From {shortDate(r.from)}</span><b>{rupees(Math.round(Number(r.price) * 100))} per saree</b></div>
+          ))}
+          {canSet && (
+            <>
+              <div class="grid2" style="margin-top:8px">
+                <label class="f">Price per saree (₹)
+                  <input type="number" inputMode="decimal" min="0" value={form.price} onInput={(e) => setForm({ ...form, price: e.target.value })} />
+                </label>
+                <label class="f">From
+                  <input type="date" value={form.from} onInput={(e) => setForm({ ...form, from: e.target.value })} />
+                </label>
+              </div>
+              <button class="btn small" onClick={savePrice}>Save the price</button>
+            </>
+          )}
+        </div>
+      )}
     </Sheet>
   );
 }

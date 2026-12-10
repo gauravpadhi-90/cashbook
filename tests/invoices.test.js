@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  partyKey, priceOn, withPrice, gstRate, priceParties, challanPaise, invoiceSums, vyaparCheck, unbilled, challansOf,
+  partyKey, priceOn, priceList, priceQualities, withPrice, gstRate, priceParties, challanPaise, invoiceSums, vyaparCheck, unbilled, challansOf,
   partiesToBill, sameInvoiceNo, checkInvoice, parseVyapar, invoiceMark, cleanInvoiceNo,
 } from '../src/lib/invoices.js';
 import { describeSalaryLog } from '../src/store/salaryActions.js';
@@ -12,58 +12,70 @@ import { checked, closeCheck } from './firestore-check.js';
 
 after(() => closeCheck());
 
-// Made-up parties, prices and challans (never real business names or figures).
+// Made-up parties, qualities, prices and challans (never real business names or figures).
+// d1 = Butta, d2 = Pallu. The same quality has a different price for each party.
 const PRICES = {
   gst: 5,
   parties: {
-    'sunrise-process': { name: 'Sunrise Process', prices: [{ from: '2026-12-06', price: 95 }, { from: '2026-12-01', price: 90 }] },
-    'moonlight-dyeing': { name: 'Moonlight Dyeing', prices: [{ from: '2026-12-01', price: 72.5 }] },
+    'sunrise-process': { name: 'Sunrise Process', designs: { d1: [{ from: '2026-12-06', price: 95 }, { from: '2026-12-01', price: 90 }], d2: [{ from: '2026-12-01', price: 120 }] } },
+    'moonlight-dyeing': { name: 'Moonlight Dyeing', designs: { d1: [{ from: '2026-12-01', price: 72.5 }] } },
   },
 };
+const B = (n) => ({ design: 'd1', name: 'Butta', sarees: n });
+const L = (n) => ({ design: 'd2', name: 'Pallu', sarees: n });
 const C = [
-  { id: 'a', no: '176', date: '2026-12-03', party: 'Sunrise Process', sarees: 51, at: 1 },
-  { id: 'b', no: '177', date: '2026-12-05', party: 'sunrise process', sarees: 87, at: 2 },
-  { id: 'c', no: '178', date: '2026-12-06', party: 'Sunrise Process', sarees: 41, at: 3 },
-  { id: 'd', no: '179', date: '2026-11-28', party: 'Sunrise Process', sarees: 10, at: 0 },
-  { id: 'e', no: '180', date: '2026-12-07', party: 'Moonlight Dyeing', sarees: 3, at: 4, invoice: { id: 'i1', no: 'TC/12', date: '2026-12-08' } },
+  { id: 'a', no: '176', date: '2026-12-03', party: 'Sunrise Process', sarees: 51, lines: [B(30), L(21)], at: 1 },
+  { id: 'b', no: '177', date: '2026-12-05', party: 'sunrise process', sarees: 87, lines: [B(87)], at: 2 },
+  { id: 'c', no: '178', date: '2026-12-06', party: 'Sunrise Process', sarees: 41, lines: [B(41)], at: 3 },
+  { id: 'd', no: '179', date: '2026-11-28', party: 'Sunrise Process', sarees: 10, at: 0 }, // saved before qualities
+  { id: 'e', no: '180', date: '2026-12-07', party: 'Moonlight Dyeing', sarees: 3, lines: [B(3)], at: 4, invoice: { id: 'i1', no: 'TC/12', date: '2026-12-08' } },
 ];
 
-test('party prices: by party (capitals and spaces don\'t count) and by date', () => {
+test('party prices: by party and quality (capitals and spaces don\'t count) and by date', () => {
   assert.equal(partyKey('  Sunrise   PROCESS '), 'sunrise-process');
   assert.equal(partyKey('Shree Ram & Sons, Surat'), 'shree-ram-sons-surat');
   assert.equal(partyKey('સુરત ટેક્સ'), 'સુરત-ટેક્સ');
-  assert.equal(priceOn(PRICES, 'sunrise process', '2026-12-05'), 90);
-  assert.equal(priceOn(PRICES, 'Sunrise Process', '2026-12-06'), 95); // the new price counts from its date
-  assert.equal(priceOn(PRICES, 'Sunrise Process', '2026-11-30'), null); // before the first price
-  assert.equal(priceOn(PRICES, 'Someone Else', '2026-12-05'), null);
-  assert.equal(priceOn(null, 'Sunrise Process', '2026-12-05'), null);
+  assert.equal(priceOn(PRICES, 'sunrise process', 'd1', '2026-12-05'), 90);
+  assert.equal(priceOn(PRICES, 'Sunrise Process', 'd1', '2026-12-06'), 95); // the new price counts from its date
+  assert.equal(priceOn(PRICES, 'Moonlight Dyeing', 'd1', '2026-12-06'), 72.5); // the same quality, another party
+  assert.equal(priceOn(PRICES, 'Moonlight Dyeing', 'd2', '2026-12-06'), null);
+  assert.equal(priceOn(PRICES, 'Sunrise Process', 'd1', '2026-11-30'), null); // before the first price
+  assert.equal(priceOn(null, 'Sunrise Process', 'd1', '2026-12-05'), null);
+  assert.deepEqual(priceList(PRICES, 'Sunrise Process', 'd1').map((r) => r.from), ['2026-12-01', '2026-12-06']);
   assert.deepEqual(withPrice([{ from: '2026-12-06', price: 95 }], '2026-12-01', '89.999'), [{ from: '2026-12-01', price: 90 }, { from: '2026-12-06', price: 95 }]);
   assert.deepEqual(withPrice([{ from: '2026-12-06', price: 95 }], '2026-12-06', 96), [{ from: '2026-12-06', price: 96 }]);
   assert.equal(gstRate(PRICES), 5);
   assert.equal(gstRate({}), 0);
-  assert.deepEqual(priceParties(PRICES, C).map((p) => [p.key, p.name, p.prices.length]), [['moonlight-dyeing', 'Moonlight Dyeing', 1], ['sunrise-process', 'Sunrise Process', 2]]);
-  assert.deepEqual(priceParties({}, [{ party: 'New House' }]).map((p) => [p.key, p.prices.length]), [['new-house', 0]]);
+  assert.deepEqual(priceParties(PRICES, C).map((p) => [p.key, p.name]), [['moonlight-dyeing', 'Moonlight Dyeing'], ['sunrise-process', 'Sunrise Process']]);
+  assert.deepEqual(priceParties({}, [{ party: 'New House' }]).map((p) => p.key), ['new-house']);
+  const names = { d2: { name: 'Pallu', active: true }, d1: { name: 'Butta', active: false }, d9: { name: 'Zari', active: false } };
+  assert.deepEqual(priceQualities(names, PRICES).map((q) => q.name), ['Butta', 'Pallu']); // a stopped design with a price stays
 });
 
-test('amounts: sarees × the price on the challan\'s date, GST, total; a missing price is shown', () => {
-  assert.equal(challanPaise(C[0], PRICES), 51 * 9000);
+test('amounts: each quality\'s sarees × its price for that party on the date; by quality; what is missing', () => {
+  assert.equal(challanPaise(C[0], PRICES), 30 * 9000 + 21 * 12000);
   assert.equal(challanPaise(C[2], PRICES), 41 * 9500);
-  assert.equal(challanPaise(C[3], PRICES), null);
+  assert.equal(challanPaise(C[3], PRICES), null); // no quality
+  assert.equal(challanPaise({ ...C[4], lines: [L(3)] }, PRICES), null); // no price for Pallu at Moonlight
   const s = invoiceSums([C[0], C[1]], PRICES);
-  assert.deepEqual([s.sarees, s.base, s.gst, s.total, s.rate, s.missing.length], [138, 1242000, 62100, 1304100, 5, 0]);
+  assert.deepEqual([s.sarees, s.base, s.gst, s.total, s.rate, s.missing.length], [138, 1305000, 65250, 1370250, 5, 0]);
+  assert.deepEqual(s.byQuality.map((r) => [r.name, r.price, r.sarees, r.paise]), [['Butta', 90, 117, 1053000], ['Pallu', 120, 21, 252000]]);
+  // Two prices for one quality in one invoice: a row each.
+  const t = invoiceSums([C[1], C[2]], PRICES);
+  assert.deepEqual(t.byQuality.map((r) => [r.name, r.price, r.sarees]), [['Butta', 90, 87], ['Butta', 95, 41]]);
   // Paise round once, on the GST.
-  const odd = invoiceSums([{ party: 'Moonlight Dyeing', date: '2026-12-07', sarees: 3 }], PRICES);
+  const odd = invoiceSums([{ party: 'Moonlight Dyeing', date: '2026-12-07', sarees: 3, lines: [B(3)] }], PRICES);
   assert.deepEqual([odd.base, odd.gst, odd.total], [21750, 1088, 22838]);
-  const miss = invoiceSums([C[0], C[3]], PRICES);
-  assert.deepEqual(miss.missing.map((c) => c.id), ['d']);
+  const miss = invoiceSums([C[0], C[3], { ...C[4], lines: [L(3)], invoice: null }], PRICES);
+  assert.deepEqual(miss.missing.map((m) => [m.challan.no, m.reason, m.names]), [['179', 'no-quality', []], ['180', 'no-price', ['Pallu']]]);
+  assert.deepEqual(miss.byQuality.map((r) => [r.name, r.price, r.sarees, r.paise]), [['Butta', 90, 30, 270000], ['No quality', null, 10, null], ['Pallu', null, 3, null], ['Pallu', 120, 21, 252000]]);
 });
 
 test('the Vyapar total: matches within ₹1 (round-off), or differs; nothing typed, nothing said', () => {
-  const s = invoiceSums([C[0], C[1]], PRICES); // ₹13,041
-  assert.deepEqual(vyaparCheck(13041, s), { state: 'match', diff: 0 });
-  assert.deepEqual(vyaparCheck(13040.6, s), { state: 'match', diff: -40 });
-  assert.deepEqual(vyaparCheck(13050, s), { state: 'differs', diff: 900 });
-  assert.deepEqual(vyaparCheck(12000, s), { state: 'differs', diff: -104100 });
+  const s = invoiceSums([C[0], C[1]], PRICES); // ₹13,702.50
+  assert.deepEqual(vyaparCheck(13702.5, s), { state: 'match', diff: 0 });
+  assert.deepEqual(vyaparCheck(13703, s), { state: 'match', diff: 50 });
+  assert.deepEqual(vyaparCheck(13710, s), { state: 'differs', diff: 750 });
   assert.deepEqual(vyaparCheck(null, s), { state: '' });
   assert.deepEqual(vyaparCheck(13041, invoiceSums([C[3]], PRICES)), { state: 'no-price' });
   assert.equal(parseVyapar('₹13,041.50'), 13041.5);
@@ -98,10 +110,10 @@ test('the invoice form is checked in the order it is filled in', () => {
 
 test('the mark in the Challan table: ✓ matches, ⚠ differs or a price is missing, nothing before the Vyapar total', () => {
   const list = [{ ...C[0], invoice: { id: 'v' } }, { ...C[1], invoice: { id: 'v' } }];
-  assert.equal(invoiceMark({ id: 'v', vyapar: 13041 }, list, PRICES), '✓');
+  assert.equal(invoiceMark({ id: 'v', vyapar: 13702.5 }, list, PRICES), '✓');
   assert.equal(invoiceMark({ id: 'v', vyapar: 13100 }, list, PRICES), '⚠');
   assert.equal(invoiceMark({ id: 'v', vyapar: null }, list, PRICES), '');
-  assert.equal(invoiceMark({ id: 'v', vyapar: 13041 }, list, { gst: 5, parties: {} }), '⚠');
+  assert.equal(invoiceMark({ id: 'v', vyapar: 13702.5 }, list, { gst: 5, parties: {} }), '⚠');
   assert.equal(invoiceMark(undefined, list, PRICES), '');
 });
 
@@ -119,7 +131,7 @@ test('invoice store: one bill on many challans, change, add, take off, delete; t
   const S = (...r) => ['salary', 'jacquard', ...r];
   const ids = [];
   for (const [no, date, sarees] of [['176', '2026-12-03', 51], ['177', '2026-12-05', 87], ['178', '2026-12-06', 41]]) {
-    const { id, done } = s.addChallan({ no, date, party: 'Sunrise Process', sarees, email: 'sup@example.com', by: 'Supervisor' });
+    const { id, done } = s.addChallan({ no, date, party: 'Sunrise Process', sarees, lines: [B(sarees)], email: 'sup@example.com', by: 'Supervisor' });
     await done;
     ids.push(id);
   }
@@ -159,10 +171,11 @@ test('invoice store: one bill on many challans, change, add, take off, delete; t
   await s.removeFromInvoice({ id: two.id, no: 'TC/16', party: 'Sunrise Process' }, a, 0, 'Accountant');
   assert.equal(await backend.read(S('invoices', two.id)), null);
 
-  await s.savePrices({ gst: 5, parties: PRICES.parties }, 'Sunrise Process: ₹95 per saree from 2026-12-06', 'Owner');
+  await s.savePrices({ gst: 5, parties: PRICES.parties }, 'Sunrise Process · Butta: ₹95 per saree from 2026-12-06', 'Owner');
   const pr = await backend.read(S('billing', 'prices'));
   assert.equal(pr.gst, 5);
-  assert.equal(pr.parties['sunrise-process'].prices.length, 2);
+  assert.equal(pr.parties['sunrise-process'].designs.d1.length, 2);
+  assert.equal(priceOn(pr, 'Sunrise Process', 'd2', '2026-12-10'), 120);
 
   const words = [
     describeSalaryLog({ action: 'invoice-add', no: 'TC/14', date: '2026-12-08', party: 'Sunrise Process', challans: '176, 177', sarees: 138, by: 'Accountant' }),

@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cleanNo, cleanParty, sameParty, byNewest, byBook, sameNo, nextChallanNo, partyNames, monthChallans, checkChallan,
-  photoFolders, photoName,
+  photoFolders, photoName, linesText, tableLines, designChoices,
 } from '../src/lib/challans.js';
 import { describeSalaryLog } from '../src/store/salaryActions.js';
 import { AREAS, SUPERVISOR, EVERYTHING } from '../src/lib/access.js';
@@ -64,18 +64,35 @@ test('a month: in challan-book order (oldest first), the total and each party (m
   assert.ok(byNewest(C[0], C[1]) > 0);
 });
 
-test('the form is checked in the order it is filled in', () => {
-  const ok = { no: ' 245 ', date: '2026-12-10', party: ' Sunrise  Process ', sarees: '120', today: '2026-12-10' };
-  assert.deepEqual(checkChallan(ok), { data: { no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 120 } });
+test('the form is checked in the order it is filled in; sarees by quality, the total added up', () => {
+  const names = { d1: { name: 'Butta' }, d2: { name: 'Pallu' } };
+  const lines = [{ design: 'd1', sarees: '30' }, { design: 'd2', sarees: 21 }, { design: '', sarees: '' }];
+  const ok = { no: ' 245 ', date: '2026-12-10', party: ' Sunrise  Process ', lines, today: '2026-12-10', names };
+  assert.deepEqual(checkChallan(ok), {
+    data: { no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 51, lines: [{ design: 'd1', name: 'Butta', sarees: 30 }, { design: 'd2', name: 'Pallu', sarees: 21 }] },
+  });
   assert.equal(checkChallan({ ...ok, no: ' ' }).error, 'Type the challan no.');
   assert.equal(checkChallan({ ...ok, date: '' }).error, 'Choose the date.');
   assert.equal(checkChallan({ ...ok, date: '2026-12-11' }).error, 'Choose a date that is not in the future.');
   assert.equal(checkChallan({ ...ok, party: '' }).error, 'Type the party name.');
-  assert.equal(checkChallan({ ...ok, sarees: '' }).error, 'Type the total sarees (a whole number).');
-  assert.equal(checkChallan({ ...ok, sarees: '12.5' }).error, 'Type the total sarees (a whole number).');
-  assert.equal(checkChallan({ ...ok, sarees: '0' }).error, 'Type the total sarees (a whole number).');
-  assert.equal(checkChallan({ ...ok, sarees: '200000' }).error, 'That is too many sarees for one challan.');
-  assert.equal(checkChallan({ ...ok, sarees: 75 }).data.sarees, 75);
+  assert.equal(checkChallan({ ...ok, lines: [{ design: '', sarees: '' }] }).error, 'Add the sarees for at least one quality.');
+  assert.equal(checkChallan({ ...ok, lines: [{ design: '', sarees: '5' }] }).error, 'Choose the quality on each line.');
+  assert.equal(checkChallan({ ...ok, lines: [{ design: 'd1', sarees: '12.5' }] }).error, 'Type the sarees on each line (a whole number).');
+  assert.equal(checkChallan({ ...ok, lines: [{ design: 'd1', sarees: '0' }] }).error, 'Type the sarees on each line (a whole number).');
+  assert.equal(checkChallan({ ...ok, lines: [{ design: 'd1', sarees: '3' }, { design: 'd1', sarees: '4' }] }).error, 'Butta is on two lines: put its sarees on one line.');
+  assert.equal(checkChallan({ ...ok, lines: [{ design: 'd1', sarees: '200000' }] }).error, 'That is too many sarees for one challan.');
+  // A design no longer in the list keeps the name it was saved with.
+  assert.equal(checkChallan({ ...ok, lines: [{ design: 'old', name: 'Old border', sarees: 4 }] }).data.lines[0].name, 'Old border');
+});
+
+test('quality lines in a few words, in the table, and the qualities to choose', () => {
+  const c = { sarees: 51, lines: [{ design: 'd1', name: 'Butta', sarees: 30 }, { design: 'd2', name: 'Pallu', sarees: 21 }] };
+  assert.equal(linesText(c), 'Butta 30 · Pallu 21');
+  assert.deepEqual(tableLines(c), c.lines);
+  assert.deepEqual(tableLines({ sarees: 40 }), [{ design: '', name: '', sarees: 40 }]); // saved before qualities
+  const names = { d2: { name: 'Pallu', active: true }, d1: { name: 'Butta', active: true }, d3: { name: 'Old', active: false } };
+  assert.deepEqual(designChoices(names).map((d) => d.name), ['Butta', 'Pallu']);
+  assert.deepEqual(designChoices(names, ['d3']).map((d) => d.name), ['Butta', 'Old', 'Pallu']);
 });
 
 test('the photo in Google Drive: Challans › month, named by date, no. and party', () => {
@@ -97,11 +114,13 @@ test('the Challans tick: in Logins, in the Supervisor setting and in Everything'
 test('challan store: add, photo, change, delete, with the history', async () => {
   const backend = checked(createLocalBackend());
   const s = makeChallanStore(backend);
-  const { id, done } = s.addChallan({ no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 120, email: 'sup@example.com', by: 'Supervisor' });
+  const lines = [{ design: 'd1', name: 'Butta', sarees: 70 }, { design: 'd2', name: 'Pallu', sarees: 50 }];
+  const { id, done } = s.addChallan({ no: '245', date: '2026-12-10', party: 'Sunrise Process', sarees: 120, lines, email: 'sup@example.com', by: 'Supervisor' });
   assert.ok(id);
   await done;
   const one = await backend.read(['salary', 'jacquard', 'challans', id]);
   assert.deepEqual([one.no, one.date, one.party, one.sarees, one.email, one.by], ['245', '2026-12-10', 'Sunrise Process', 120, 'sup@example.com', 'Supervisor']);
+  assert.deepEqual(one.lines, lines);
   assert.equal(typeof one.at, 'number');
   assert.equal(one.photo, undefined);
 
@@ -112,22 +131,23 @@ test('challan store: add, photo, change, delete, with the history', async () => 
   p = (await backend.read(['salary', 'jacquard', 'challans', id])).photo;
   assert.deepEqual([p.state, p.id, p.size, p.email], ['kept', 'drive9', 210000, 'sup@example.com']);
 
-  await s.editChallan({ id, ...one }, { no: '245', date: '2026-12-09', party: 'Moonlight Dyeing', sarees: 110 }, 'Office');
+  await s.editChallan({ id, ...one }, { no: '245', date: '2026-12-09', party: 'Moonlight Dyeing', sarees: 110, lines: [{ design: 'd1', name: 'Butta', sarees: 110 }] }, 'Office');
   const two = await backend.read(['salary', 'jacquard', 'challans', id]);
   assert.deepEqual([two.date, two.party, two.sarees, two.editedBy, two.email, two.by], ['2026-12-09', 'Moonlight Dyeing', 110, 'Office', 'sup@example.com', 'Supervisor']);
   assert.equal(two.photo.id, 'drive9'); // the photo stays
+  assert.deepEqual(two.lines, [{ design: 'd1', name: 'Butta', sarees: 110 }]);
 
   await s.deleteChallan({ id, ...two }, 'Office');
   assert.equal(await backend.read(['salary', 'jacquard', 'challans', id]), null);
 
   const words = [
-    describeSalaryLog({ action: 'challan-add', no: '245', party: 'Sunrise Process', sarees: 1200, date: '2026-12-10', by: 'Supervisor' }),
-    describeSalaryLog({ action: 'challan-edit', no: '245', party: 'Moonlight Dyeing', sarees: 110, date: '2026-12-09', by: 'Office' }),
+    describeSalaryLog({ action: 'challan-add', no: '245', party: 'Sunrise Process', sarees: 1200, lines: 'Butta 700, Pallu 500', date: '2026-12-10', by: 'Supervisor' }),
+    describeSalaryLog({ action: 'challan-edit', no: '245', party: 'Moonlight Dyeing', sarees: 110, lines: 'Butta 110', date: '2026-12-09', by: 'Office' }),
     describeSalaryLog({ action: 'challan-delete', no: '245', party: 'Moonlight Dyeing', sarees: 110, date: '2026-12-09', by: 'Office' }),
   ];
   assert.deepEqual(words, [
-    'Supervisor added challan 245: 1,200 sarees to Sunrise Process (2026-12-10)',
-    'Office changed challan 245 (Moonlight Dyeing, 110 sarees, 2026-12-09)',
+    'Supervisor added challan 245: 1,200 sarees (Butta 700, Pallu 500) to Sunrise Process (2026-12-10)',
+    'Office changed challan 245 (Moonlight Dyeing, 110 sarees: Butta 110, 2026-12-09)',
     'Office deleted challan 245 (Moonlight Dyeing, 110 sarees, 2026-12-09)',
   ]);
 });

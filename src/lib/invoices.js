@@ -16,15 +16,22 @@ export function partyKey(name) {
   return squash(name).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'party';
 }
 
-// ---- Party prices: { gst, parties: { key: { name, prices: [{ from, price }] } } } ----
+// ---- Party prices: { gst, parties: { key: { name, designs: { designId: [{ from, price }] } } } } ----
+// A saree's price goes by its quality (a Salary app design) and the party: different parties can
+// have different prices for the same quality, each from a date.
 
-// The party's price per saree on a date: the latest price from that date or before; null when none.
-export function priceOn(prices, party, date) {
+// A party's price list for one quality, oldest first.
+export function priceList(prices, party, design) {
   const p = prices && prices.parties && prices.parties[partyKey(party)];
+  const list = (p && p.designs && p.designs[design]) || [];
+  return [...list].sort((a, b) => (a.from < b.from ? -1 : 1));
+}
+
+// The price per saree of a quality for a party on a date: the latest price from that date or
+// before; null when none.
+export function priceOn(prices, party, design, date) {
   let found = null;
-  for (const r of (p && p.prices) || []) {
-    if (r.from <= date && (!found || r.from >= found.from)) found = r;
-  }
+  for (const r of priceList(prices, party, design)) if (r.from <= date) found = r;
   return found ? Number(found.price) : null;
 }
 
@@ -41,39 +48,79 @@ export function gstRate(prices) {
   return Number.isFinite(g) && g >= 0 ? g : 0;
 }
 
-// Every party, from the price list and from the challans, by name.
+// Every party, from the price list and from the challans, by name: [{ key, name }].
 export function priceParties(prices, challans) {
   const map = new Map();
-  for (const [key, p] of Object.entries((prices && prices.parties) || {})) map.set(key, { key, name: p.name || key, prices: p.prices || [] });
+  for (const [key, p] of Object.entries((prices && prices.parties) || {})) map.set(key, { key, name: p.name || key });
   for (const c of challans || []) {
     const key = partyKey(c.party);
-    if (!map.has(key)) map.set(key, { key, name: cleanParty(c.party), prices: [] });
+    if (!map.has(key)) map.set(key, { key, name: cleanParty(c.party) });
   }
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 }
 
-// ---- Amounts ----
-
-// One challan's amount in paise (its sarees × the party's price on its date), or null with no price.
-export function challanPaise(c, prices) {
-  const price = priceOn(prices, c.party, c.date);
-  return price == null ? null : toPaise(price) * (Number(c.sarees) || 0);
+// The qualities for the price table: the active designs, plus any stopped one that has a price, by name.
+export function priceQualities(names, prices) {
+  const priced = new Set();
+  for (const p of Object.values((prices && prices.parties) || {})) for (const id of Object.keys(p.designs || {})) priced.add(id);
+  return Object.entries(names || {})
+    .filter(([id, d]) => d && (d.active !== false || priced.has(id)))
+    .map(([id, d]) => ({ id, name: d.name }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true, sensitivity: 'base' }));
 }
 
-// Challans added up: sarees, amount before GST, GST and total (paise), and the challans with no price.
+// ---- Amounts ----
+
+// One challan's amount in paise (each quality's sarees × the party's price for it on the challan's
+// date), or null when it has no quality yet or a quality has no price.
+export function challanPaise(c, prices) {
+  if (!(c && c.lines && c.lines.length)) return null;
+  let total = 0;
+  for (const l of c.lines) {
+    const price = priceOn(prices, c.party, l.design, c.date);
+    if (price == null) return null;
+    total += toPaise(price) * (Number(l.sarees) || 0);
+  }
+  return total;
+}
+
+// Challans added up: sarees, amount before GST, GST and total (paise); what is missing
+// ([{ challan, reason: 'no-quality' | 'no-price', names }]); and the amount by quality and price
+// ([{ design, name, price, sarees, paise }], price and paise null with no price), to check against
+// the lines of the Vyapar bill.
 export function invoiceSums(challans, prices) {
   const rate = gstRate(prices);
   let sarees = 0;
   let base = 0;
   const missing = [];
+  const rows = new Map();
+  const add = (design, name, price, n) => {
+    const k = design + '|' + (price == null ? '' : price);
+    const r = rows.get(k) || { design, name, price, sarees: 0, paise: price == null ? null : 0 };
+    r.sarees += n;
+    if (price != null) r.paise += toPaise(price) * n;
+    rows.set(k, r);
+  };
   for (const c of challans || []) {
     sarees += Number(c.sarees) || 0;
-    const p = challanPaise(c, prices);
-    if (p == null) missing.push(c);
-    else base += p;
+    if (!(c.lines && c.lines.length)) {
+      missing.push({ challan: c, reason: 'no-quality', names: [] });
+      add('', 'No quality', null, Number(c.sarees) || 0);
+      continue;
+    }
+    const noPrice = [];
+    for (const l of c.lines) {
+      const n = Number(l.sarees) || 0;
+      const price = priceOn(prices, c.party, l.design, c.date);
+      if (price == null) noPrice.push(l.name);
+      else base += toPaise(price) * n;
+      add(l.design, l.name, price, n);
+    }
+    if (noPrice.length) missing.push({ challan: c, reason: 'no-price', names: noPrice });
   }
   const gst = Math.round((base * rate) / 100);
-  return { sarees, base, gst, total: base + gst, rate, missing };
+  const byQuality = [...rows.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true, sensitivity: 'base' }) || (a.price || 0) - (b.price || 0));
+  return { sarees, base, gst, total: base + gst, rate, missing, byQuality };
 }
 
 // The Vyapar total typed by the accountant against the app's total: 'match' within ₹1 (round-off),
