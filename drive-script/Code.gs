@@ -1,5 +1,7 @@
 // Tashi files: keeps the apps' files (beam card photos, challan photos, bank statements) in this Gmail's Google
-// Drive, in a folder called "Tashi files", and sends the Production app's phone notifications.
+// Drive, in a folder called "Tashi files", and sends the Production app's phone notifications. Once a day
+// (at the hour the master picks) it checks the day's production and tells the master's phone about
+// problems only; on a normal day it sends nothing.
 // Paste it from the app (P&L › Setup › Google Drive › Copy script); don't change it by hand.
 //
 // Every request from the apps carries the person's app login. Before keeping, opening or binning a
@@ -12,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 4;
+var VERSION = 5;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -26,6 +28,8 @@ var SCOPES = [
   'https://www.googleapis.com/auth/script.projects',
   'https://www.googleapis.com/auth/script.deployments',
   'https://www.googleapis.com/auth/firebase',
+  'https://www.googleapis.com/auth/datastore',
+  'https://www.googleapis.com/auth/script.scriptapp',
 ];
 var EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,24}$/;
 
@@ -49,6 +53,9 @@ var ACTIONS = {
   rules: rulesStatus,
   rulesUpdate: rulesUpdate,
   rulesBack: rulesBack,
+  alertStatus: alertStatus,
+  alertSetup: alertSetup,
+  alertTest: alertTest,
 };
 
 function doGet() {
@@ -292,10 +299,10 @@ function testPush(req) {
   return send(mine, 'Test notification', 'Beam finished reports will come like this.', 'test');
 }
 
-function send(list, title, body, tag) {
+function send(list, title, body, tag, page) {
   if (!list.length) return { sent: 0 };
   var auth = ScriptApp.getOAuthToken();
-  var link = APP + 'production/#beams';
+  var link = APP + 'production/#' + (page || 'beams');
   var reqs = list.map(function (p) {
     return {
       url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
@@ -472,4 +479,183 @@ function rulesBack(req) {
   props.deleteProperty('rules:prev');
   props.deleteProperty('rules:mine');
   return { back: true };
+}
+
+// ---- The evening check (the master's phone, problems only) ----
+// Reads the day as this Gmail (an Owner of the Firebase project), so it needs no app login. Settings
+// in the script's properties: alert = { on, hour, email } (email: the master's, whose phones get it).
+
+var ALERT_FN = 'eveningCheck';
+var ALERT_HOURS = [17, 18, 19, 20, 21, 22];
+var LOOK_BACK = 14;
+var STOP_WORDS = { beam: 'no beam', repair: 'repair', worker: 'no worker', design: 'design change', power: 'no power', yarn: 'no yarn', other: 'other reason' };
+
+function alertSettings() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('alert') || '{}') || {};
+  } catch (x) {
+    return {};
+  }
+}
+
+function alertLast() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('alert:last') || 'null');
+  } catch (x) {
+    return null;
+  }
+}
+
+function alertStatus(req) {
+  checkMaster(req.token);
+  var a = alertSettings();
+  return { on: !!a.on, hour: a.hour || 19, last: alertLast() };
+}
+
+// Turns the evening check on (at an hour from 5 to 10 pm) or off. One daily trigger at most.
+function alertSetup(req) {
+  var email = checkMaster(req.token);
+  var on = !!req.on;
+  var hour = Number(req.hour) || 19;
+  if (ALERT_HOURS.indexOf(hour) < 0) throw new Error('bad-hour');
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === ALERT_FN) ScriptApp.deleteTrigger(t);
+  });
+  if (on) ScriptApp.newTrigger(ALERT_FN).timeBased().everyDays(1).atHour(hour).inTimezone('Asia/Kolkata').create();
+  PropertiesService.getScriptProperties().setProperty('alert', JSON.stringify({ on: on, hour: hour, email: email }));
+  return { on: on, hour: hour, last: alertLast() };
+}
+
+// The master taps Check now: today's problems are sent to the master's phones, or a line that all is fine.
+function alertTest(req) {
+  var email = checkMaster(req.token);
+  var date = istDate(0);
+  var problems = dayProblems(date);
+  var mine = phones().filter(function (p) { return p.email === email; });
+  if (!mine.length) throw new Error('no-phone');
+  var r = send(mine, alertTitle(problems), problems.length ? problems.join('\n') : 'Nothing needs you today.', 'evening-' + date, 'today');
+  return { problems: problems, sent: r.sent };
+}
+
+// Run by the daily trigger.
+function eveningCheck() {
+  var a = alertSettings();
+  if (!a.on || !a.email) return;
+  var date = istDate(0);
+  var problems = dayProblems(date);
+  var sent = 0;
+  if (problems.length) {
+    var mine = phones().filter(function (p) { return p.email === a.email; });
+    sent = send(mine, alertTitle(problems), problems.join('\n'), 'evening-' + date, 'today').sent;
+  }
+  PropertiesService.getScriptProperties().setProperty('alert:last', JSON.stringify({ date: date, problems: problems.length, sent: sent, at: Date.now() }));
+}
+
+function alertTitle(problems) {
+  if (!problems.length) return 'Tashi Creation: all fine today';
+  return 'Tashi Creation: ' + problems.length + (problems.length > 1 ? ' things need' : ' thing needs') + ' you today';
+}
+
+// "2026-12-11" in India, n days from today.
+function istDate(n) {
+  var d = new Date(Date.now() + (330 + n * 1440) * 60000);
+  return d.toISOString().slice(0, 10);
+}
+
+function addDay(ymd, n) {
+  var d = new Date(ymd + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Every record in a list (e.g. salary/jacquard/machines), read as this Gmail.
+function listDocs(path) {
+  var out = [];
+  var next = '';
+  for (var guard = 0; guard < 20; guard++) {
+    var url = docUrl(path) + '?pageSize=300' + (next ? '&pageToken=' + encodeURIComponent(next) : '');
+    var r = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+    var j = JSON.parse(r.getContentText() || '{}');
+    (j.documents || []).forEach(function (d) {
+      var o = decodeFields(d.fields || {});
+      o.id = String(d.name).split('/').pop();
+      out.push(o);
+    });
+    next = j.nextPageToken || '';
+    if (!next) break;
+  }
+  return out;
+}
+
+function meterValue(v) {
+  if (typeof v === 'number') return isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
+  if (typeof v !== 'string' || !v) return 0;
+  var sum = 0;
+  v.split('+').forEach(function (part) {
+    var n = Number(part);
+    if (part !== '' && isFinite(n) && n > 0) sum += n;
+  });
+  return Math.round(sum * 100) / 100;
+}
+
+function loomMeters(day, machineId) {
+  var cells = ((day && day.meters) || {})[machineId] || {};
+  var sum = 0;
+  for (var w in cells) sum += meterValue(cells[w]);
+  return Math.round(sum * 100) / 100;
+}
+
+function byName(a, b) {
+  return String(a.name).localeCompare(String(b.name), 'en', { numeric: true });
+}
+
+// The same checks as the app's Today tab (src/lib/today.js dayProblems), in plain English lines.
+function dayProblems(date) {
+  var days = {};
+  for (var i = 0; i <= LOOK_BACK; i++) {
+    var ymd = addDay(date, -i);
+    days[ymd] = readDoc('salary/jacquard/days/' + ymd, ScriptApp.getOAuthToken()) || {};
+  }
+  var machines = listDocs('salary/jacquard/machines').filter(function (m) { return m.active !== false; }).sort(byName);
+  var workers = listDocs('salary/jacquard/workers');
+  var reports = listDocs('salary/jacquard/beamReports');
+  return problemLines(date, days, machines, workers, reports);
+}
+
+function problemLines(date, days, machines, workers, reports) {
+  var day = days[date] || {};
+  var stops = day.stops || {};
+  var out = [];
+  var silent = [];
+  var stopped = [];
+  var low = [];
+  machines.forEach(function (m) {
+    var meters = loomMeters(day, m.id);
+    if (meters > 0) {
+      var runs = [];
+      for (var i = 1; i <= LOOK_BACK; i++) {
+        var x = loomMeters(days[addDay(date, -i)], m.id);
+        if (x > 0) runs.push(x);
+      }
+      if (runs.length >= 3) {
+        var usual = Math.round(runs.reduce(function (a, b) { return a + b; }, 0) / runs.length);
+        if (meters < usual / 2) low.push(m.name + ' ' + meters + ' of usual ' + usual);
+      }
+    } else if (stops[m.id]) stopped.push(m.name + ' (' + (STOP_WORDS[stops[m.id]] || stops[m.id]) + ')');
+    else silent.push(m.name);
+  });
+  if (silent.length) out.push('No meters and no reason: ' + silent.join(', '));
+  if (stopped.length) out.push('Not running: ' + stopped.join(', '));
+  if (low.length) out.push('Low meters: ' + low.join(', '));
+  if (typeof day.reading !== 'number') out.push('No DGVCL meter reading');
+  var att = day.attendance || {};
+  var missing = workers
+    .filter(function (w) { return w.active !== false && (w.kind === 'monthly' || w.kind === 'daily') && !att[w.id]; })
+    .sort(byName)
+    .map(function (w) { return w.name; });
+  if (missing.length) out.push('No attendance: ' + missing.join(', '));
+  var waiting = reports.filter(function (r) { return r.state === 'new'; }).length;
+  if (waiting) out.push(waiting + ' beam report' + (waiting > 1 ? 's' : '') + ' not checked');
+  return out;
 }

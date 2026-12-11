@@ -311,7 +311,9 @@ service cloud.firestore {
         allow read: if salSee() || pnlSee();
         allow create, update: if canChange('sal_sheet')
           && day.size() == 10
-          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'reading', 'updatedBy', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'reading', 'stops', 'checks', 'updatedBy', 'updatedAt'])
+          && (!('stops' in request.resource.data) || request.resource.data.stops is map)
+          && (!('checks' in request.resource.data) || request.resource.data.checks is map)
           && request.resource.data.updatedAt == request.time;
         allow delete: if false;
       }

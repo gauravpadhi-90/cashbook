@@ -13,6 +13,7 @@ import { Sheet, NamePicker, errorText } from '../app/ui.jsx';
 import { LoginsSheet } from './Logins.jsx';
 import { DriveSheet } from './Drive.jsx';
 import { RulesSheet } from './Rules.jsx';
+import { AlertSheet } from './Alert.jsx';
 import { useLogins } from '../app/OwnLogin.jsx';
 import { useGoogleStatus } from '../app/OneTap.jsx';
 import { SCRIPT_VERSION } from '../lib/files.js';
@@ -101,6 +102,7 @@ export function SetupView({ ctx }) {
       {sheet === 'logins' && <LoginsSheet ctx={ctx} onClose={close} />}
       {sheet === 'drive' && <DriveSheet ctx={ctx} onClose={close} />}
       {sheet === 'rules' && <RulesSheet ctx={ctx} onClose={close} />}
+      {sheet === 'alert' && <AlertSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }
@@ -562,6 +564,9 @@ function GoogleRows({ ctx, open, again }) {
       </button>
       <button class="linkrow" onClick={() => open('drive')}>
         ☁️ Google Drive <span class={scriptOld ? 'needs' : ''}>{scriptOld ? 'Update the script ›' : 'photos, statement files, notifications ›'}</span>
+      </button>
+      <button class="linkrow" onClick={() => open('alert')}>
+        🌙 Evening check <span>problems only, to your phone ›</span>
       </button>
     </>
   );

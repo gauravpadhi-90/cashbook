@@ -1,7 +1,7 @@
 {
-  "name": "Cashbook",
-  "short_name": "Cashbook",
-  "description": "Daily cashbook for the jacquard and viscose units",
+  "name": "Tashi Creation",
+  "short_name": "Tashi Creation",
+  "description": "Tashi Creation: daily cashbook for the jacquard and viscose units",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -217,6 +217,15 @@ export function makeSalaryStore(backend) {
       return backend.commit(writes).then(() => changed);
     },
 
+    // The Today checklist: a loom's stop reason or a manual tick on a date (merge, so it never touches
+    // the meters). patch: from lib/today.js stopPatch / checkPatch. change: words for the history.
+    saveDayMark({ date, patch, change, by }) {
+      return backend.commit([
+        { path: S('days', date), mode: 'merge', data: { ...patch, updatedBy: by, updatedAt: NOW } },
+        log({ action: 'day-mark', date, change, by }),
+      ]);
+    },
+
     // Takes away the design change made on a date (the design before it carries on).
     removeMachineDesign(machine, from, by) {
       const designs = (machine.designs || []).filter((d) => d.from !== from);
@@ -405,6 +414,8 @@ export function describeSalaryLog(it) {
   switch (it.action) {
     case 'day':
       return who + ' saved ' + it.date + ': ' + (it.changes || []).join(', ');
+    case 'day-mark':
+      return who + ' marked ' + it.date + ': ' + (it.change || '');
     case 'pay':
       return who + ' paid ' + it.name + ' for ' + periodLabel(it.period) + ': ' + r(it.net) + ' (' + it.mode + (it.advanceCut ? ', upad cut ' + r(it.advanceCut) : '') + ')';
     case 'unpay':

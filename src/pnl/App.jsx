@@ -282,7 +282,7 @@ function Main({ user }) {
     <div class="shell">
       <div class="sb-shim" />
       <div class="top">
-        <div class="apptitle">P&L · Jacquard Saree</div>
+        <div class="apptitle">Tashi Creation · P&L</div>
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
           <span>{pnl.mode === 'local' ? 'Trial' : name}</span>

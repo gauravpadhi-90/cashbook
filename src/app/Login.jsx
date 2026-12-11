@@ -9,7 +9,7 @@ function nice(e) {
   return 'Could not sign in.';
 }
 
-export function Login({ title = 'Cashbook', icon = 'icon-192.png' } = {}) {
+export function Login({ title = 'Tashi Creation', icon = 'icon-192.png' } = {}) {
   const [email, setEmail] = useState('');
   const [pass, setPass] = useState('');
   const [err, setErr] = useState('');

@@ -62,7 +62,7 @@ export function LinksView({ ctx }) {
   // The apps' own addresses, from where this app is (the live site, or a trial copy).
   const base = location.origin + import.meta.env.BASE_URL;
   const apps = [
-    { icon: '📒', name: 'Cashbook', url: base, note: 'Daily cash of both units. You and Dad.' },
+    { icon: '📒', name: 'Tashi Creation · Cashbook', url: base, note: 'Daily cash of both units. You and Dad.' },
     { icon: '💰', name: 'Salary', url: base + 'salary/', note: 'Sheet, Meter, Pay and Upad. Owner login.' },
     { icon: '🧵', name: 'Production', url: base + 'production/', note: "The supervisor's app: meters, attendance, designs and the meter reading. Nothing about money.", share: true },
     { icon: '🪪', name: 'Job card', url: base + 'salary/card/', note: 'For the workers: each opens his own card with his PIN.', share: true },

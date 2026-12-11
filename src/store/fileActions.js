@@ -58,6 +58,16 @@ export function makeFileStore(backend) {
     async rulesBack(url) {
       return call(url, { action: 'rulesBack', token: await token() });
     },
+    // The evening check (the master only): its settings, turning it on or off, and a check right now.
+    async alertStatus(url) {
+      return call(url, { action: 'alertStatus', token: await token() });
+    },
+    async alertSetup(url, { on, hour }) {
+      return call(url, { action: 'alertSetup', token: await token(), on, hour });
+    },
+    async alertTest(url) {
+      return call(url, { action: 'alertTest', token: await token() });
+    },
     // From the job card, without a login: the script checks the report itself.
     notify(url, report) {
       if (trial || !url) return Promise.resolve({ sent: 0 });

@@ -94,6 +94,17 @@ function world(source) {
     assert.ok(m, 'unexpected url ' + url);
     assert.equal(m[1], 'demo-cashbook');
     const auth = (opts.headers || {}).Authorization || '';
+    // The script's own Google token (this Gmail owns the Firebase project): reads everything.
+    if (auth === 'Bearer oauth-token') {
+      const path = m[2];
+      if (url.includes('?pageSize')) {
+        const depth = path.split('/').length + 1;
+        const list = Object.keys(docs).filter((k) => k.startsWith(path + '/') && k.split('/').length === depth);
+        return resp(200, JSON.stringify({ documents: list.map((k) => ({ name: 'projects/demo-cashbook/databases/(default)/documents/' + k, fields: fsFields(docs[k]) })) }));
+      }
+      if (!(path in docs)) return resp(404, '{}');
+      return resp(200, JSON.stringify({ fields: fsFields(docs[path]) }));
+    }
     let email = '';
     if (auth) {
       const t = auth.slice(7);
@@ -158,6 +169,7 @@ function world(source) {
   const root = mkFolder('My Drive');
   const props = {};
   const cache = {};
+  const triggers = [];
   const ctx = {
     UrlFetchApp: { fetch: fetchOne, fetchAll: (reqs) => reqs.map((r) => fetchOne(r.url, r)) },
     Utilities: {
@@ -196,12 +208,28 @@ function world(source) {
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => (cache[k] = v) }) },
     ContentService: { createTextOutput: (text) => ({ text, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'other@gmail.com' }) },
-    ScriptApp: { getOAuthToken: () => 'oauth-token', getScriptId: () => 'script-id-1' },
+    ScriptApp: {
+      getOAuthToken: () => 'oauth-token',
+      getScriptId: () => 'script-id-1',
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1),
+      newTrigger: (fn) => {
+        const t = { fn, getHandlerFunction: () => fn };
+        const b = {
+          timeBased: () => b,
+          everyDays: (n) => ((t.every = n), b),
+          atHour: (h) => ((t.hour = h), b),
+          inTimezone: (z) => ((t.zone = z), b),
+          create: () => (triggers.push(t), t),
+        };
+        return b;
+      },
+    },
   };
   vm.createContext(ctx);
   vm.runInContext(source || scriptText(CODE, { project: 'demo-cashbook', app: SITE }), ctx);
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
-  return { docs, post, sent, props, filesById, root, site, state, scriptCalls, rules, ctx };
+  return { docs, post, sent, props, filesById, root, site, state, scriptCalls, rules, ctx, triggers };
 }
 
 const BEAM = 'salary/jacquard/beams/beamAAAA1111';
@@ -481,4 +509,64 @@ test('the trial copy pretends the same: an old script, Update script, rules and 
   assert.match(fileErrorText({ code: 'script-api-off' }), /Google Apps Script API/);
   assert.match(fileErrorText({ code: 'needs-permission' }), /new Google permission/);
   assert.match(fileErrorText({ code: 'not-master' }), /master/);
+});
+
+test('evening check: problems only, to the master phones, at the hour the master picks', () => {
+  const w = world();
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const back = (n) => new Date(Date.parse(today + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10);
+  // Phones: the master's and the supervisor's.
+  w.props['p:a'] = JSON.stringify({ fcm: 'master-phone-token-123456', email: 'me@example.com', name: 'Gaurav' });
+  w.props['p:b'] = JSON.stringify({ fcm: 'super-phone-token-1234567', email: 'sup@example.com', name: 'Supervisor' });
+  w.docs['salary/jacquard/machines/m1'] = { name: 'M1' };
+  w.docs['salary/jacquard/machines/m2'] = { name: 'M2' };
+  w.docs['salary/jacquard/machines/m3'] = { name: 'M3' };
+  w.docs['salary/jacquard/machines/m9'] = { name: 'M9', active: false };
+  w.docs['salary/jacquard/workers/s1'] = { name: 'Ravi', kind: 'monthly' };
+  w.docs['salary/jacquard/workers/w1'] = { name: 'Shanker', kind: 'meter' };
+  for (let i = 1; i <= 10; i++) w.docs['salary/jacquard/days/' + back(i)] = { meters: { m1: { w1: 20 }, m2: { w1: '12+8' }, m3: { w1: 30 } } };
+
+  // Only the master turns it on.
+  assert.equal(w.post({ action: 'alertSetup', token: SUP, on: true, hour: 19 }).error, 'not-master');
+  assert.equal(w.post({ action: 'alertSetup', token: MASTER, on: true, hour: 3 }).error, 'bad-hour');
+  let r = w.post({ action: 'alertSetup', token: MASTER, on: true, hour: 19 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(w.triggers.length, 1);
+  assert.deepEqual([w.triggers[0].fn, w.triggers[0].hour, w.triggers[0].zone], ['eveningCheck', 19, 'Asia/Kolkata']);
+  w.post({ action: 'alertSetup', token: MASTER, on: true, hour: 20 });
+  assert.equal(w.triggers.length, 1); // moved, never two
+  assert.equal(w.triggers[0].hour, 20);
+  assert.deepEqual(w.post({ action: 'alertStatus', token: MASTER }).hour, 20);
+
+  // A normal day: nothing is sent.
+  w.docs['salary/jacquard/days/' + today] = { reading: 5, meters: { m1: { w1: 19 }, m2: { w1: 21 }, m3: { w1: 30 } }, attendance: { s1: 'P' } };
+  w.ctx.eveningCheck();
+  assert.equal(w.sent.length, 0);
+  assert.equal(JSON.parse(w.props['alert:last']).problems, 0);
+
+  // A bad day: one message, to the master's phone only, opening the Today tab.
+  w.docs['salary/jacquard/days/' + today] = { meters: { m1: { w1: 5 } }, stops: { m2: 'repair' } };
+  w.docs['salary/jacquard/beamReports/r1234567890'] = { state: 'new' };
+  w.ctx.eveningCheck();
+  assert.equal(w.sent.length, 1);
+  const msg = w.sent[0].body.message;
+  assert.equal(msg.token, 'master-phone-token-123456');
+  assert.equal(msg.data.title, 'Tashi Creation: 6 things need you today');
+  assert.equal(msg.data.body.split('\n')[0], 'No meters and no reason: M3');
+  assert.ok(msg.data.body.includes('Not running: M2 (repair)'));
+  assert.ok(msg.data.body.includes('Low meters: M1 5 of usual 20'));
+  assert.ok(msg.data.body.includes('No attendance: Ravi'));
+  assert.ok(msg.data.body.includes('1 beam report not checked'));
+  assert.equal(msg.data.link, SITE + 'production/#today');
+
+  // Check now (master only), then off.
+  assert.equal(w.post({ action: 'alertTest', token: SUP }).error, 'not-master');
+  r = w.post({ action: 'alertTest', token: MASTER });
+  assert.equal(r.problems.length, 6);
+  assert.equal(r.sent, 1);
+  w.post({ action: 'alertSetup', token: MASTER, on: false, hour: 20 });
+  assert.equal(w.triggers.length, 0);
+  const before = w.sent.length;
+  w.ctx.eveningCheck();
+  assert.equal(w.sent.length, before);
 });

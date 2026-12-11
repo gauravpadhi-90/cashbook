@@ -91,6 +91,9 @@ test('supervisor before his ticks are saved: the daily sheet, nothing about mone
   await assertSucceeds(getDocs(collection(db, 'salary/jacquard/machines')));
   await assertSucceeds(setDoc(doc(db, 'salary/jacquard/days/2026-12-03'), { meters: { m1: { w1: 18 } }, updatedBy: 'S', updatedAt: serverTimestamp() }, { merge: true }));
   await assertFails(setDoc(doc(db, 'salary/jacquard/days/2026-12-04'), { meters: {}, rate: 2, updatedAt: serverTimestamp() }));
+  // The Today checklist: a loom's stop reason and the manual ticks go on the day too.
+  await assertSucceeds(setDoc(doc(db, 'salary/jacquard/days/2026-12-03'), { stops: { m2: 'repair' }, checks: { design: true }, updatedBy: 'S', updatedAt: serverTimestamp() }, { merge: true }));
+  await assertFails(setDoc(doc(db, 'salary/jacquard/days/2026-12-05'), { stops: 'repair', updatedBy: 'S', updatedAt: serverTimestamp() }));
   await assertSucceeds(updateDoc(doc(db, 'salary/jacquard/machines/m1'), { designs: [{ from: '2026-12-03', designId: 'd1' }] }));
   await assertFails(updateDoc(doc(db, 'salary/jacquard/machines/m1'), { name: 'M2' }));
   await assertFails(updateDoc(doc(db, 'salary/jacquard/workers/w1'), { name: 'B' }));

@@ -242,3 +242,39 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable .inc { display: block; font-size: 11px; font-weight: 700; color: var(--accent); }
 .ctable.paytable tr.cont td { border-bottom-style: dashed; }
 .ctable.paytable td.dt { border-bottom-style: solid; }
+
+/* Today: the supervisor's checklist. Big rows and buttons, icons first, for staff who read little. */
+.today .today-head .today-title { font-size: 20px; font-weight: 800; }
+.today .today-count { font-size: 28px; font-weight: 800; color: var(--primary); }
+.today .today-head.all { border-color: var(--good); background: #f1faf4; }
+.today .today-bar { height: 10px; border-radius: 5px; margin-top: 10px; }
+.today .today-left { margin-top: 8px; font-weight: 700; font-size: 16px; }
+.today .jobs { padding: 4px 10px; }
+.today .job { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.today .job:last-child { border-bottom: 0; }
+.today .job-main { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: transparent; padding: 12px 2px; text-align: left; color: var(--ink); }
+.today .job-main b { display: block; font-size: 17px; }
+.today .job-main small { display: block; color: var(--muted); font-size: 14px; margin-top: 2px; }
+.today .job-ic { font-size: 30px; width: 40px; text-align: center; }
+.today .job-tick { font-size: 26px; }
+.today .job.done .job-main b { color: var(--good); }
+.today .job-acts { display: flex; justify-content: flex-end; padding: 0 2px 10px 54px; }
+.today .job-acts .btn.small { font-size: 15px; padding: 10px 14px; }
+.today .loom-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.today .loom { border: 2px solid var(--bad); background: #fff6f7; border-radius: 14px; padding: 10px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ink); }
+.today .loom.given { border-color: var(--line); background: var(--card); }
+.today .loom b { font-size: 17px; }
+.today .loom .loom-ic { font-size: 28px; line-height: 1.2; }
+.today .loom small { color: var(--muted); font-size: 12px; text-align: center; }
+.today .low-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+.today .low-row:last-child { border-bottom: 0; }
+.reason-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.reason-grid .reason { border: 2px solid var(--line); background: var(--card); border-radius: 14px; padding: 14px 6px; font-size: 16px; font-weight: 700; color: var(--ink); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.reason-grid .reason.on { border-color: var(--primary); background: var(--soft); }
+.reason-grid .reason-ic { font-size: 34px; line-height: 1.1; }
+
+/* The language switch: three big buttons, each in its own script. */
+.langs { display: flex; gap: 8px; margin: 12px 0; }
+.langs button { flex: 1; border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 12px; padding: 12px 4px; font-size: 17px; font-weight: 700; }
+.langs button.on { border-color: var(--primary); background: var(--soft); color: var(--primary); }
+.top-sub .langbtn { border: 0; background: rgba(255,255,255,.18); color: inherit; border-radius: 99px; padding: 2px 10px; font-size: 13px; font-weight: 700; }

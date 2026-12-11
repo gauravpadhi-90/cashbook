@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 4;
+export const SCRIPT_VERSION = 5;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -88,6 +88,7 @@ export function fileErrorText(e) {
   if (code === 'unknown-action') return 'The Google script is old. Copy it again from P&L › Setup › Google Drive.';
   if (code === 'bad-path') return 'The Google script is older than the app. The master taps Update the script in P&L › Setup.';
   if (code === 'no-phone') return 'Turn on notifications on this phone first.';
+  if (code === 'bad-hour') return 'Pick an hour from 5 to 10 pm.';
   if (code === 'not-master') return 'Only your own (master) login can do this.';
   if (code === 'not-ready') return "The app and its website don't match yet. Close and reopen the app, or try again in a few minutes.";
   if (code === 'needs-permission') return 'This update needs a new Google permission. Paste the script and settings once more on a computer (P&L › Setup › Google Drive).';
@@ -167,6 +168,12 @@ export async function trialScript(body) {
     delete g.prev;
     return keep({ back: true });
   }
+  if (body.action === 'alertStatus') return keep({ on: !!(g.alert && g.alert.on), hour: (g.alert && g.alert.hour) || 19, last: null });
+  if (body.action === 'alertSetup') {
+    g.alert = { on: !!body.on, hour: Number(body.hour) || 19 };
+    return keep({ ...g.alert, last: null });
+  }
+  if (body.action === 'alertTest') return keep({ problems: [], sent: 0 });
   if (body.action === 'put') {
     const id = 'trial' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     files[id] = { path: body.path, name: body.name, mime: body.mime, data: body.data };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { sal, beamStore, files } from './store.js';
-import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
+import { Loading, Sheet, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
 import { officeGroups, machinesListId } from '../lib/salary.js';
@@ -12,6 +12,8 @@ import { UpadView } from './Upad.jsx';
 import { ChallanView } from './Challans.jsx';
 import { MoreView } from './More.jsx';
 import { useAccess } from '../app/useAccess.js';
+import { TodayView } from './Today.jsx';
+import { LANGS, words, storedLang, storeLang } from '../lib/i18n.js';
 
 function useCol(name, on) {
   const [st, setSt] = useState({ ready: !on, items: [] });
@@ -44,15 +46,28 @@ function useConfig(access) {
   return cfg.data || {};
 }
 
+// Tab words come from lib/i18n.js, in the phone's language.
 const TAB = {
-  sheet: { id: 'sheet', icon: '📒', label: 'Sheet' },
-  meter: { id: 'meter', icon: '⚡', label: 'Meter' },
-  beams: { id: 'beams', icon: '🧵', label: 'Beams' },
-  challan: { id: 'challan', icon: '🚚', label: 'Challan' },
-  pay: { id: 'pay', icon: '💰', label: 'Pay' },
-  upad: { id: 'upad', icon: '💸', label: 'Upad' },
-  more: { id: 'more', icon: '⚙️', label: 'More' },
+  today: { id: 'today', icon: '✅', word: 'tabToday' },
+  sheet: { id: 'sheet', icon: '📒', word: 'tabSheet' },
+  meter: { id: 'meter', icon: '⚡', word: 'tabMeter' },
+  beams: { id: 'beams', icon: '🧵', word: 'tabBeams' },
+  challan: { id: 'challan', icon: '🚚', word: 'tabChallan' },
+  pay: { id: 'pay', icon: '💰', word: 'tabPay' },
+  upad: { id: 'upad', icon: '💸', word: 'tabUpad' },
+  more: { id: 'more', icon: '⚙️', word: 'tabMore' },
 };
+
+// Three big buttons, each language written in its own script.
+function LangButtons({ lang, onPick }) {
+  return (
+    <div class="langs">
+      {LANGS.map((l) => (
+        <button key={l.id} class={lang === l.id ? 'on' : ''} onClick={() => onPick(l.id)}>{l.name}</button>
+      ))}
+    </div>
+  );
+}
 // What each login sees follows its ticks (P&L › Setup › Logins): the daily sheet, workers and
 // machines, pay. The Production link (whoever signs in) never shows anything about money.
 
@@ -92,14 +107,24 @@ function Main({ user, production }) {
   const [drive, setDrive] = useState({ ready: false, data: null });
   useEffect(() => (on ? files.watchSettings(setDrive) : undefined), [on]);
   const driveUrl = (drive.data && drive.data.url) || '';
-  const [tab, setTab] = useState(() => (location.hash === '#beams' ? 'beams' : 'sheet'));
-  // A notification opens the app at #beams: go to the Beams tab even when the app was already open.
+  // No tab picked yet: the first one (Today for the supervisor, the Sheet for the owner).
+  const [tab, setTab] = useState(() => (location.hash === '#beams' || location.hash === '#today' ? location.hash.slice(1) : ''));
+  // A notification opens the app at #beams (or #today, the evening check): go to that tab even when
+  // the app was already open.
   useEffect(() => {
-    const go = () => location.hash === '#beams' && setTab('beams');
+    const go = () => (location.hash === '#beams' || location.hash === '#today') && setTab(location.hash.slice(1));
     addEventListener('hashchange', go);
     return () => removeEventListener('hashchange', go);
   }, []);
   const [name, setName] = useState(storedName());
+  const [lang, setLang] = useState(storedLang());
+  const [langOpen, setLangOpen] = useState(false);
+  const t = useMemo(() => words(lang), [lang]);
+  const pickLang = (id) => {
+    storeLang(id);
+    setLang(id);
+    setLangOpen(false);
+  };
   const today = useToday();
   const [toastEl, toast] = useToast();
 
@@ -205,17 +230,19 @@ function Main({ user, production }) {
   if (!on) {
     return (
       <div class="center">
-        <h2 style="text-align:center">No access</h2>
-        <p class="muted" style="text-align:center">This login can't open this app. The master login ticks what each login may do in the P&L app › Setup › Logins.</p>
-        <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>
+        <h2 style="text-align:center">🚫 {t('noAccess')}</h2>
+        <p class="muted" style="text-align:center">{t('noAccessNote')}</p>
+        <LangButtons lang={lang} onPick={pickLang} />
+        <button class="btn alt" onClick={() => sal.signOut()}>{t('signOut')}</button>
       </div>
     );
   }
   if (!name) {
     return (
       <div class="center">
-        <h2 style="text-align:center">Who is using this phone?</h2>
-        <p class="muted" style="text-align:center;margin-top:0">Every change from this phone will show this name.</p>
+        <LangButtons lang={lang} onPick={pickLang} />
+        <h2 style="text-align:center">🙋 {t('whoPhone')}</h2>
+        <p class="muted" style="text-align:center;margin-top:0">{t('whoPhoneNote')}</p>
         <NamePicker current="" onPick={pickName} />
       </div>
     );
@@ -230,15 +257,18 @@ function Main({ user, production }) {
   const challansRefused = !!challans.error;
   const billingRefused = billing && !!(invoices.error || prices.error);
   const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused };
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused, t, lang, goTab: setTab };
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
-  const tabs = [seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
-  const current = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+  // Today (the daily checklist) is for whoever fills the sheet without seeing money: the supervisor.
+  // The owner opens it on the Production link, so the Salary app keeps its seven tabs.
+  const tabs = [seesSheet && !seesPay && TAB.today, seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
+  const current = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
 
   let body;
   if (err) body = <div class="page"><div class="card">{"Can't open the salary data"} ({String(err.error)}).</div></div>;
   else if (!ready) body = <Loading />;
+  else if (current === 'today') body = <TodayView ctx={ctx} />;
   else if (current === 'sheet') body = <SheetView key="sheet" ctx={ctx} />;
   else if (current === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
   else if (current === 'beams') body = <BeamsView ctx={ctx} />;
@@ -251,23 +281,29 @@ function Main({ user, production }) {
     <div class="shell">
       <div class="sb-shim" />
       <div class={'top' + (current === 'sheet' || current === 'meter' ? ' gone' : '')}>
-        <div class="apptitle">{owner ? 'Salary' : 'Production'} · Jacquard Saree</div>
+        <div class="apptitle">{t('appName')} · {t(owner ? 'salary' : 'production')}</div>
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
+          <button class="langbtn" onClick={() => setLangOpen(true)} aria-label={t('language')}>🌐 {LANGS.find((l) => l.id === lang).name}</button>
           <span>{sal.mode === 'local' ? 'Trial' : name}</span>
         </div>
       </div>
       {body}
       <div class="tabs">
-        {tabs.map((t) => (
-          <button key={t.id} class={current === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
-            <span class="ic">{t.icon}</span>
-            {t.label}
-            {t.badge ? <span class="tabbadge">{t.badge}</span> : null}
+        {tabs.map((tb) => (
+          <button key={tb.id} class={current === tb.id ? 'on' : ''} onClick={() => setTab(tb.id)}>
+            <span class="ic">{tb.icon}</span>
+            {t(tb.word)}
+            {tb.badge ? <span class="tabbadge">{tb.badge}</span> : null}
           </button>
         ))}
       </div>
       {ready && !err && <ReportPopup ctx={ctx} />}
+      {langOpen && (
+        <Sheet title={'🌐 ' + t('language')} onClose={() => setLangOpen(false)}>
+          <LangButtons lang={lang} onPick={pickLang} />
+        </Sheet>
+      )}
       {toastEl}
     </div>
   );

@@ -286,7 +286,7 @@ function WorkerCard({ ids, onLeave, onMissing }) {
       <div class="sb-shim" />
       <div class="top">
         <div class="apptitle">{c.name}</div>
-        <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><span>Jacquard Saree</span></div>
+        <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><span>Tashi Creation</span></div>
       </div>
       <div class="page">
         <button class="btn" style="margin-bottom:12px" onClick={() => setBeam(true)}>🧵 Beam finished</button>
@@ -561,7 +561,7 @@ function Office({ list, onLock }) {
       <div class="sb-shim" />
       <div class="top">
         <div class="apptitle">Job cards</div>
-        <div class="top-sub"><span>Office · {workers.length} workers</span><span>Jacquard Saree</span></div>
+        <div class="top-sub"><span>Office · {workers.length} workers</span><span>Tashi Creation</span></div>
       </div>
       <div class="page">
         <div class="menubar">
