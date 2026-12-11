@@ -233,3 +233,12 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable.dense { font-size: 14px; }
 .ctable.dense th, .ctable.dense td { padding-left: 3px; padding-right: 3px; }
 .ctable.dense th { font-size: 11px; }
+
+/* Pay › Details as a table. */
+.details.tabled { padding: 2px 8px; }
+.ctable.paytable { font-size: 14px; }
+.ctable.paytable td, .ctable.paytable th { padding-left: 4px; padding-right: 4px; }
+.ctable.paytable td { padding-top: 8px; padding-bottom: 8px; }
+.ctable .inc { display: block; font-size: 11px; font-weight: 700; color: var(--accent); }
+.ctable.paytable tr.cont td { border-bottom-style: dashed; }
+.ctable.paytable td.dt { border-bottom-style: solid; }

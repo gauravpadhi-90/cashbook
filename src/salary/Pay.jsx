@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
-import { workerPay, advanceBalance, periodOf, periodLabel, shiftPeriod, sortByName, KINDS } from '../lib/salary.js';
+import { workerPay, advanceBalance, periodOf, periodLabel, shiftPeriod, sortByName, KINDS, payRows, beamPayRows } from '../lib/salary.js';
 import { passingPay, fmtInt, beamName } from '../lib/beams.js';
 import { monthLabel } from '../lib/dates.js';
 import { rupees, toPaise } from '../lib/ledger.js';
@@ -197,26 +197,8 @@ export function PayView({ ctx }) {
             {(calc.lines.length > 0 || (calc.beamLines || []).length > 0) && (
               <button class="linkbtn" onClick={() => setOpen(open === w.id ? '' : w.id)}>{open === w.id ? 'Hide details' : 'Details'}</button>
             )}
-            {open === w.id && (calc.beamLines || []).length > 0 && (
-              <div class="details">
-                {calc.beamLines.map((b) => (
-                  <div class="pl small" key={b.id}>
-                    <span>{ddmm(b.date)} · {b.machineName} {beamName(b.slot)} · {fmtInt(b.ends)} ends</span>
-                    <b>{b.charge === null ? '—' : rupees(b.charge)}</b>
-                  </div>
-                ))}
-              </div>
-            )}
-            {open === w.id && calc.lines.length > 0 && (
-              <div class="details">
-                {calc.lines.map((l, i) => (
-                  <div class="pl small" key={i}>
-                    <span>{ddmm(l.date)} · {mnames[l.machineId] || '?'}{l.incentive ? ' · incentive' : ''} · {l.meters} m × ₹{l.rate}</span>
-                    <b>{rupees(l.pay)}</b>
-                  </div>
-                ))}
-              </div>
-            )}
+            {open === w.id && (calc.beamLines || []).length > 0 && <BeamTable lines={calc.beamLines} />}
+            {open === w.id && calc.lines.length > 0 && <MeterTable lines={calc.lines} names={mnames} />}
 
             {paid ? (
               <div class="paidline">
@@ -234,6 +216,68 @@ export function PayView({ ctx }) {
         );
       })}
       <p class="small muted">Cash pays go into the jacquard cashbook as a Wages (or Salary) entry.</p>
+    </div>
+  );
+}
+
+// ---- Details as tables (sorted by date, then machine; totals at the bottom) ----
+
+const num = (v) => (Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const amt = (paise) => rupees(paise).replace('₹', '');
+
+// Each date shows once, on the first row of its day (rowSpan); rows inside a day get a dashed line.
+function byDay(rows) {
+  return rows.map((r, i) => {
+    const first = i === 0 || rows[i - 1].date !== r.date;
+    let span = 1;
+    if (first) while (i + span < rows.length && rows[i + span].date === r.date) span++;
+    const last = i === rows.length - 1 || rows[i + 1].date !== r.date;
+    return { r, span: first ? span : 0, last };
+  });
+}
+
+function MeterTable({ lines, names }) {
+  const t = payRows(lines, names);
+  return (
+    <div class="details tabled">
+      <table class="ctable paytable">
+        <thead><tr><th>Date</th><th>Machine</th><th class="num">Meters</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+          {byDay(t.rows).map(({ r: l, span, last }, i) => (
+            <tr key={i} class={'still' + (last ? '' : ' cont')}>
+              {span > 0 && <td class="dt" rowSpan={span}>{ddmm(l.date)}</td>}
+              <td>{l.machine}{l.incentive && <span class="inc">incentive</span>}</td>
+              <td class="num">{num(l.meters)}</td>
+              <td class="num">{num(l.rate)}</td>
+              <td class="num">{amt(l.pay)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr><td colSpan={2}>Total</td><td class="num">{num(t.meters)}</td><td /><td class="num">{amt(t.pay)}</td></tr></tfoot>
+      </table>
+    </div>
+  );
+}
+
+function BeamTable({ lines }) {
+  const t = beamPayRows(lines);
+  return (
+    <div class="details tabled">
+      <table class="ctable paytable">
+        <thead><tr><th>Date</th><th>Machine</th><th>Beam</th><th class="num">Ends</th><th class="num">Charge</th></tr></thead>
+        <tbody>
+          {byDay(t.rows).map(({ r: b, span, last }) => (
+            <tr key={b.id} class={'still' + (last ? '' : ' cont')}>
+              {span > 0 && <td class="dt" rowSpan={span}>{ddmm(b.date)}</td>}
+              <td>{b.machineName}</td>
+              <td>{beamName(b.slot).replace(/ beam$/, '')}</td>
+              <td class="num">{fmtInt(b.ends)}</td>
+              <td class="num">{b.charge == null ? '—' : amt(b.charge)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr><td colSpan={3}>Total · {t.rows.length} beam{t.rows.length === 1 ? '' : 's'}</td><td /><td class="num">{amt(t.charge)}</td></tr></tfoot>
+      </table>
     </div>
   );
 }

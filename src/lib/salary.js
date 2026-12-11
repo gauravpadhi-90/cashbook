@@ -416,6 +416,34 @@ export function dayTitle(ymd) {
   return shortDate(ymd);
 }
 
+// ---- Pay details as a table (Pay tab › Details) ----
+
+// A worker's meter lines by date, then machine (by name, 2 before 10), plain meters before incentive,
+// with the totals. names: { machineId: name }. pay is in paise.
+export function payRows(lines, names) {
+  const nm = (id) => String((names && names[id]) || '?');
+  const rows = (lines || [])
+    .map((l) => ({ ...l, machine: nm(l.machineId) }))
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      const unknown = (a.machine === '?') - (b.machine === '?'); // a machine no longer there goes last
+      return unknown || a.machine.localeCompare(b.machine, 'en', { numeric: true }) || (a.incentive ? 1 : 0) - (b.incentive ? 1 : 0);
+    });
+  const meters = Math.round(rows.reduce((t, r) => t + (Number(r.meters) || 0), 0) * 100) / 100;
+  const pay = rows.reduce((t, r) => t + (Number(r.pay) || 0), 0);
+  return { rows, meters, pay };
+}
+
+// A passing worker's beams by date, then machine, then beam, with the total of the charges known.
+export function beamPayRows(lines) {
+  const rows = [...(lines || [])].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return String(a.machineName || '').localeCompare(String(b.machineName || ''), 'en', { numeric: true }) || (a.slot || 0) - (b.slot || 0);
+  });
+  const charge = rows.reduce((t, r) => t + (r.charge == null ? 0 : Number(r.charge) || 0), 0);
+  return { rows, charge, unknown: rows.filter((r) => r.charge == null).length };
+}
+
 // ---- Job cards (what a worker sees with his PIN) ----
 
 // One day of a worker's job card, or null when he has nothing that day. Only what he wove, as

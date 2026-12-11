@@ -6,7 +6,7 @@ import {
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
   cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals, officeGroups,
-} from '../src/lib/salary.js';
+ payRows, beamPayRows } from '../src/lib/salary.js';
 import { after } from 'node:test';
 import { createLocalBackend } from '../src/store/backend-local.js';
 import { checked, checkWrites, closeCheck } from './firestore-check.js';
@@ -513,4 +513,29 @@ test('machine groups: saved in the settings, copied by name to the office list, 
   assert.deepEqual(list().groups, [{ name: 'Front line', machines: ['M1'] }]);
   assert.equal(master().groupsSig, JSON.stringify(renamed));
   assert.equal(master().pin, '482915'); // the PIN stays
+});
+
+test('pay details as a table: by date, then machine (2 before 10), incentive after; totals', () => {
+  const names = { m6: '6', m5: '5', m10: '10', m2: '2' };
+  const lines = [
+    { date: '2026-11-03', machineId: 'm6', meters: 21, rate: 19, pay: 39900 },
+    { date: '2026-11-02', machineId: 'm6', meters: 20, rate: 19, pay: 38000 },
+    { date: '2026-11-02', machineId: 'm10', meters: 16.5, rate: 19, pay: 31350 },
+    { date: '2026-11-02', machineId: 'm5', meters: 4, rate: 19, pay: 7600, incentive: true },
+    { date: '2026-11-02', machineId: 'm5', meters: 16, rate: 19, pay: 30400 },
+    { date: '2026-11-02', machineId: 'm2', meters: 22, rate: 19, pay: 41800 },
+    { date: '2026-11-02', machineId: 'gone', meters: 1, rate: 19, pay: 1900 },
+  ];
+  const t = payRows(lines, names);
+  assert.deepEqual(t.rows.map((r) => r.date.slice(8) + ' ' + r.machine + (r.incentive ? ' inc' : '')), ['02 2', '02 5', '02 5 inc', '02 6', '02 10', '02 ?', '03 6']);
+  assert.equal(t.meters, 100.5);
+  assert.equal(t.pay, 190950);
+  assert.deepEqual(payRows([], names), { rows: [], meters: 0, pay: 0 });
+  const b = beamPayRows([
+    { id: 'x', date: '2026-11-05', machineName: 'M10', slot: 1, ends: 7600, charge: 120000 },
+    { id: 'y', date: '2026-11-05', machineName: 'M2', slot: 2, ends: 1200, charge: null },
+    { id: 'z', date: '2026-11-03', machineName: 'M9', slot: 1, ends: 7600, charge: 120000 },
+  ]);
+  assert.deepEqual(b.rows.map((r) => r.id), ['z', 'y', 'x']);
+  assert.deepEqual([b.charge, b.unknown], [240000, 1]);
 });
