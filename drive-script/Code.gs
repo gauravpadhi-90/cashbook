@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 5;
+var VERSION = 6;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -38,6 +38,7 @@ var PATHS = {
   beam: /^salary\/jacquard\/beams\/[A-Za-z0-9]{8,40}$/,
   challan: /^salary\/jacquard\/challans\/[A-Za-z0-9]{8,40}$/,
   bank: /^bank\/(jacquard|viscose|personal)\/uploads\/[A-Za-z0-9_-]{8,60}$/,
+  report: /^salary\/jacquard\/beamReports\/[A-Za-z0-9]{10,40}$/,
 };
 
 var ACTIONS = {
@@ -48,6 +49,7 @@ var ACTIONS = {
   register: register,
   unregister: unregister,
   notify: notify,
+  cardPhoto: cardPhoto,
   testPush: testPush,
   update: selfUpdate,
   rules: rulesStatus,
@@ -139,7 +141,19 @@ function checkPath(kind, path) {
 // A beam keeps its card photo in "photo", a delivery challan its challan photo in "photo", a bank
 // upload its statement file in "drive".
 function fileRef(doc, kind) {
-  return (doc && (kind === 'beam' || kind === 'challan' ? doc.photo : doc.drive)) || {};
+  return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' ? doc.photo : doc.drive)) || {};
+}
+
+// A beam passed from a worker's Beam passed report keeps the report's photo: the file was made for
+// the report, so it is checked against the report (which must still point to that same file).
+function photoOwner(doc, kind, path, id, token) {
+  var ref = fileRef(doc, kind);
+  if (kind !== 'beam' || !ref.report) return path;
+  var rp = 'salary/jacquard/beamReports/' + String(ref.report);
+  checkPath('report', rp);
+  var rep = readDoc(rp, token);
+  if (!rep || fileRef(rep, 'report').id !== id) throw new Error('not-found');
+  return rp;
 }
 
 // ---- Files ----
@@ -167,9 +181,11 @@ function filePut(req) {
 
 function fileGet(req) {
   checkPath(req.kind, req.path);
+  // A report can be read by its id without a login, so its photo needs the Beams tick too.
+  if (req.kind === 'report') checkBeams(req.token);
   var doc = readDoc(req.path, req.token);
   if (!doc || fileRef(doc, req.kind).id !== req.id) throw new Error('not-found');
-  var file = ourFile(req.id, req.path);
+  var file = ourFile(req.id, photoOwner(doc, req.kind, req.path, req.id, req.token));
   var blob = file.getBlob();
   return { name: file.getName(), mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
 }
@@ -286,9 +302,36 @@ function notify(req) {
   if (!rep || rep.state !== 'new') throw new Error('not-found');
   if (!(rep.at > Date.now() - 30 * 60 * 1000)) throw new Error('too-late');
   cache.put('n:' + id, '1', 21600);
+  if (rep.kind === 'pass') {
+    return send(phones(), 'Beam passed?', (rep.machineName || 'A machine') + ', sent by ' + (rep.worker || 'a worker') + ' with a photo. Tap to check.', 'beam-' + id);
+  }
   var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
   var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
   return send(phones(), 'Beam finished?', body, 'beam-' + id);
+}
+
+// A worker's job card (no login) sends the photo of a Beam passed report: the beam cart at its loom.
+// Anyone may call it, so it takes one photo, once, for a new Beam passed report of the last two hours
+// that has none yet. The file is made for that report, so only a login that may see the report can
+// open it. The job card then writes the file's id on the report.
+var CARD_PHOTO_BYTES = 1024 * 1024;
+function cardPhoto(req) {
+  var id = String(req.report || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) throw new Error('bad-report');
+  var path = 'salary/jacquard/beamReports/' + id;
+  var cache = CacheService.getScriptCache();
+  if (cache.get('p:' + id)) throw new Error('already');
+  var rep = readDoc(path, null);
+  if (!rep || rep.state !== 'new' || rep.kind !== 'pass') throw new Error('not-found');
+  if (rep.photo) throw new Error('already');
+  if (!(rep.at > Date.now() - 2 * 3600 * 1000)) throw new Error('too-late');
+  var bytes = Utilities.base64Decode(String(req.data || ''));
+  if (!bytes.length || bytes.length > CARD_PHOTO_BYTES) throw new Error('bad-size');
+  var name = istDate(0) + ' ' + cleanName(rep.machineName || 'Loom') + ' passed by ' + cleanName(rep.worker || 'worker') + '.jpg';
+  var file = folderFor(['Beam carts', rep.machineName || 'Loom']).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
+  file.setDescription('tashi:' + path);
+  cache.put('p:' + id, '1', 21600);
+  return { id: file.getId(), size: bytes.length };
 }
 
 function testPush(req) {

@@ -10,6 +10,8 @@ import { rupees } from '../lib/ledger.js';
 import { Menu, MenuItem, Sheet } from '../app/ui.jsx';
 import { machinesListId } from '../lib/salary.js';
 import { publicSlots, beamName, slotsText } from '../lib/beams.js';
+import { shrinkPhoto } from '../lib/photo.js';
+import { LANGS, storedLang, storeLang, words } from '../lib/i18n.js';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -197,15 +199,31 @@ function CardBody({ c, pay, from, to, halves, today }) {
   );
 }
 
-// Beam finished: any worker can report any loom. It only counts once the supervisor checks it in
-// the Production app (a popup there, and a phone notification).
-function BeamFinished({ ids, workerName, onClose }) {
+// The looms on the job card: the machine list the job cards read (and the Drive script's link).
+function useLooms() {
   const [listId, setListId] = useState('');
   useEffect(() => {
     machinesListId().then(setListId);
   }, []);
   const list = useDoc(listId ? S('cards', listId) : null);
-  const machines = (list.data && list.data.machines) || [];
+  return { ready: list.ready, machines: (list.data && list.data.machines) || [], drive: list.data && list.data.drive };
+}
+
+function LoomGrid({ machines, mid, onPick }) {
+  return (
+    <div class="machinegrid">
+      {machines.map((m) => (
+        <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => onPick(m)}>{m.name}</button>
+      ))}
+    </div>
+  );
+}
+
+// Beam finished: any worker can report any loom. It only counts once the supervisor checks it in
+// the Production app (a popup there, and a phone notification).
+function BeamFinished({ ids, workerName, t, onClose }) {
+  const looms = useLooms();
+  const machines = looms.machines;
   const [mid, setMid] = useState('');
   const [ticks, setTicks] = useState({});
   const [state, setState] = useState(''); // '' | 'sending' | 'sent' | error text
@@ -220,38 +238,35 @@ function BeamFinished({ ids, workerName, onClose }) {
   };
   const chosen = Object.keys(ticks).filter((k) => ticks[k]).map(Number).sort((a, b) => a - b);
   function send() {
-    if (!chosen.length) return setState('Tap the beam that finished.');
+    if (!chosen.length) return setState(t('pickBeam'));
     setState('sending');
     beamStore
       .sendReport({ card: ids.cardId, worker: workerName, machine, slots: chosen })
       .then((id) => {
         setState('sent');
-        files.notify(list.data && list.data.drive, id).catch(() => {});
+        files.notify(looms.drive, id).catch(() => {});
       })
-      .catch(() => setState('Not sent. Check the internet and try again.'));
+      .catch(() => setState(t('notSent')));
   }
   return (
-    <Sheet title="Beam finished" onClose={onClose}>
+    <Sheet title={'🧵 ' + t('beamFinished')} onClose={onClose}>
       {state === 'sent' ? (
         <>
-          <p><b>Sent.</b> The supervisor will check {machine ? machine.name + ' (' + slotsText(chosen) + ')' : 'the loom'} and confirm it.</p>
-          <button class="btn" onClick={onClose}>Done</button>
+          <p class="bigdone">✅ {machine ? machine.name + ' (' + slotsText(chosen) + ')' : ''}</p>
+          <p>{t('sentCheck')}</p>
+          <button class="btn" onClick={onClose}>{t('done')}</button>
         </>
-      ) : !list.ready ? (
-        <p class="muted">Opening the machines…</p>
+      ) : !looms.ready ? (
+        <p class="muted">{t('opening')}</p>
       ) : !machines.length ? (
-        <p>No machines are set up for beams yet. Tell the supervisor.</p>
+        <p>{t('noLooms')}</p>
       ) : (
         <>
-          <p class="small muted" style="margin-top:-6px">Which machine's beam finished? You can send it for any loom.</p>
-          <div class="machinegrid">
-            {machines.map((m) => (
-              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => pickMachine(m)}>{m.name}</button>
-            ))}
-          </div>
+          <p class="stepq">1️⃣ {t('pickLoom')}</p>
+          <LoomGrid machines={machines} mid={mid} onPick={pickMachine} />
           {machine && slots.length > 1 && (
             <>
-              <p class="small muted" style="margin:14px 0 6px">Which beam finished? Tap one, or both.</p>
+              <p class="stepq">2️⃣ {t('pickBeam')}</p>
               <div class="machinegrid beamgrid">
                 {slots.map((n) => (
                   <button key={n} class={ticks[n] ? 'on' : ''} onClick={() => setTicks({ ...ticks, [n]: !ticks[n] })}>{beamName(n)}</button>
@@ -261,8 +276,97 @@ function BeamFinished({ ids, workerName, onClose }) {
           )}
           {state && state !== 'sending' && <p class="small out">{state}</p>}
           <button class="btn" style="margin-top:12px" disabled={!machine || !chosen.length || state === 'sending'} onClick={send}>
-            {state === 'sending' ? 'Sending…' : !machine ? 'Choose the machine' : !chosen.length ? 'Tap the beam that finished' : 'Send: ' + machine.name + ' ' + slotsText(chosen) + ' finished'}
+            {state === 'sending' ? t('sending') : '📤 ' + t('send') + (machine && chosen.length ? ': ' + machine.name + ' ' + slotsText(chosen) : '')}
           </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// Beam passed: the worker taps the loom and takes one photo of the beam cart at it. The supervisor
+// checks the photo in the Production app and types the beam number and meters there.
+function BeamPassed({ ids, workerName, t, onClose }) {
+  const looms = useLooms();
+  const machines = looms.machines;
+  const [mid, setMid] = useState('');
+  const [photo, setPhoto] = useState(null); // { blob, url }
+  const [reportId, setReportId] = useState(''); // made once; a failed photo is sent again for it
+  const [state, setState] = useState(''); // '' | 'sending' | 'sent' | error text
+  const machine = machines.find((m) => m.id === mid) || null;
+
+  async function pick(file) {
+    if (!file || (photo && photo.sent)) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      setPhoto({ blob, url: URL.createObjectURL(blob) });
+      setState('');
+    } catch (e) {
+      setState(t('notSent'));
+    }
+  }
+
+  async function send() {
+    if (!machine || !photo) return;
+    setState('sending');
+    try {
+      let id = reportId;
+      if (!id) {
+        id = await beamStore.sendPassReport({ card: ids.cardId, worker: workerName, machine });
+        setReportId(id);
+      }
+      let r = photo.sent;
+      if (!r) {
+        r = await files.cardPhoto(looms.drive, id, photo.blob);
+        setPhoto((p) => ({ ...p, sent: r }));
+      }
+      await beamStore.reportPhoto(id, r);
+      setState('sent');
+      files.notify(looms.drive, id).catch(() => {});
+    } catch (e) {
+      setState(t('notSent'));
+    }
+  }
+
+  return (
+    <Sheet title={'🛞 ' + t('beamPassed')} onClose={onClose}>
+      {state === 'sent' ? (
+        <>
+          <p class="bigdone">✅ {machine ? machine.name : ''}</p>
+          {photo && <img class="cartphoto" src={photo.url} alt="" />}
+          <p>{t('sentCheck')}</p>
+          <button class="btn" onClick={onClose}>{t('done')}</button>
+        </>
+      ) : !looms.ready ? (
+        <p class="muted">{t('opening')}</p>
+      ) : !machines.length ? (
+        <p>{t('noLooms')}</p>
+      ) : (
+        <>
+          <p class="stepq">1️⃣ {t('pickLoom')}</p>
+          {reportId && machine ? (
+            <div class="machinegrid"><button class="on" disabled>{machine.name}</button></div>
+          ) : (
+            <LoomGrid machines={machines} mid={mid} onPick={(m) => { setMid(m.id); setState(''); }} />
+          )}
+          {machine && (
+            <>
+              <p class="stepq">2️⃣ 📷</p>
+              {photo && <img class="cartphoto" src={photo.url} alt="" />}
+              {!(photo && photo.sent) && (
+                <label class={'btn' + (photo ? ' alt' : '')} style="display:block;text-align:center">
+                  📷 {photo ? t('retake') : t('cartPhoto')}
+                  <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(e.target.files && e.target.files[0])} />
+                </label>
+              )}
+            </>
+          )}
+          {state && state !== 'sending' && <p class="small out">{state}</p>}
+          {machine && photo && (
+            <button class="btn" style="margin-top:12px" disabled={state === 'sending'} onClick={send}>
+              {state === 'sending' ? t('sending') : '📤 ' + t('send') + ': ' + machine.name}
+            </button>
+          )}
         </>
       )}
     </Sheet>
@@ -274,7 +378,13 @@ function WorkerCard({ ids, onLeave, onMissing }) {
   const pay = useDoc(S('cardPay', ids.payId));
   const today = todayIST();
   const [period, setPeriod] = useState(periodOf(today));
-  const [beam, setBeam] = useState(false);
+  const [beam, setBeam] = useState(''); // '' | 'finished' | 'passed'
+  const [lang, setLang] = useState(storedLang);
+  const t = words(lang);
+  const pickLang = (id) => {
+    storeLang(id);
+    setLang(id);
+  };
   useEffect(() => {
     if (card.ready && !card.data && onMissing) onMissing(card.error);
   }, [card]);
@@ -289,7 +399,15 @@ function WorkerCard({ ids, onLeave, onMissing }) {
         <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><span>Tashi Creation</span></div>
       </div>
       <div class="page">
-        <button class="btn" style="margin-bottom:12px" onClick={() => setBeam(true)}>🧵 Beam finished</button>
+        <div class="langs">
+          {LANGS.map((l) => (
+            <button key={l.id} class={lang === l.id ? 'on' : ''} onClick={() => pickLang(l.id)}>{l.name}</button>
+          ))}
+        </div>
+        <div class="beambtns">
+          <button class="btn" onClick={() => setBeam('finished')}><span class="bi">🧵</span>{t('beamFinished')}</button>
+          <button class="btn" onClick={() => setBeam('passed')}><span class="bi">🛞</span>{t('beamPassed')}</button>
+        </div>
         <div class="menubar">
           <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
           <div class="menu-date">{periodLabel(period)}</div>
@@ -298,7 +416,8 @@ function WorkerCard({ ids, onLeave, onMissing }) {
         <CardBody c={c} pay={pay.data} from={from} to={to} halves={[period]} today={today} />
         <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
       </div>
-      {beam && <BeamFinished ids={ids} workerName={c.name} onClose={() => setBeam(false)} />}
+      {beam === 'finished' && <BeamFinished ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}
+      {beam === 'passed' && <BeamPassed ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}
     </div>
   );
 }

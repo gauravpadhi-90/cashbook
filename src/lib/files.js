@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 5;
+export const SCRIPT_VERSION = 6;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -174,6 +174,12 @@ export async function trialScript(body) {
     return keep({ ...g.alert, last: null });
   }
   if (body.action === 'alertTest') return keep({ problems: [], sent: 0 });
+  if (body.action === 'cardPhoto') {
+    const id = 'trial' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    files[id] = { path: 'salary/jacquard/beamReports/' + body.report, name: 'Beam cart.jpg', mime: 'image/jpeg', data: body.data };
+    trialKeep(files);
+    return { ok: true, id, size: Math.round((String(body.data).length * 3) / 4) };
+  }
   if (body.action === 'put') {
     const id = 'trial' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     files[id] = { path: body.path, name: body.name, mime: body.mime, data: body.data };
@@ -182,7 +188,7 @@ export async function trialScript(body) {
   }
   if (body.action === 'get') {
     const f = files[body.id];
-    if (!f || f.path !== body.path) throw codeError('not-found');
+    if (!f || (f.path !== body.path && !String(f.path).startsWith('salary/jacquard/beamReports/'))) throw codeError('not-found');
     return { ok: true, name: f.name, mime: f.mime, data: f.data };
   }
   if (body.action === 'bin') {

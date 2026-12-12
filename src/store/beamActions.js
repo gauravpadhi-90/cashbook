@@ -39,7 +39,9 @@ export function makeBeamStore(backend) {
     // A passing: one record per beam ticked. items: [{ slot, quality, colour, beamNo, meters }]
     // The beam quality's ends and pattern are copied, so later changes don't alter old passings.
     // Returns the new ids at once (photos wait under them) and done, when Firebase has it.
-    savePassing({ machine, date, passer, items, email, by }) {
+    // report: a worker's Beam passed report this passing answers. Its photo becomes each beam's
+    // photo, and the report is marked checked (Yes) in the same save.
+    savePassing({ machine, date, passer, items, email, by, report }) {
       const ids = [];
       const writes = [];
       for (const i of items) {
@@ -65,8 +67,14 @@ export function makeBeamStore(backend) {
             email,
             by,
             at: NOW,
+            ...(report && report.photo && report.photo.id
+              ? { photo: { state: 'kept', id: report.photo.id, size: report.photo.size || 0, email, at: NOW, report: report.id } }
+              : {}),
           },
         });
+      }
+      if (report) {
+        writes.push({ path: S('beamReports', report.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: ids.map((x) => x.id) } });
       }
       writes.push(log({ action: 'beam-pass', name: machine.name, beams: slotsText(items.map((i) => i.slot)), date, by }));
       return { ids, done: backend.commit(writes) };
@@ -133,6 +141,24 @@ export function makeBeamStore(backend) {
         },
       ]);
       return id;
+    },
+
+    // Beam passed, from a worker's job card (no login): only the loom; the photo follows.
+    async sendPassReport({ card, worker, machine }) {
+      const id = backend.newId();
+      await backend.commit([
+        {
+          path: S('beamReports', id),
+          mode: 'create',
+          data: { kind: 'pass', machineId: machine.id, machineName: machine.name, slots: [], card, worker, state: 'new', at: NOW },
+        },
+      ]);
+      return id;
+    },
+
+    // The job card writes the Drive file's id on its Beam passed report, once.
+    reportPhoto(reportId, { id, size }) {
+      return backend.commit([{ path: S('beamReports', reportId), mode: 'update', data: { photo: { id, size: size || 0 } } }]);
     },
 
     // The passing charges (pay side): [{ ends, from, amount }].

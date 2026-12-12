@@ -198,6 +198,29 @@ test('beam store: passing, photo, finished from a report, not finished, job card
   assert.equal(rep2.state, 'yes');
   assert.deepEqual(rep2.beamIds, ids.map((x) => x.id));
 
+  // Beam passed from the job card: only the loom, then the photo once; Yes saves the passing with it.
+  const pid = await b.sendPassReport({ card: 'c'.repeat(64), worker: 'Ramesh Shah', machine: M3 });
+  let pr = await backend.read(['salary', 'jacquard', 'beamReports', pid]);
+  assert.deepEqual([pr.kind, pr.slots.length, pr.state, pr.machineName], ['pass', 0, 'new', 'M3']);
+  await b.reportPhoto(pid, { id: 'drive9', size: 200000 });
+  pr = { id: pid, ...(await backend.read(['salary', 'jacquard', 'beamReports', pid])) };
+  assert.deepEqual(pr.photo, { id: 'drive9', size: 200000 });
+  const passed = b.savePassing({
+    machine: M3,
+    date: '2026-12-10',
+    passer: { id: 'w1', name: 'Ramesh Shah' },
+    items: [{ slot: 1, quality: KZ, colour: 'Red', beamNo: '300', meters: 1100 }],
+    email: 'sup@example.com',
+    by: 'Supervisor',
+    report: pr,
+  });
+  await passed.done;
+  const nb = await backend.read(['salary', 'jacquard', 'beams', passed.ids[0].id]);
+  assert.deepEqual([nb.photo.state, nb.photo.id, nb.photo.report, nb.passerName], ['kept', 'drive9', pid, 'Ramesh Shah']);
+  const pr2 = await backend.read(['salary', 'jacquard', 'beamReports', pid]);
+  assert.equal(pr2.state, 'yes');
+  assert.deepEqual(pr2.beamIds, [passed.ids[0].id]);
+
   await b.unfinishBeam({ id: ids[1].id, slot: 2, machineName: 'M3', date: '2026-12-09' }, 'Supervisor');
   assert.equal((await backend.read(['salary', 'jacquard', 'beams', ids[1].id])).finished, undefined);
 

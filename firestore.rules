@@ -225,20 +225,28 @@ service cloud.firestore {
     // A passing: one record per beam, saved by the login itself, at the server's time.
     function validBeam(d) {
       return d.keys().hasOnly(['machineId', 'machineName', 'slot', 'qualityId', 'qualityName', 'ends', 'pattern',
-          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at'])
+          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo'])
         && d.machineId is string && d.slot is int && d.slot >= 1 && d.slot <= 9
         && d.ends is int && d.meters is number && d.date is string && d.date.size() == 10
-        && d.email == myEmail() && d.at == request.time;
+        && d.email == myEmail() && d.at == request.time
+        && (!('photo' in d) || reportPhoto(d.photo));
+    }
+    // A passing saved from a worker's Beam passed report keeps that report's photo.
+    function reportPhoto(p) {
+      return p is map && p.keys().hasOnly(['state', 'id', 'size', 'email', 'at', 'report'])
+        && p.state == 'kept' && p.report is string && p.id is string
+        && get(/databases/$(database)/documents/salary/jacquard/beamReports/$(p.report)).data.get('photo', {}).get('id', '') == p.id;
     }
     function cardPath(card) {
       return /databases/$(database)/documents/salary/jacquard/cards/$(card);
     }
     function validReport(d) {
-      return d.keys().hasOnly(['machineId', 'machineName', 'slots', 'card', 'worker', 'state', 'at'])
+      return d.keys().hasOnly(['machineId', 'machineName', 'slots', 'card', 'worker', 'state', 'at', 'kind'])
         && d.card is string && d.card.size() == 64
         && d.worker is string && d.worker.size() > 0
         && d.machineId is string && d.machineName is string
-        && d.slots is list && d.slots.size() >= 1 && d.slots.size() <= 9
+        && d.slots is list && d.slots.size() <= 9
+        && (d.get('kind', 'finish') == 'pass' ? d.slots.size() == 0 : (d.get('kind', 'finish') == 'finish' && d.slots.size() >= 1))
         && d.state == 'new' && d.at == request.time
         && exists(cardPath(d.card)) && get(cardPath(d.card)).data.get('name', '') == d.worker;
     }
@@ -380,15 +388,26 @@ service cloud.firestore {
           || (can('sal_beam', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
         allow delete: if can('sal_beam', 'delete');
       }
+      // A Beam passed report's photo: the job card (no login) writes the Drive file's id once, within
+      // two hours. The Drive script only opens a file it made for this very report.
+      function cardPhoto() {
+        return resource.data.get('kind', '') == 'pass' && resource.data.state == 'new'
+          && !('photo' in resource.data) && onlyChanged(['photo'])
+          && request.resource.data.photo is map && request.resource.data.photo.keys().hasOnly(['id', 'size'])
+          && request.resource.data.photo.id is string && request.resource.data.photo.id.size() > 0
+          && request.resource.data.photo.id.size() < 100 && request.resource.data.photo.size is int
+          && request.time < resource.data.at + duration.value(2, 'h');
+      }
       // Beam finished reports from the job cards (no login): his card must exist and the name must be
       // his. The Drive script reads one by its id to send the notification; checking needs Edit.
       match /beamReports/{id} {
         allow get: if true;
         allow list: if can('sal_beam', 'see');
         allow create: if validReport(request.resource.data);
-        allow update: if can('sal_beam', 'edit') && resource.data.state == 'new'
-          && onlyChanged(['state', 'checkedBy', 'checkedAt', 'beamIds'])
-          && request.resource.data.state in ['yes', 'no'];
+        allow update: if (can('sal_beam', 'edit') && resource.data.state == 'new'
+            && onlyChanged(['state', 'checkedBy', 'checkedAt', 'beamIds'])
+            && request.resource.data.state in ['yes', 'no'])
+          || cardPhoto();
         allow delete: if false;
       }
       // Delivery challans (job work), each with a photo of the handwritten challan in Google Drive:

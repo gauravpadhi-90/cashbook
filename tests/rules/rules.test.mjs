@@ -321,6 +321,20 @@ test('Beam finished reports from job cards: no login, his own card and name; che
   await assertSucceeds(updateDoc(doc(s, 'salary/jacquard/beamReports/r1'), { state: 'yes', checkedBy: 'x', checkedAt: serverTimestamp(), beamIds: [] }));
   await assertFails(updateDoc(doc(s, 'salary/jacquard/beamReports/r1'), { state: 'no' })); // checked once
   await assertFails(deleteDoc(doc(s, 'salary/jacquard/beamReports/r1')));
+
+  // Beam passed: no beam chosen; the job card adds the photo's id once; the passing keeps it.
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/p0'), report({ kind: 'pass' })));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/beamReports/p0'), report({ kind: 'other', slots: [] })));
+  await assertSucceeds(setDoc(doc(n, 'salary/jacquard/beamReports/p1'), report({ kind: 'pass', slots: [] })));
+  await assertFails(updateDoc(doc(n, 'salary/jacquard/beamReports/p1'), { photo: { id: 'file1', size: 'big' } }));
+  await assertFails(updateDoc(doc(n, 'salary/jacquard/beamReports/p1'), { photo: { id: 'file1', size: 9 }, state: 'yes' }));
+  await assertSucceeds(updateDoc(doc(n, 'salary/jacquard/beamReports/p1'), { photo: { id: 'file1', size: 9 } }));
+  await assertFails(updateDoc(doc(n, 'salary/jacquard/beamReports/p1'), { photo: { id: 'file2', size: 9 } })); // once
+  await assertFails(updateDoc(doc(n, 'salary/jacquard/beamReports/r1'), { photo: { id: 'file3', size: 9 } })); // not a Beam passed report
+  const kept = (id, rep) => ({ photo: { state: 'kept', id, size: 9, email: SUP, at: serverTimestamp(), report: rep } });
+  await assertFails(setDoc(doc(s, 'salary/jacquard/beams/bp2'), beam(SUP, kept('file9', 'p1'))));
+  await assertSucceeds(setDoc(doc(s, 'salary/jacquard/beams/bp1'), beam(SUP, kept('file1', 'p1'))));
+  await assertSucceeds(updateDoc(doc(s, 'salary/jacquard/beamReports/p1'), { state: 'yes', checkedBy: 'x', checkedAt: serverTimestamp(), beamIds: ['bp1'] }));
 });
 
 test('challans: the Challans tick; the adder adds only his photo; nothing about money; old supervisors keep it', async () => {

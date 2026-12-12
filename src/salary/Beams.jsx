@@ -112,21 +112,70 @@ function afterSave(ctx, done, okText) {
     .catch((e) => ctx.toast(errorText(e)));
 }
 
-// ---- Beam finished reports ----
+// ---- Beam reports from the job cards: Beam finished, and Beam passed (with a photo) ----
 
-function ReportCard({ ctx, r }) {
+const REPORT_PATH = (id) => ['salary', 'jacquard', 'beamReports', id];
+
+// The photo a worker sent with Beam passed (the beam cart at its loom).
+function useReportPhoto(ctx, r) {
+  const [url, setUrl] = useState('');
+  const id = r && r.photo && r.photo.id;
+  useEffect(() => {
+    if (!id || !(ctx.drive || files.trial)) return undefined;
+    let alive = true;
+    let made = '';
+    files
+      .open(ctx.drive, { kind: 'report', path: REPORT_PATH(r.id), id })
+      .then((f) => {
+        made = URL.createObjectURL(f.blob);
+        if (alive) setUrl(made);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id, ctx.drive]);
+  return url;
+}
+
+function ReportCard({ ctx, r, onPass }) {
   const { data, toast, name } = ctx;
+  const pass = r.kind === 'pass';
+  const photo = useReportPhoto(ctx, pass ? r : null);
+  const [view, setView] = useState(false);
   function yes() {
     const cur = currentBeams(data.beams, r.machineId);
     const list = (r.slots || []).map((s) => cur[s]).filter((b) => b && !(b.finished && b.finished.date));
     const date = r.at ? dateOfMs(r.at) : ctx.today;
     run(beamStore.finishBeams(list, { date, report: r, by: name }), toast, list.length ? 'Marked finished.' : 'Checked. No running beam was saved for that loom.');
   }
+  const sent = 'Sent by ' + r.worker + (r.at ? ' · ' + shortDate(dateOfMs(r.at)) + ', ' + timeIST(r.at) : '');
+  if (pass) {
+    return (
+      <div class="report">
+        {photo ? (
+          <button class="linkbtn" style="padding:0" onClick={() => setView(true)} aria-label="Open the photo"><img class="rphoto" src={photo} alt="Beam cart" /></button>
+        ) : (
+          <div class="rphoto" style="display:flex;align-items:center;justify-content:center;font-size:26px">{r.photo ? '⏳' : '🚫'}</div>
+        )}
+        <div class="grow">
+          <b>🛞 {r.machineName} · Beam passed</b>
+          <div class="small muted">{sent}{r.photo ? '' : ' · no photo came'}</div>
+          <div class="row" style="gap:6px;margin-top:6px">
+            <button class="btn small" onClick={() => onPass(r)}>Yes: type beam no. and meters</button>
+            <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as not passed.')}>Not right</button>
+          </div>
+        </div>
+        {view && photo && <PhotoViewer src={photo} onClose={() => setView(false)} />}
+      </div>
+    );
+  }
   return (
     <div class="report">
       <div class="grow">
-        <b>{r.machineName} · {slotsText(r.slots)}</b>
-        <div class="small muted">Sent by {r.worker}{r.at ? ' · ' + shortDate(dateOfMs(r.at)) + ', ' + timeIST(r.at) : ''}</div>
+        <b>🧵 {r.machineName} · {slotsText(r.slots)} finished</b>
+        <div class="small muted">{sent}</div>
       </div>
       <div class="row" style="gap:6px">
         <button class="btn small" onClick={yes}>Yes, finished</button>
@@ -136,10 +185,12 @@ function ReportCard({ ctx, r }) {
   );
 }
 
-// Pops up over any tab when a worker sends Beam finished (for logins that check them).
+// Pops up over any tab when a worker sends a beam report (for logins that check them).
 export function ReportPopup({ ctx }) {
   const [later, setLater] = useState(() => load(LATER_KEY, []));
+  const [passing, setPassing] = useState(null);
   if (!ctx.can('sal_beam', 'edit')) return null;
+  if (passing) return <PassingForm ctx={ctx} machineId={passing.machineId} report={passing} onClose={() => setPassing(null)} />;
   const show = openReports(ctx.data.beamReports).filter((r) => !later.includes(r.id));
   if (!show.length) return null;
   const close = () => {
@@ -148,9 +199,9 @@ export function ReportPopup({ ctx }) {
     setLater(next);
   };
   return (
-    <Sheet title="Beam finished?" onClose={close}>
-      <p class="small muted" style="margin-top:-6px">Check the loom, then tap. Only Yes marks the beam finished.</p>
-      {show.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} />)}
+    <Sheet title="Beam reports to check" onClose={close}>
+      <p class="small muted" style="margin-top:-6px">Check the loom, then tap. Only Yes saves it.</p>
+      {show.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} onPass={setPassing} />)}
       <button class="btn alt" style="margin-top:8px" onClick={close}>Later (they stay on the Beams tab)</button>
     </Sheet>
   );
@@ -158,13 +209,18 @@ export function ReportPopup({ ctx }) {
 
 // ---- A new passing ----
 
-function PassingForm({ ctx, machineId, onClose }) {
+// report: a worker's Beam passed report being checked. Its loom, day and worker are filled in, and
+// its photo is kept on the passing (no beam card photo needed).
+function PassingForm({ ctx, machineId, report, onClose }) {
   const { data, today, toast, name } = ctx;
   const machines = sortByName(data.machineList.filter((m) => m.active !== false && hasBeams(m)));
   const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && w.active !== false));
   const [mid, setMid] = useState(machineId || (machines[0] ? machines[0].id : ''));
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(report && report.at ? dateOfMs(report.at) : today);
+  const fromReport = report ? passers.find((p) => String(p.name || '').trim().toLowerCase() === String(report.worker || '').trim().toLowerCase()) : null;
+  const reportPhoto = useReportPhoto(ctx, report && report.photo ? report : null);
   const [passerId, setPasserId] = useState(() => {
+    if (fromReport) return fromReport.id;
     const last = load(PASSER_KEY, '');
     return passers.some((p) => p.id === last) ? last : passers.length === 1 ? passers[0].id : '';
   });
@@ -198,12 +254,12 @@ function PassingForm({ ctx, machineId, onClose }) {
     setBusy(true);
     try {
       const ticked = list.filter((i) => i.on);
-      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name });
+      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report });
       for (const { slot, id } of ids) {
         const it = items[slot];
         if (it.blob) await queuePhoto({ beamId: id, machineName: machine.name, date, slot, beamNo: it.beamNo, blob: it.blob });
       }
-      if (passerId) keep(PASSER_KEY, passerId);
+      if (passerId && !report) keep(PASSER_KEY, passerId);
       onClose();
       afterSave(ctx, done, 'Passing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
     } catch (e) {
@@ -221,7 +277,13 @@ function PassingForm({ ctx, machineId, onClose }) {
   }
 
   return (
-    <Sheet title="New passing" onClose={onClose}>
+    <Sheet title={report ? '🛞 Beam passed · ' + report.machineName : 'New passing'} onClose={onClose}>
+      {report && (
+        <div class="card small" style="display:flex;gap:10px;align-items:center">
+          {reportPhoto ? <img class="rphoto" src={reportPhoto} alt="Beam cart" /> : <div class="rphoto" />}
+          <div class="grow">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that was not passed, then type the beam no. and meters.{report.photo ? ' This photo is kept with the passing.' : ''}</div>
+        </div>
+      )}
       <div class="grid2">
         <label class="f">Machine
           <select value={mid} onChange={(e) => setMid(e.target.value)}>
@@ -269,13 +331,13 @@ function PassingForm({ ctx, machineId, onClose }) {
                     ))}
                   </div>
                 )}
-                <div class="photo-row">
+                {!(report && report.photo) && <div class="photo-row">
                   {it.url && <img class="thumb" src={it.url} alt={s.name + ' card'} />}
                   <label class="btn alt small" style="flex:1;text-align:center">
                     📷 {it.blob ? 'Take again' : 'Photo of the beam card'}
                     <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(s.slot, e.target.files && e.target.files[0])} />
                   </label>
-                </div>
+                </div>}
               </>
             )}
           </div>
@@ -358,7 +420,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
     if (!file) return;
     try {
       const blob = await shrinkPhoto(file);
-      await queuePhoto({ beamId: beam.id, machineName: beam.machineName, date: beam.date, slot: beam.slot, beamNo: beam.beamNo, blob, oldId: photo.state === 'kept' ? photo.id : '' });
+      await queuePhoto({ beamId: beam.id, machineName: beam.machineName, date: beam.date, slot: beam.slot, beamNo: beam.beamNo, blob, oldId: photo.state === 'kept' && !photo.report ? photo.id : '' });
       afterSave(ctx, Promise.resolve(), 'Photo saved.');
     } catch (e) {
       toast(errorText(e));
@@ -572,9 +634,9 @@ export function BeamsView({ ctx }) {
 
       {reports.length > 0 && (
         <div class="card">
-          <h3 class="h3">Beam finished? ({reports.length})</h3>
-          {canEdit ? reports.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} />) : reports.map((r) => (
-            <div class="small" key={r.id}>{r.machineName} · {slotsText(r.slots)} · sent by {r.worker}</div>
+          <h3 class="h3">Beam reports to check ({reports.length})</h3>
+          {canEdit ? reports.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} onPass={(x) => setForm({ machineId: x.machineId, report: x })} />) : reports.map((r) => (
+            <div class="small" key={r.id}>{r.kind === 'pass' ? '🛞 ' + r.machineName + ' · passed' : '🧵 ' + r.machineName + ' · ' + slotsText(r.slots) + ' finished'} · sent by {r.worker}</div>
           ))}
         </div>
       )}
@@ -635,7 +697,7 @@ export function BeamsView({ ctx }) {
         ))}
       </div>
 
-      {form && <PassingForm ctx={ctx} machineId={form.machineId} onClose={() => setForm(null)} />}
+      {form && <PassingForm ctx={ctx} machineId={form.machineId} report={form.report} onClose={() => setForm(null)} />}
       {detail && <BeamDetail ctx={ctx} beamId={detail} waiting={waiting} onClose={() => setDetail('')} />}
       {finish && <FinishForm ctx={ctx} machine={finish} onClose={() => setFinish(null)} />}
       {notify && <NotifySheet ctx={ctx} onClose={() => setNotify(false)} />}

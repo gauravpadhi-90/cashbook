@@ -364,6 +364,49 @@ test('phone notifications: register with the Beams tick, one notification per ne
   assert.equal(w.post({ action: 'nope' }).error, 'unknown-action');
 });
 
+test('Beam passed: the job card sends one photo for its own new report; the passing keeps it', () => {
+  const w = world();
+  const RID = 'passAAAA11112222';
+  const RP = 'salary/jacquard/beamReports/' + RID;
+  const data = Buffer.from('cart photo').toString('base64');
+  const send = (extra = {}) => w.post({ action: 'cardPhoto', report: RID, data, ...extra });
+  assert.equal(send().error, 'not-found'); // no report yet
+  w.docs[RP] = { kind: 'finish', machineName: 'M3', slots: [1], worker: 'Ramesh Shah', state: 'new', at: new Date() };
+  assert.equal(send().error, 'not-found'); // a Beam finished report takes no photo
+  w.docs[RP] = { kind: 'pass', machineName: 'M3', slots: [], worker: 'Ramesh Shah', state: 'new', at: new Date(Date.now() - 3 * 3600 * 1000) };
+  assert.equal(send().error, 'too-late');
+  w.docs[RP].at = new Date();
+  assert.equal(send({ report: 'bad/../x' }).error, 'bad-report');
+  assert.equal(send({ data: '' }).error, 'bad-size');
+  const r = send();
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const file = w.filesById[r.id];
+  assert.equal(file.getDescription(), 'tashi:' + RP);
+  assert.equal(file.folder.name, 'M3');
+  assert.match(file.getName(), /M3 passed by Ramesh Shah\.jpg$/);
+  // Only once: a second photo is refused, and so is one once the report has its photo.
+  assert.equal(send().error, 'already');
+  w.docs[RP].photo = { id: r.id, size: 10 };
+
+  // Opening it from the report: only a login with the Beams tick.
+  assert.equal(w.post({ action: 'get', token: NOBODY, kind: 'report', path: RP, id: r.id }).error, 'not-allowed');
+  const g = w.post({ action: 'get', token: SEE, kind: 'report', path: RP, id: r.id });
+  assert.equal(Buffer.from(g.data, 'base64').toString(), 'cart photo');
+
+  // The passing saved from the report points to the same file, checked against the report.
+  w.docs[BEAM] = { machineId: 'm3', email: 'sup@example.com', photo: { state: 'kept', id: r.id, report: RID } };
+  assert.equal(Buffer.from(w.post({ action: 'get', token: SEE, kind: 'beam', path: BEAM, id: r.id }).data, 'base64').toString(), 'cart photo');
+  w.docs[BEAM].photo.report = 'otherAAAA111122';
+  assert.equal(w.post({ action: 'get', token: SEE, kind: 'beam', path: BEAM, id: r.id }).error, 'not-found');
+
+  // Its notification says Beam passed.
+  const RF = 'p:test';
+  w.props[RF] = JSON.stringify({ fcm: 'f'.repeat(30), email: 'sup@example.com', name: 'Sup', at: Date.now() });
+  const n = w.post({ action: 'notify', report: RID });
+  assert.equal(w.sent[w.sent.length - 1].body.message.data.title, 'Beam passed?', JSON.stringify(n));
+  assert.equal(w.sent[w.sent.length - 1].body.message.data.body, 'M3, sent by Ramesh Shah with a photo. Tap to check.');
+});
+
 test('the app side: calling the script and its error words', async () => {
   const ok = await callScript('u', { action: 'ping' }, async (url, opts) => {
     assert.equal(opts.method, 'POST');
