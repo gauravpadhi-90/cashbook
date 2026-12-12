@@ -518,3 +518,18 @@ export function expenseList(doc) {
     .map(([id, it]) => ({ id, ...it }))
     .sort((a, b) => (a.order || 0) - (b.order || 0) || byName(a, b));
 }
+
+// The month's money per meter woven, in paise: what each meter earned, what it cost (all costs, and
+// each heading), and what it left. null when nothing was woven.
+export function perMeter(totals, order = []) {
+  const m = Number(totals && totals.meters) || 0;
+  if (!(m > 0)) return null;
+  const per = (p) => Math.round((Number(p) || 0) / m);
+  return {
+    meters: m,
+    earning: per(totals.earning),
+    cost: per(totals.cost),
+    result: per(totals.earning - totals.cost),
+    headings: order.map((h) => ({ label: h, amount: per(totals.groups[h]) })),
+  };
+}

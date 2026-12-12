@@ -11,6 +11,7 @@ import { MonthView } from './Month.jsx';
 import { LoansView } from './Loans.jsx';
 import { LinksView } from './Links.jsx';
 import { SetupView } from './Setup.jsx';
+import { hashTab, useHashTab, DeskTab } from '../app/desk.js';
 import { useAccess } from '../app/useAccess.js';
 import { RulesSteps } from '../app/OwnLogin.jsx';
 
@@ -163,7 +164,10 @@ function Main({ user }) {
   const beams = useCol('beams', owner);
   const pd0 = usePnlData(owner);
   const book = useBook(owner);
-  const [tab, setTab] = useState(startPage() ? 'setup' : 'day');
+  // #logins or #drive open Setup at that page; any other tab's #id (the big-screen web app's menu) that tab.
+  const tabOf = (h) => (['logins', 'drive'].includes(h) ? 'setup' : TABS.some((t) => t.id === h) ? h : '');
+  const [tab, setTab] = useState(() => tabOf(hashTab()) || 'day');
+  useHashTab((h) => tabOf(h) && setTab(tabOf(h)));
   const [name, setName] = useState(storedName());
   const today = useToday();
   const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
@@ -297,6 +301,7 @@ function Main({ user }) {
           </button>
         ))}
       </div>
+      <DeskTab tab={tab} />
       {toastEl}
     </div>
   );

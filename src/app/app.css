@@ -296,3 +296,19 @@ table.ledger td:last-child, table.ledger th:last-child { padding-right: 8px; }
 /* A group of form fields switched off together (a login that may only look). */
 .plainset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .plainset:disabled input, .plainset:disabled select { opacity: 0.75; }
+
+/* Inside the big-screen web app (/desk/, the page's address has ?desk=1): the web app's menu takes the
+   place of the title and the bottom tabs, the page uses the wider screen, and pop-up sheets open as
+   boxes in the middle of the screen. */
+html.desk .sb-shim, html.desk .shell > .tabs, html.desk .top .apptitle { display: none; }
+html.desk .shell { max-width: 1100px; padding: 0 24px 32px; }
+html.desk .top { border-radius: 0 0 16px 16px; padding: 10px 16px; }
+html.desk .top-sub { margin-top: 0; }
+html.desk .top .units + .top-sub { margin-top: 8px; }
+html.desk .units { max-width: 420px; }
+html.desk .page { padding: 18px 0; }
+html.desk .fab { right: 32px; bottom: 28px; }
+html.desk .toast { bottom: 28px; }
+html.desk .scrim { align-items: center; }
+html.desk .sheet { max-width: 680px; border-radius: 22px; max-height: 88vh; }
+html.desk .sheetpage, html.desk .numpad { max-width: 1100px; }

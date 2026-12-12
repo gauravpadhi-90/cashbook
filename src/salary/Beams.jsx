@@ -1,3 +1,4 @@
+import { beamLeft, forecastText } from '../lib/forecast.js';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { beamStore, files } from './store.js';
 import {
@@ -5,7 +6,7 @@ import {
   checkPassing, beamRows, beamName, hasBeams,
 } from '../lib/beams.js';
 import { sortByName } from '../lib/salary.js';
-import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
+import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs, dayShort } from '../lib/dates.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js';
 import { fileErrorText } from '../lib/files.js';
@@ -574,6 +575,17 @@ function NotifySheet({ ctx, onClose }) {
 
 // ---- The tab ----
 
+// When a running beam should finish, from its meters and the loom's usual day (see lib/forecast.js).
+function ForecastLine({ beam, days, today }) {
+  const f = beamLeft({ beam, days, today });
+  const tone = f.level === 'due' || f.level === 'soon' ? 'chip bad' : f.level === 'week' ? 'chip warn' : 'muted';
+  return (
+    <div class="small" style="margin-top:3px">
+      <span class={tone}>{f.left !== null && f.level !== 'due' ? fmtInt(f.left) + ' m left · ' : ''}{forecastText(f, dayShort)}</span>
+    </div>
+  );
+}
+
 export function BeamsView({ ctx }) {
   const { data, today, toast } = ctx;
   const canAdd = ctx.can('sal_beam', 'add');
@@ -667,6 +679,7 @@ export function BeamsView({ ctx }) {
                       <span>
                         <span class="chip ok">Running</span> No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · passed {shortDate(b.date)} · {fmtInt(st.meters)} m woven
                         {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
+                        <ForecastLine beam={b} days={data.days} today={today} />
                       </span>
                     )}
                   </div>

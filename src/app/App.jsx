@@ -11,6 +11,7 @@ import { Report } from './Report.jsx';
 import { More, Setup } from './More.jsx';
 import { Bank } from './Bank.jsx';
 import { useAccess } from './useAccess.js';
+import { hashTab, useHashTab, DeskTab } from './desk.js';
 
 const LAST_KEY = 'cashbook-last-unit';
 
@@ -100,7 +101,9 @@ function Main({ user }) {
 function Books({ user, access, units }) {
   const [unit, setUnit] = useState(() => lastUnit(units));
   const seesBook = access.can('cash_' + unit);
-  const [tab, setTab] = useState(seesBook ? 'book' : 'bank');
+  // The address's #tab (the big-screen web app's menu) picks the tab; otherwise the book.
+  const [tab, setTab] = useState(() => hashTab() || (seesBook ? 'book' : 'bank'));
+  useHashTab(setTab);
   const [name, setName] = useState(storedName());
   const data = useUnitData(unit, seesBook);
   const today = useToday();
@@ -173,6 +176,7 @@ function Books({ user, access, units }) {
           ))}
         </div>
       )}
+      <DeskTab tab={current} />
       {toastEl}
     </div>
   );

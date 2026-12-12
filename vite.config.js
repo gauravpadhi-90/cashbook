@@ -32,6 +32,7 @@ export default defineConfig({
         card: page('./salary/card/index.html'),
         pnl: page('./pnl/index.html'),
         production: page('./production/index.html'),
+        desk: page('./desk/index.html'),
       },
     },
   },

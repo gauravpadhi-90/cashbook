@@ -14,6 +14,7 @@ import { MoreView } from './More.jsx';
 import { useAccess } from '../app/useAccess.js';
 import { TodayView } from './Today.jsx';
 import { LANGS, words, storedLang, storeLang } from '../lib/i18n.js';
+import { hashTab, useHashTab, DeskTab } from '../app/desk.js';
 
 function useCol(name, on) {
   const [st, setSt] = useState({ ready: !on, items: [] });
@@ -108,14 +109,10 @@ function Main({ user, production }) {
   useEffect(() => (on ? files.watchSettings(setDrive) : undefined), [on]);
   const driveUrl = (drive.data && drive.data.url) || '';
   // No tab picked yet: the first one (Today for the supervisor, the Sheet for the owner).
-  const [tab, setTab] = useState(() => (location.hash === '#beams' || location.hash === '#today' ? location.hash.slice(1) : ''));
-  // A notification opens the app at #beams (or #today, the evening check): go to that tab even when
-  // the app was already open.
-  useEffect(() => {
-    const go = () => (location.hash === '#beams' || location.hash === '#today') && setTab(location.hash.slice(1));
-    addEventListener('hashchange', go);
-    return () => removeEventListener('hashchange', go);
-  }, []);
+  // The address's #tab picks the tab: a notification opens the app at #beams (or #today, the evening
+  // check), and the big-screen web app at any tab. Followed even when the app was already open.
+  const [tab, setTab] = useState(hashTab);
+  useHashTab(setTab);
   const [name, setName] = useState(storedName());
   const [lang, setLang] = useState(storedLang());
   const [langOpen, setLangOpen] = useState(false);
@@ -299,6 +296,7 @@ function Main({ user, production }) {
         ))}
       </div>
       {ready && !err && <ReportPopup ctx={ctx} />}
+      <DeskTab tab={current} />
       {langOpen && (
         <Sheet title={'🌐 ' + t('language')} onClose={() => setLangOpen(false)}>
           <LangButtons lang={lang} onPick={pickLang} />

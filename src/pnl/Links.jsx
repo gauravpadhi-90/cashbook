@@ -62,6 +62,7 @@ export function LinksView({ ctx }) {
   // The apps' own addresses, from where this app is (the live site, or a trial copy).
   const base = location.origin + import.meta.env.BASE_URL;
   const apps = [
+    { icon: '🖥️', name: 'Tashi Creation · Web', url: base + 'desk/', note: 'Everything in one place on a computer or big screen: Home, reports with Print and Excel, and every app.', share: true },
     { icon: '📒', name: 'Tashi Creation · Cashbook', url: base, note: 'Daily cash of both units. You and Dad.' },
     { icon: '💰', name: 'Salary', url: base + 'salary/', note: 'Sheet, Meter, Pay and Upad. Owner login.' },
     { icon: '🧵', name: 'Production', url: base + 'production/', note: "The supervisor's app: meters, attendance, designs and the meter reading. Nothing about money.", share: true },

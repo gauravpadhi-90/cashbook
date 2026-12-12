@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
-import { pnlFor } from '../lib/pnl.js';
+import { pnlFor, perMeter } from '../lib/pnl.js';
+import { rupees as rsp } from '../lib/ledger.js';
 import { monthKey, shiftMonth, monthLabel, lastDayOfMonth, shortDate, dayShort, ddmmyyyy } from '../lib/dates.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
@@ -112,6 +113,8 @@ export function MonthView({ ctx }) {
   const [part, setPart] = useState('days');
   const hasLoans = ctx.pd.loans.length > 0;
   const r = pnlFor(input, month + '-01', lastDayOfMonth(month));
+  // What each meter woven earned, cost and left this month.
+  const pm = perMeter(r.totals, r.order);
   const months = [];
   for (let i = 0; i < 12; i++) {
     const mk = shiftMonth(thisMonth, -i);
@@ -267,6 +270,25 @@ export function MonthView({ ctx }) {
               <b>{rs(r.totals.cost)}</b>
             </div>
           </div>
+
+          {pm && (
+            <div class="card">
+              <h2>Per meter woven</h2>
+              <p class="small muted" style="margin-top:0">The month's money ÷ {pm.meters} m woven.</p>
+              <div class="pl"><span>Earning a meter</span><b>{rsp(pm.earning)}</b></div>
+              {pm.headings.map((h) => (
+                <div class="pl small" key={h.label}>
+                  <span class="muted">· {h.label}</span>
+                  <span>{rsp(h.amount)}</span>
+                </div>
+              ))}
+              <div class="pl"><span>Cost a meter</span><b>{rsp(pm.cost)}</b></div>
+              <div class="pl ptotal">
+                <span>{pm.result < 0 ? 'Loss a meter' : 'Profit a meter'}</span>
+                <b class={pm.result < 0 ? 'out' : 'in'}>{rsp(Math.abs(pm.result))}</b>
+              </div>
+            </div>
+          )}
 
           <div class="card ledger-card">
             <table class="ptable">
