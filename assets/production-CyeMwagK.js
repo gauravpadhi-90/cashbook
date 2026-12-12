@@ -1,0 +1,1 @@
+import{_ as e,qt as t}from"./ui-CtTwLcLh.js";import"./beams-eQRrSOUd.js";import{t as n}from"./App-DrNDD54Z.js";t(e(n,{production:!0}),document.getElementById(`app`)),`serviceWorker`in navigator&&navigator.serviceWorker.register(`/cashbook/sw.js`).catch(()=>{});

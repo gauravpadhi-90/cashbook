@@ -1,0 +1,449 @@
+rules_version = '2';
+// Safety rules for the Cashbook, Salary, Production, Job card and P&L apps.
+// Who may do what:
+// - Your own login (its email goes below as replace-with-your-email) is the master: it sees and
+//   changes everything, and only it opens Logins (access/) and the personal and trading bank
+//   accounts (bank/personal).
+// - Every other login gets, per area, the rights the master ticks in P&L › Setup › Logins: see, add,
+//   edit, delete. They are kept in access/{email}; these rules read them on every request.
+//   Areas: cash_jacquard, cash_viscose (Cashbook); bank_jacquard, bank_viscose (Bank tab);
+//   sal_sheet (daily sheet, Production link); sal_staff (workers, machines, machine groups);
+//   sal_beam (beam passing, beam card photos, checking Beam finished reports); sal_challan
+//   (delivery challans for job work and their photos); sal_bill (invoices on the challans, with
+//   the party prices and amounts: seeing it also reads the challans; only the master sets prices);
+//   sal_pay (salaries, PINs, design rates, passing charges, pay, upad); pnl (P&L and loans: seeing
+//   it also reads the jacquard cashbook, passbook and salaries it is worked out from).
+// - A login whose rights the master hasn't saved yet keeps what it had before the logins page: the
+//   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
+//   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, beams
+//   and challans, and they see the workers and machines.
+// Also: entries are never wiped, only moved to the bin; a day's cash count only on that India date,
+// locked afterwards (only the reason for a difference can be added); the opening cash and start date
+// are set once and never changed; change histories only grow; bill photos stay small; job cards
+// are read with a PIN, without signing in, and can send a Beam finished report that someone with
+// the Beams tick checks. Files in Google Drive go through a Google script that asks these rules,
+// with the person's own login, before it keeps, opens or bins a file.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && 'email' in request.auth.token;
+    }
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+    function isMe() {
+      return signedIn() && myEmail() == 'replace-with-your-email';
+    }
+    function isShared() {
+      return signedIn() && myEmail() == 'replace-with-cashbook-email';
+    }
+    function accessPath() {
+      return /databases/$(database)/documents/access/$(myEmail());
+    }
+    function salaryPath() {
+      return /databases/$(database)/documents/salary/jacquard;
+    }
+    function oldSupervisor() {
+      return exists(salaryPath()) && myEmail() in get(salaryPath()).data.get('supervisors', []);
+    }
+    function oldRights(area) {
+      return isShared()
+        ? ['see', 'add', 'edit', 'delete']
+        : ((area == 'sal_sheet' || area == 'sal_beam' || area == 'sal_challan') && oldSupervisor()
+          ? ['see', 'add', 'edit', 'delete']
+          : (area == 'sal_staff' && oldSupervisor() ? ['see'] : []));
+    }
+    // A login's rights in an area: from its access document once the master has saved it.
+    function rights(area) {
+      return exists(accessPath()) ? get(accessPath()).data.get('areas', {}).get(area, []) : oldRights(area);
+    }
+    function can(area, right) {
+      return isMe() || (signedIn() && right in rights(area));
+    }
+    function canChange(area) {
+      return isMe() || (signedIn() && rights(area).hasAny(['add', 'edit', 'delete']));
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ---- Logins: only the master ----
+    match /access/{email} {
+      allow read: if isMe() || (signedIn() && myEmail() == email);
+      allow write: if isMe();
+    }
+
+    // ---- Settings shared by the apps (the Google Drive script's link): every login reads, the master sets ----
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isMe();
+    }
+
+    // ---- Cashbook ----
+    function okUnit(unit) {
+      return unit in ['jacquard', 'viscose'];
+    }
+    function cash(unit) {
+      return 'cash_' + unit;
+    }
+    // The P&L is worked out from the jacquard cashbook: whoever sees the P&L reads it too.
+    function readBook(unit) {
+      return okUnit(unit) && (can(cash(unit), 'see') || (unit == 'jacquard' && can('pnl', 'see')));
+    }
+    function two(n) {
+      return (n < 10 ? '0' : '') + string(n);
+    }
+    function todayIST() {
+      let t = request.time + duration.value(330, 'm');
+      return string(t.year()) + '-' + two(t.month()) + '-' + two(t.day());
+    }
+    function validEntry(d) {
+      return d.type in ['in', 'out']
+        && d.amount is number
+        && d.amount > 0
+        && d.date is string
+        && d.date.size() == 10;
+    }
+    // The book's own document: the opening cash and start date are set once and never changed;
+    // categories need Edit; the logins record (which email is the master) only the master, or the
+    // shared login while there is no master yet.
+    function bookChangeOk(unit) {
+      let ch = changed();
+      return (!ch.hasAny(['settings']) || (resource.data.get('settings', null) == null && can(cash(unit), 'add')))
+        && (isMe() || (ch.hasOnly(['settings', 'categories', 'logins'])
+          && (!ch.hasAny(['categories']) || can(cash(unit), 'edit'))
+          && (!ch.hasAny(['logins']) || (isShared() && resource.data.get('logins', {}).get('me', '') == ''))));
+    }
+    // Moving an entry to the bin or back needs Delete, and changes nothing else.
+    function binChange() {
+      return request.resource.data.get('deleted', false) != resource.data.get('deleted', false);
+    }
+    function binOnly() {
+      return changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'restoredBy', 'restoredAt']);
+    }
+    match /books/{unit} {
+      allow read: if readBook(unit);
+      allow create: if okUnit(unit) && can(cash(unit), 'add')
+        && request.resource.data.keys().hasOnly(['settings', 'categories']);
+      allow update: if okUnit(unit) && bookChangeOk(unit);
+      allow delete: if false;
+      match /entries/{entry} {
+        allow read: if readBook(unit);
+        allow create: if okUnit(unit) && can(cash(unit), 'add')
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == request.time
+          && request.resource.data.get('deleted', false) == false;
+        allow update: if okUnit(unit)
+          && validEntry(request.resource.data)
+          && request.resource.data.addedAt == resource.data.addedAt
+          && (binChange() ? (binOnly() && can(cash(unit), 'delete')) : can(cash(unit), 'edit'));
+        allow delete: if false;
+      }
+      match /days/{day} {
+        allow read: if readBook(unit);
+        allow create: if okUnit(unit) && can(cash(unit), 'add')
+          && day == todayIST()
+          && request.resource.data.countedAt == request.time;
+        allow update: if okUnit(unit) && can(cash(unit), 'add')
+          && changed().hasOnly(['reason', 'fixEntryId', 'fixedBy', 'fixedAt']);
+        allow delete: if false;
+      }
+      match /log/{item} {
+        allow read: if okUnit(unit) && can(cash(unit), 'see');
+        allow create: if okUnit(unit) && canChange(cash(unit)) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+      match /photos/{photo} {
+        allow read: if okUnit(unit) && can(cash(unit), 'see');
+        allow create, update: if okUnit(unit) && (can(cash(unit), 'add') || can(cash(unit), 'edit'))
+          && request.resource.data.data is string
+          && request.resource.data.data.size() < 900000;
+        allow delete: if okUnit(unit) && can(cash(unit), 'edit');
+      }
+    }
+
+    // ---- Bank passbook (Cashbook › Bank) ----
+    // jacquard and viscose by their ticks (whoever sees the P&L also reads the jacquard passbook);
+    // personal and trading: the master only.
+    function readBank(group) {
+      return (group == 'personal' && isMe())
+        || (group in ['jacquard', 'viscose'] && (can('bank_' + group, 'see') || (group == 'jacquard' && can('pnl', 'see'))));
+    }
+    function bankCan(group, right) {
+      return (group == 'personal' && isMe()) || (group in ['jacquard', 'viscose'] && can('bank_' + group, right));
+    }
+    function bankChange(group) {
+      return (group == 'personal' && isMe()) || (group in ['jacquard', 'viscose'] && canChange('bank_' + group));
+    }
+    match /bank/{group} {
+      allow read: if readBank(group);
+      allow create, update: if bankChange(group);
+      allow delete: if false;
+      match /months/{id} {
+        allow read: if readBank(group);
+        allow create, update: if bankChange(group);
+        allow delete: if false;
+      }
+      match /uploads/{id} {
+        allow read: if readBank(group);
+        allow create: if bankCan(group, 'add');
+        // Only where its statement file is kept (Google Drive) changes, by the login sending it.
+        allow update: if bankCan(group, 'add') && changed().hasOnly(['drive'])
+          && request.resource.data.drive.email == myEmail();
+        allow delete: if bankCan(group, 'delete');
+      }
+      match /log/{item} {
+        allow read: if readBank(group);
+        allow create: if bankChange(group) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // ---- Salary, Production, Job card and P&L (salary/jacquard) ----
+    function salSee() {
+      return can('sal_sheet', 'see') || can('sal_staff', 'see') || can('sal_beam', 'see') || can('sal_challan', 'see')
+        || can('sal_bill', 'see') || can('sal_pay', 'see');
+    }
+    function salChange() {
+      return canChange('sal_sheet') || canChange('sal_staff') || canChange('sal_pay');
+    }
+    function pnlSee() {
+      return can('pnl', 'see');
+    }
+    function onlyChanged(keys) {
+      return changed().hasOnly(keys);
+    }
+    // The salary settings: design names (pay), machine groups (workers and machines), the old
+    // supervisors list (master only).
+    function configChangeOk() {
+      let ch = changed();
+      return isMe() || (ch.hasOnly(['unit', 'designNames', 'machineGroups'])
+        && (!ch.hasAny(['unit']) || salChange())
+        && (!ch.hasAny(['designNames']) || canChange('sal_pay'))
+        && (!ch.hasAny(['machineGroups']) || canChange('sal_staff')));
+    }
+    // A passing: one record per beam, saved by the login itself, at the server's time.
+    function validBeam(d) {
+      return d.keys().hasOnly(['machineId', 'machineName', 'slot', 'qualityId', 'qualityName', 'ends', 'pattern',
+          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo'])
+        && d.machineId is string && d.slot is int && d.slot >= 1 && d.slot <= 9
+        && d.ends is int && d.meters is number && d.date is string && d.date.size() == 10
+        && d.email == myEmail() && d.at == request.time
+        && (!('photo' in d) || reportPhoto(d.photo));
+    }
+    // A passing saved from a worker's Beam passed report keeps that report's photo.
+    function reportPhoto(p) {
+      return p is map && p.keys().hasOnly(['state', 'id', 'size', 'email', 'at', 'report'])
+        && p.state == 'kept' && p.report is string && p.id is string
+        && get(/databases/$(database)/documents/salary/jacquard/beamReports/$(p.report)).data.get('photo', {}).get('id', '') == p.id;
+    }
+    function cardPath(card) {
+      return /databases/$(database)/documents/salary/jacquard/cards/$(card);
+    }
+    function validReport(d) {
+      return d.keys().hasOnly(['machineId', 'machineName', 'slots', 'card', 'worker', 'state', 'at', 'kind'])
+        && d.card is string && d.card.size() == 64
+        && d.worker is string && d.worker.size() > 0
+        && d.machineId is string && d.machineName is string
+        && d.slots is list && d.slots.size() <= 9
+        && (d.get('kind', 'finish') == 'pass' ? d.slots.size() == 0 : (d.get('kind', 'finish') == 'finish' && d.slots.size() >= 1))
+        && d.state == 'new' && d.at == request.time
+        && exists(cardPath(d.card)) && get(cardPath(d.card)).data.get('name', '') == d.worker;
+    }
+    // A delivery challan for job work: the few details typed from the handwritten challan, its sarees
+    // by quality in lines (sarees is their total).
+    function validChallan(d) {
+      return d.keys().hasOnly(['no', 'date', 'party', 'sarees', 'lines', 'email', 'by', 'at', 'photo', 'editedBy', 'editedAt', 'invoice'])
+        && d.no is string && d.no.size() > 0 && d.no.size() <= 20
+        && d.date is string && d.date.size() == 10
+        && d.party is string && d.party.size() > 0 && d.party.size() <= 60
+        && d.sarees is int && d.sarees > 0 && d.sarees <= 100000
+        && (d.get('lines', null) == null || (d.lines is list && d.lines.size() >= 1 && d.lines.size() <= 20))
+        && d.email is string && d.by is string;
+    }
+    // Invoices on the challans (the Invoices tick). Each challan on an invoice carries its id, no. and
+    // date; the invoice it names must be there once the save is done.
+    function invoicePath(id) {
+      return /databases/$(database)/documents/salary/jacquard/invoices/$(id);
+    }
+    function validInvoiceRef(v) {
+      return v is map && v.keys().hasOnly(['id', 'no', 'date'])
+        && v.id is string && v.id.size() > 0 && v.id.size() <= 40
+        && v.no is string && v.no.size() > 0 && v.no.size() <= 30
+        && v.date is string && v.date.size() == 10
+        && existsAfter(invoicePath(v.id));
+    }
+    // Putting a challan on an invoice needs Add; moving it to a new no. or date, Edit; taking it off,
+    // Edit or Delete. Nothing else on the challan changes with it.
+    function invoiceChangeOk() {
+      let before = resource.data.get('invoice', null);
+      let after = request.resource.data.get('invoice', null);
+      return onlyChanged(['invoice'])
+        && ((before == null && after != null && can('sal_bill', 'add') && validInvoiceRef(after))
+          || (before != null && after != null && can('sal_bill', 'edit') && validInvoiceRef(after))
+          || (before != null && after == null && (can('sal_bill', 'edit') || can('sal_bill', 'delete'))));
+    }
+    function validInvoice(d) {
+      return d.keys().hasOnly(['no', 'date', 'party', 'vyapar', 'by', 'at', 'editedBy', 'editedAt'])
+        && d.no is string && d.no.size() > 0 && d.no.size() <= 30
+        && d.date is string && d.date.size() == 10
+        && d.party is string && d.party.size() > 0 && d.party.size() <= 60
+        && (d.get('vyapar', null) == null || (d.vyapar is number && d.vyapar > 0))
+        && d.by is string;
+    }
+    match /salary/{unit} {
+      allow read: if unit == 'jacquard' && (salSee() || pnlSee());
+      allow create: if unit == 'jacquard' && (isMe() || (salChange()
+        && request.resource.data.keys().hasOnly(['unit', 'designNames', 'machineGroups'])));
+      allow update: if unit == 'jacquard' && configChangeOk();
+      allow delete: if false;
+      match /workers/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        // A new job card PIN moves his card: the pay side changes only the card's id.
+        allow update: if can('sal_staff', 'edit')
+          || (can('sal_staff', 'delete') && onlyChanged(['active']))
+          || (canChange('sal_pay') && onlyChanged(['cardId']));
+        allow delete: if can('sal_staff', 'delete');
+      }
+      match /machines/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        // The design a machine runs from a date is set on the daily sheet.
+        allow update: if can('sal_staff', 'edit')
+          || ((can('sal_sheet', 'edit') || can('sal_sheet', 'delete')) && onlyChanged(['designs']))
+          || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        allow delete: if can('sal_staff', 'delete');
+      }
+      match /days/{day} {
+        allow read: if salSee() || pnlSee();
+        allow create, update: if canChange('sal_sheet')
+          && day.size() == 10
+          && request.resource.data.keys().hasOnly(['meters', 'incentive', 'attendance', 'reading', 'stops', 'checks', 'updatedBy', 'updatedAt'])
+          && (!('stops' in request.resource.data) || request.resource.data.stops is map)
+          && (!('checks' in request.resource.data) || request.resource.data.checks is map)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /cards/{card} {
+        allow get: if card.size() == 64;
+        allow list: if false;
+        allow create, update: if salChange();
+        allow delete: if canChange('sal_pay') || can('sal_staff', 'delete');
+      }
+      match /cardPay/{card} {
+        allow get: if card.size() == 64;
+        allow list: if false;
+        allow write: if canChange('sal_pay');
+      }
+      match /log/{item} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if (salChange() || canChange('sal_beam') || canChange('sal_challan') || canChange('sal_bill')
+            || canChange('pnl'))
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+      match /workerPay/{id} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if can('sal_pay', 'add') || can('sal_pay', 'edit');
+        allow update: if can('sal_pay', 'edit');
+        allow delete: if can('sal_pay', 'delete');
+      }
+      match /designs/{id} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if can('sal_pay', 'add');
+        allow update: if can('sal_pay', 'edit');
+        allow delete: if false;
+      }
+      match /advances/{id} {
+        allow read: if can('sal_pay', 'see');
+        allow create: if can('sal_pay', 'add');
+        // Removing an upad marks it deleted.
+        allow update: if can('sal_pay', 'delete');
+        allow delete: if false;
+      }
+      match /pays/{id} {
+        allow read: if can('sal_pay', 'see');
+        allow create, update: if can('sal_pay', 'add');
+        allow delete: if can('sal_pay', 'delete');
+      }
+      match /pnl/{id} {
+        allow read: if pnlSee();
+        allow create, update: if canChange('pnl');
+        allow delete: if can('pnl', 'delete');
+      }
+      // Beam qualities (pattern and colours) and each machine's beams: workers & machines.
+      match /beamQualities/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_staff', 'add');
+        allow update: if can('sal_staff', 'edit') || (can('sal_staff', 'delete') && onlyChanged(['active']));
+        allow delete: if false;
+      }
+      // One record per beam passed. Its card photo (in Google Drive) can be added by whoever passed
+      // it; changing anything else, or marking it finished, needs Edit.
+      match /beams/{id} {
+        allow read: if salSee() || pnlSee();
+        allow create: if can('sal_beam', 'add') && validBeam(request.resource.data);
+        allow update: if can('sal_beam', 'edit')
+          || (can('sal_beam', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
+        allow delete: if can('sal_beam', 'delete');
+      }
+      // A Beam passed report's photo: the job card (no login) writes the Drive file's id once, within
+      // two hours. The Drive script only opens a file it made for this very report.
+      function cardPhoto() {
+        return resource.data.get('kind', '') == 'pass' && resource.data.state == 'new'
+          && !('photo' in resource.data) && onlyChanged(['photo'])
+          && request.resource.data.photo is map && request.resource.data.photo.keys().hasOnly(['id', 'size'])
+          && request.resource.data.photo.id is string && request.resource.data.photo.id.size() > 0
+          && request.resource.data.photo.id.size() < 100 && request.resource.data.photo.size is int
+          && request.time < resource.data.at + duration.value(2, 'h');
+      }
+      // Beam finished reports from the job cards (no login): his card must exist and the name must be
+      // his. The Drive script reads one by its id to send the notification; checking needs Edit.
+      match /beamReports/{id} {
+        allow get: if true;
+        allow list: if can('sal_beam', 'see');
+        allow create: if validReport(request.resource.data);
+        allow update: if (can('sal_beam', 'edit') && resource.data.state == 'new'
+            && onlyChanged(['state', 'checkedBy', 'checkedAt', 'beamIds'])
+            && request.resource.data.state in ['yes', 'no'])
+          || cardPhoto();
+        allow delete: if false;
+      }
+      // Delivery challans (job work), each with a photo of the handwritten challan in Google Drive:
+      // added by the login itself at the server's time; whoever added one can add its photo;
+      // changing anything else needs Edit (who added it, and when, never change). A challan on an
+      // invoice is locked: it can't be changed or deleted until it is taken off the invoice.
+      match /challans/{id} {
+        allow read: if can('sal_challan', 'see') || can('sal_bill', 'see');
+        allow create: if can('sal_challan', 'add') && validChallan(request.resource.data)
+          && !request.resource.data.keys().hasAny(['photo', 'editedBy', 'editedAt', 'invoice'])
+          && request.resource.data.email == myEmail() && request.resource.data.at == request.time;
+        allow update: if (can('sal_challan', 'edit') && resource.data.get('invoice', null) == null
+            && validChallan(request.resource.data) && !changed().hasAny(['email', 'by', 'at', 'invoice']))
+          || ((can('sal_challan', 'edit') || (can('sal_challan', 'add') && resource.data.email == myEmail()))
+            && onlyChanged(['photo']))
+          || invoiceChangeOk();
+        allow delete: if can('sal_challan', 'delete') && resource.data.get('invoice', null) == null;
+      }
+      // Invoices: who made it, and when, never change. Only logins with the Invoices tick read them.
+      match /invoices/{id} {
+        allow read: if can('sal_bill', 'see');
+        allow create: if can('sal_bill', 'add') && validInvoice(request.resource.data)
+          && !request.resource.data.keys().hasAny(['editedBy', 'editedAt']) && request.resource.data.at == request.time;
+        allow update: if can('sal_bill', 'edit') && validInvoice(request.resource.data)
+          && !changed().hasAny(['by', 'at', 'party']);
+        allow delete: if can('sal_bill', 'delete');
+      }
+      // The party prices (a price per saree for each party, from a date) and the GST %: the master
+      // sets them; logins with the Invoices tick read them.
+      match /billing/{doc} {
+        allow read: if can('sal_bill', 'see');
+        allow write: if isMe() && doc == 'prices'
+          && request.resource.data.keys().hasOnly(['gst', 'parties', 'by', 'at'])
+          && request.resource.data.gst is number && request.resource.data.gst >= 0 && request.resource.data.gst <= 50
+          && request.resource.data.parties is map;
+      }
+    }
+  }
+}
