@@ -9,7 +9,7 @@ import { rs, short, plWord } from './fmt.js';
 import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
 import { MachinesPanel } from './Machines.jsx';
 import { inDesk } from '../app/desk.js';
-import { useBills, storedKind, KIND_KEY } from './data.js';
+import { useBills, storedKind, KIND_KEY, storedGst, GST_KEY } from './data.js';
 import { billsFor } from '../lib/invoices.js';
 
 
@@ -137,6 +137,16 @@ export function MonthView({ ctx }) {
     }
   };
   const billData = useBills(byBills);
+  // By bills, with GST or without (the tick next to the switch).
+  const [withGst, setWithGstState] = useState(storedGst);
+  const setWithGst = (v) => {
+    setWithGstState(v);
+    try {
+      localStorage.setItem(GST_KEY, v ? '1' : '0');
+    } catch (e) {
+      /* private mode: just this visit */
+    }
+  };
   const hasLoans = ctx.pd.loans.length > 0;
   const r = pnlFor(input, month + '-01', lastDayOfMonth(month));
   // What each meter woven earned, cost and left this month.
@@ -149,13 +159,16 @@ export function MonthView({ ctx }) {
   const firstMonth = monthKey(start);
   const pickedRow = r.days.find((d) => d.date === picked) || null;
   const bl = byBills && billData.ready && !billData.error ? billsFor(billData.invoices, billData.challans, billData.prices, r.from, r.to) : null;
-  // The P&L by bills: billed (before GST) less the same costs, each loan view too.
+  // The P&L by bills: the sales (with GST or before, by the tick) less the same costs, each loan view too.
+  const sales = bl ? (withGst ? bl.totals.total : bl.totals.base) : 0;
   const bt = bl && {
-    billed: bl.totals.base,
-    result: bl.totals.base - r.totals.cost,
-    results: Object.fromEntries(['none', 'interest', 'all'].map((k) => [k, bl.totals.base - (r.totals.earning - r.totals.results[k])])),
+    billed: sales,
+    gst: withGst,
+    result: sales - r.totals.cost,
+    results: Object.fromEntries(['none', 'interest', 'all'].map((k) => [k, sales - (r.totals.earning - r.totals.results[k])])),
   };
-  const billBars = bl ? Object.keys(bl.byDate).sort().filter((date) => bl.byDate[date] > 0).map((date) => ({ date, result: bl.byDate[date] })) : [];
+  const perDay = bl ? (withGst ? bl.byDateGst : bl.byDate) : {};
+  const billBars = Object.keys(perDay).sort().filter((date) => perDay[date] > 0).map((date) => ({ date, result: perDay[date] }));
   const pickedBill = billBars.find((x) => x.date === picked) || null;
   const choose = (mk) => {
     setMonth(mk);
@@ -245,6 +258,12 @@ export function MonthView({ ctx }) {
           <button class={byBills ? '' : 'on'} aria-pressed={!byBills} onClick={() => setKind('woven')}>Woven</button>
           <button class={byBills ? 'on' : ''} aria-pressed={byBills} onClick={() => setKind('bills')}>Bills</button>
         </div>
+        {byBills && (
+          <label class={'gsttick' + (withGst ? ' on' : '')}>
+            <input type="checkbox" checked={withGst} onChange={(e) => setWithGst(e.currentTarget.checked)} />
+            GST
+          </label>
+        )}
         <span class="grow" />
         <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
           <MenuItem onSelect={download}>⬇️ Download Excel ({monthLabel(month)})</MenuItem>
@@ -423,7 +442,7 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
             Sales <b>{rs(bt.billed)}</b> · Costs <b>{rs(r.totals.cost)}</b>
           </div>
           <div class="small muted">
-            {t.challans === 1 ? '1 challan' : t.challans + ' challans'} · {t.sarees} sarees · before GST{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
+            {t.challans === 1 ? '1 challan' : t.challans + ' challans'} · {t.sarees} sarees · {bt.gst ? 'with GST' : 'before GST'}{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
           </div>
           {hasLoans && (
             <div class="three">
@@ -448,7 +467,7 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
                 {dayShort(pickedBill.date)}: challans <b>{rs(pickedBill.result)}</b>
               </span>
             ) : (
-              <span class="grow muted">{bars.length ? 'Each day\'s challans at the party prices, before GST. Tap a bar.' : 'No challans in ' + monthLabel(month) + (month === thisMonth ? ' yet.' : '.')}</span>
+              <span class="grow muted">{bars.length ? 'Each day\'s challans at the party prices, ' + (bt.gst ? 'with GST' : 'before GST') + '. Tap a bar.' : 'No challans in ' + monthLabel(month) + (month === thisMonth ? ' yet.' : '.')}</span>
             )}
           </div>
           <PnlChart rows={bars} month={month} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} billed />
@@ -504,7 +523,7 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
                         <td>{x.billed ? x.no + (x.part ? ' *' : '') : <span class="muted">Not billed</span>}</td>
                         <td class="bparty">{x.party}</td>
                         <td>{x.sarees}</td>
-                        <td>{x.missing ? '⚠ ' : ''}{rs(x.base)}</td>
+                        <td>{x.missing ? '⚠ ' : ''}{rs(bt.gst ? x.total : x.base)}</td>
                       </tr>
                     ))}
                 </tbody>
@@ -512,11 +531,11 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
                   <tr>
                     <td colSpan={3}>Total</td>
                     <td>{t.sarees}</td>
-                    <td>{rs(t.base)}</td>
+                    <td>{rs(bt.gst ? t.total : t.base)}</td>
                   </tr>
                 </tfoot>
               </table>
-              <p class="small muted" style="margin:8px 4px 0">Every challan of {monthLabel(month)}, billed or not, at the party prices, before GST (GST {rs(t.gst)}). Bills newest first.{bl.bills.some((x) => x.part) ? ' * The bill also holds challans of another month; only this month\'s part is here.' : ''}</p>
+              <p class="small muted" style="margin:8px 4px 0">Every challan of {monthLabel(month)}, billed or not, at the party prices, {bt.gst ? 'with GST' : 'before GST'} (GST {rs(t.gst)}). Bills newest first.{bl.bills.some((x) => x.part) ? ' * The bill also holds challans of another month; only this month\'s part is here.' : ''}</p>
             </>
           ) : (
             <p class="muted" style="margin:4px">No challans in {monthLabel(month)}{month === thisMonth ? ' yet' : ''}.</p>

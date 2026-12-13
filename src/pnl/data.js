@@ -208,3 +208,13 @@ export function storedKind() {
     return 'woven';
   }
 }
+
+// P&L by bills with GST or without, remembered on this device (without GST at first).
+export const GST_KEY = 'pnl-bills-gst';
+export function storedGst() {
+  try {
+    return localStorage.getItem(GST_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}

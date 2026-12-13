@@ -186,7 +186,7 @@ html.desk .mchart .phead { min-height: 24px; margin-bottom: 0; }
 
 /* P&L by month: earning by weaving or by bills, a two-part switch next to the month. */
 .kindsw { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; height: 36px; flex: none; }
-.kindsw button { border: 0; background: var(--card); color: var(--ink); font-weight: 700; font-size: 13px; padding: 0 9px; }
+.kindsw button { border: 0; background: var(--card); color: var(--ink); font-weight: 700; font-size: 13px; padding: 0 8px; }
 .kindsw button + button { border-left: 1px solid var(--line); }
 .kindsw button.on { background: var(--primary); color: #fff; }
 .warnbox { background: #fff6e5; border: 1px solid #f0c27a; color: #6b3d00; }
@@ -194,3 +194,6 @@ table.btable tbody tr { cursor: default; }
 table.btable td.bparty { text-align: left; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 table.btable tfoot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink); }
 table.btable tfoot td:first-child { text-align: left; }
+.gsttick { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 700; font-size: 13px; flex: none; cursor: pointer; }
+.gsttick input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); }
+.gsttick.on { border-color: var(--primary); color: var(--primary); }

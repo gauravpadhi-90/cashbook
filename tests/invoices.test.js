@@ -221,6 +221,8 @@ test('the P&L by bills: every challan of the month at the party prices, billed o
   assert.equal(r.notBilled.length, 1);
   assert.equal(r.notBilled[0].base, 90000);
   assert.equal(r.byDate['2026-12-04'], 90000);
+  assert.equal(r.byDateGst['2026-12-04'], 94500);
+  assert.equal(r.totals.total, 252000);
   assert.equal(r.totals.base, 240000);
   assert.equal(r.totals.notBilled, 90000);
   assert.equal(r.totals.sarees, 28);

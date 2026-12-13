@@ -198,7 +198,7 @@ export function invoiceMark(invoice, challans, prices) {
 // last month). Rows: one for each bill (only its challans of these days; part when it also holds
 // challans of other days) and, for challans not on a bill yet, one for each party (no: ''). Each
 // row: sarees, amounts (before GST, GST, total, in paise), how many challans have no quality or price.
-// byDate: the amount by challan date, before GST. GST isn't income, so the P&L counts before GST.
+// byDate: the amount by challan date, before GST; byDateGst: the same with GST.
 export function billsFor(invoices, challans, prices, from, to) {
   const invById = {};
   for (const i of invoices || []) if (i) invById[i.id] = i;
@@ -215,11 +215,16 @@ export function billsFor(invoices, challans, prices, from, to) {
     groups.set(key, list);
   }
   const byDate = {};
+  const byDateGst = {};
+  const rate = gstRate(prices);
   const rows = [...groups.entries()].map(([key, cs]) => {
     const s = invoiceSums(cs, prices);
     for (const c of cs) {
       const p = challanPaise(c, prices);
-      if (p) byDate[c.date] = (byDate[c.date] || 0) + p;
+      if (p) {
+        byDate[c.date] = (byDate[c.date] || 0) + p;
+        byDateGst[c.date] = (byDateGst[c.date] || 0) + p + Math.round((p * rate) / 100);
+      }
     }
     const sums = { challans: cs.length, sarees: s.sarees, base: s.base, gst: s.gst, total: s.total, missing: s.missing.length };
     if (key.startsWith('p:')) return { id: key, no: '', date: '', party: cleanParty(cs[0].party), billed: false, part: false, ...sums };
@@ -241,5 +246,5 @@ export function billsFor(invoices, challans, prices, from, to) {
     totals.missing += r.missing;
     if (!r.billed) totals.notBilled += r.base;
   }
-  return { bills, notBilled, byDate, totals };
+  return { bills, notBilled, byDate, byDateGst, totals };
 }
