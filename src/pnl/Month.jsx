@@ -52,8 +52,13 @@ function PnlChart({ rows, month, picked, onPick, today, wide }) {
   const dayNo = (d) => Number(d.slice(8));
   const slotX = (d) => left + (dayNo(d) - 1) * band;
   const todayNo = monthKey(today) === month ? dayNo(today) : 0;
-  const showDay = (n) => n === 1 || n % 5 === 0 || n === slots || n === todayNo;
-  const axisDays = Array.from({ length: slots }, (_, i) => i + 1).filter(showDay);
+  // Day labels: 1, today, the last day, then every 5th; a label next to one already shown is left
+  // out, so two numbers never sit on top of each other (a 31-day month shows 31, not 30).
+  const axisDays = [];
+  for (const n of [1, todayNo, slots, ...Array.from({ length: Math.floor(slots / 5) }, (_, i) => (i + 1) * 5)]) {
+    if (n && !axisDays.some((m) => Math.abs(m - n) <= 1)) axisDays.push(n);
+  }
+  axisDays.sort((a, b) => a - b);
   const best = rows.reduce((a, r) => (r.result > 0 && (!a || r.result > a.result) ? r : a), null);
   const worst = rows.reduce((a, r) => (r.result < 0 && (!a || r.result < a.result) ? r : a), null);
   const tick = (v) => (v === 0 ? '0' : short(v * 100).replace('₹', ''));
