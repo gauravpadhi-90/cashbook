@@ -475,3 +475,23 @@ test('the Drive link: every login reads it, only the master sets it; statement f
   await give('look@test.app', { bank_jacquard: ['see'] });
   await assertFails(updateDoc(doc(as('look@test.app'), 'bank/jacquard/uploads/u1'), { drive: { state: 'sending', email: 'look@test.app' } }));
 });
+
+test('breakdowns, faults and shift checks: the script writes them, the office reads them; repairs setup with the pay tick', async () => {
+  await seed((db) => setDoc(doc(db, 'salary/jacquard/breakdowns/b1'), { state: 'open' }));
+  const n = nobody();
+  await assertFails(getDoc(doc(n, 'salary/jacquard/breakdowns/b1')));
+  await assertFails(setDoc(doc(n, 'salary/jacquard/breakdowns/b2'), { state: 'open' }));
+  const see = 'see2@test.app';
+  await give(see, { sal_sheet: ['see'] });
+  await assertSucceeds(getDoc(doc(as(see), 'salary/jacquard/breakdowns/b1')));
+  await assertSucceeds(getDocs(collection(as(see), 'salary/jacquard/faults')));
+  await assertSucceeds(getDocs(collection(as(see), 'salary/jacquard/shiftChecks')));
+  await assertFails(setDoc(doc(as(see), 'salary/jacquard/faults/f1'), { state: 'calling' }));
+  await assertFails(setDoc(doc(as(ME), 'salary/jacquard/breakdowns/b3'), { state: 'open' }));
+  const setup = { types: [{ id: 'loom', name: 'Loom fitter', people: ['w2'] }], supervisors: ['w3'], by: 'x', at: serverTimestamp() };
+  await assertFails(setDoc(doc(as(see), 'salary/jacquard/repairs/setup'), setup));
+  await assertSucceeds(setDoc(doc(as(ME), 'salary/jacquard/repairs/setup'), setup));
+  await assertFails(setDoc(doc(as(ME), 'salary/jacquard/repairs/other'), setup));
+  await assertFails(setDoc(doc(as(ME), 'salary/jacquard/repairs/setup'), { ...setup, extra: 1 }));
+  await assertSucceeds(getDoc(doc(as(see), 'salary/jacquard/repairs/setup')));
+});

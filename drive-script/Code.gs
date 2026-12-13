@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 6;
+var VERSION = 7;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -39,6 +39,10 @@ var PATHS = {
   challan: /^salary\/jacquard\/challans\/[A-Za-z0-9]{8,40}$/,
   bank: /^bank\/(jacquard|viscose|personal)\/uploads\/[A-Za-z0-9_-]{8,60}$/,
   report: /^salary\/jacquard\/beamReports\/[A-Za-z0-9]{10,40}$/,
+  breakdown: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
+  breakdownAudio: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
+  fault: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
+  faultAudio: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
 };
 
 var ACTIONS = {
@@ -58,6 +62,16 @@ var ACTIONS = {
   alertStatus: alertStatus,
   alertSetup: alertSetup,
   alertTest: alertTest,
+  me: me,
+  phoneOn: phoneOn,
+  phoneOff: phoneOff,
+  bdReport: bdReport,
+  bdRepaired: bdRepaired,
+  bdConfirm: bdConfirm,
+  fault: fault,
+  faultComing: faultComing,
+  shiftCheck: shiftCheck,
+  media: media,
 };
 
 function doGet() {
@@ -141,7 +155,8 @@ function checkPath(kind, path) {
 // A beam keeps its card photo in "photo", a delivery challan its challan photo in "photo", a bank
 // upload its statement file in "drive".
 function fileRef(doc, kind) {
-  return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' ? doc.photo : doc.drive)) || {};
+  if (kind === 'breakdownAudio' || kind === 'faultAudio') return (doc && doc.audio) || {};
+  return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' || kind === 'breakdown' || kind === 'fault' ? doc.photo : doc.drive)) || {};
 }
 
 // A beam passed from a worker's Beam passed report keeps the report's photo: the file was made for
@@ -701,4 +716,477 @@ function problemLines(date, days, machines, workers, reports) {
   var waiting = reports.filter(function (r) { return r.state === 'new'; }).length;
   if (waiting) out.push(waiting + ' beam report' + (waiting > 1 ? 's' : '') + ' not checked');
   return out;
+}
+
+// ---- Breakdowns, saree faults and shift checks (the job card's Android app) ----
+//
+// The job card has no login: a worker opens it with his 4-digit PIN, which gives his card's address
+// (sha256 of 'cashbook-card:' + PIN). Every request below carries that address, and the script
+// finds the worker it belongs to from the PINs, read as this Gmail (which owns the Firebase project).
+// The script alone writes breakdowns, faults and shift checks; the apps only read them.
+//
+// A breakdown: a worker reports a loom with a photo and a voice message, for one kind of repair
+// (set in the Salary app › More › Repairs). The repair people of that kind and the supervisors get
+// a ringing call on the Android app, again every hour (urgent: the loom is stopped) or every 6 hours
+// (can wait), until one marks it Repaired; then the worker who reported it confirms (No: it rings
+// again). A saree fault: the supervisor sends a worker a photo and a voice message; the worker's
+// phone rings every 15 minutes until he taps Coming.
+//
+// The board (a public record at an address every job card works out) lists what is open now, so
+// the job cards show it live; the 15-minute timer reads it to know what rings next.
+
+var REPAIR_SETUP = 'salary/jacquard/repairs/setup';
+var HOUR = 3600 * 1000;
+var FAULT_EVERY = 15 * 60 * 1000;
+var FAULT_FOR = 2 * HOUR;
+var MEDIA_BYTES = 2 * 1024 * 1024;
+var RING_FN = 'ringDue';
+var CARD = /^[0-9a-f]{64}$/;
+var RID = /^[A-Za-z0-9]{12,40}$/;
+
+function sha256hex(s) {
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
+}
+
+function boardPath() {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-board');
+}
+
+// Read as this Gmail (no safety rules), or null when there is none.
+function ownRead(path) {
+  var r = UrlFetchApp.fetch(docUrl(path), { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  var code = r.getResponseCode();
+  if (code === 404) return null;
+  if (code !== 200) throw new Error('firebase-' + code);
+  return decodeFields(JSON.parse(r.getContentText() || '{}').fields || {});
+}
+
+function encodeValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Math.round(v) === v ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (Object.prototype.toString.call(v) === '[object Array]') return { arrayValue: { values: v.map(encodeValue) } };
+  return { mapValue: { fields: encodeFields(v) } };
+}
+
+function encodeFields(o) {
+  var f = {};
+  for (var k in o) if (o[k] !== undefined) f[k] = encodeValue(o[k]);
+  return f;
+}
+
+// Writes the whole record, as this Gmail.
+function ownWrite(path, data) {
+  var r = UrlFetchApp.fetch(docUrl(path), {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+}
+
+function newId() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+}
+
+function repairSetup() {
+  var s = ownRead(REPAIR_SETUP) || {};
+  return { types: s.types || [], supervisors: s.supervisors || [] };
+}
+
+// Every active worker with his card's address, and what he does in repairs.
+function people() {
+  var setup = repairSetup();
+  var pays = {};
+  listDocs('salary/jacquard/workerPay').forEach(function (p) {
+    if (p.pin) pays[p.id] = p.pin;
+  });
+  var out = {};
+  listDocs('salary/jacquard/workers').forEach(function (w) {
+    if (w.active === false || !pays[w.id]) return;
+    out[w.id] = { id: w.id, name: w.name || '', card: sha256hex('cashbook-card:' + pays[w.id]), types: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
+  });
+  setup.types.forEach(function (t) {
+    (t.people || []).forEach(function (id) {
+      if (out[id]) out[id].types.push(t.id);
+    });
+  });
+  return { byId: out, setup: setup };
+}
+
+// The worker a card belongs to.
+function whoIs(card, ps) {
+  if (!CARD.test(String(card || ''))) throw new Error('bad-card');
+  for (var id in ps.byId) if (ps.byId[id].card === card) return ps.byId[id];
+  throw new Error('no-card');
+}
+
+function typeOf(ps, id) {
+  for (var i = 0; i < ps.setup.types.length; i++) if (ps.setup.types[i].id === id) return ps.setup.types[i];
+  return null;
+}
+
+function me(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  return {
+    worker: { id: w.id, name: w.name },
+    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
+    mine: w.types,
+    supervisor: w.supervisor,
+    // The supervisor picks the worker a saree fault goes to.
+    workers: w.supervisor ? Object.keys(ps.byId).map(function (id) { return { id: id, name: ps.byId[id].name }; }).sort(byName) : [],
+  };
+}
+
+// The Android app's phone, for one worker. One phone per worker app; a new one replaces nothing.
+function phoneOn(req) {
+  var w = whoIs(req.card, people());
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  PropertiesService.getScriptProperties().setProperty('a:' + shortHash(fcm), JSON.stringify({ fcm: fcm, worker: w.id, at: Date.now() }));
+  ensureRingTimer();
+  return { registered: true };
+}
+
+function phoneOff(req) {
+  whoIs(req.card, people());
+  PropertiesService.getScriptProperties().deleteProperty('a:' + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+function appPhones(workerIds) {
+  var want = {};
+  workerIds.forEach(function (id) { want[id] = true; });
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf('a:') !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      v.key = k;
+      if (want[v.worker]) out.push(v);
+    } catch (x) {
+      // skip a broken entry
+    }
+  }
+  return out;
+}
+
+// To the Android app: kind 'ring' rings until it is opened; 'note' sounds once; 'stop' ends a ring.
+function ring(workerIds, kind, id, title, body, page) {
+  var list = appPhones(workerIds);
+  if (!list.length) return 0;
+  var auth = ScriptApp.getOAuthToken();
+  var reqs = list.map(function (p) {
+    return {
+      url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
+      payload: JSON.stringify({ message: { token: p.fcm, data: { kind: kind, id: id, title: title || '', body: body || '', page: page || '' }, android: { priority: 'HIGH', ttl: kind === 'stop' ? '86400s' : '3600s' } } }),
+    };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  var props = PropertiesService.getScriptProperties();
+  var sent = 0;
+  res.forEach(function (r, i) {
+    if (r.getResponseCode() === 200) return sent++;
+    if (r.getResponseCode() === 404 || /UNREGISTERED/.test(r.getContentText())) props.deleteProperty(list[i].key);
+  });
+  return sent;
+}
+
+function ensureRingTimer() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === RING_FN; });
+  if (!has) ScriptApp.newTrigger(RING_FN).timeBased().everyMinutes(15).create();
+}
+
+function readBoard() {
+  var b = ownRead(boardPath()) || {};
+  return { open: b.open || [], faults: b.faults || [], checks: b.checks || {} };
+}
+
+function writeBoard(b, ps) {
+  ownWrite(boardPath(), {
+    board: true,
+    at: Date.now(),
+    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
+    open: b.open,
+    faults: b.faults,
+    checks: b.checks,
+  });
+}
+
+// The voice message or photo sent with a report, kept in Google Drive for that record.
+function keepMedia(path, folders, name, data, mime) {
+  if (!data) return null;
+  var bytes = Utilities.base64Decode(String(data));
+  if (!bytes.length || bytes.length > MEDIA_BYTES) throw new Error('bad-size');
+  var file = folderFor(folders).createFile(Utilities.newBlob(bytes, cleanMime(mime), cleanName(name)));
+  file.setDescription('tashi:' + path);
+  return { id: file.getId(), size: bytes.length, mime: cleanMime(mime) };
+}
+
+function repairers(ps, typeId, except) {
+  var out = [];
+  for (var id in ps.byId) {
+    var w = ps.byId[id];
+    if (id !== except && (w.supervisor || w.types.indexOf(typeId) >= 0)) out.push(id);
+  }
+  return out;
+}
+
+function supervisors(ps) {
+  return Object.keys(ps.byId).filter(function (id) { return ps.byId[id].supervisor; });
+}
+
+function bdTitle(d) {
+  return (d.urgent ? '🚨 ' : '🔧 ') + d.machineName + ' · ' + d.typeName;
+}
+
+function bdBody(d) {
+  return 'Sent by ' + d.reporter + (d.note ? ': ' + d.note : '') + (d.urgent ? ' · Loom stopped' : ' · Can wait');
+}
+
+function summary(d) {
+  return {
+    id: d.id, machineId: d.machineId, machineName: d.machineName, type: d.type, typeName: d.typeName, urgent: d.urgent,
+    state: d.state, reporterId: d.reporterId, reporter: d.reporter, note: d.note || '', at: d.at, nextRing: d.nextRing || 0,
+    repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
+  };
+}
+
+function bdReport(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var t = typeOf(ps, String(req.type || ''));
+  if (!t) throw new Error('bad-type');
+  var mid = String(req.machineId || '');
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(mid)) throw new Error('bad-machine');
+  var m = ownRead('salary/jacquard/machines/' + mid);
+  if (!m || m.active === false) throw new Error('bad-machine');
+  var b = readBoard();
+  for (var i = 0; i < b.open.length; i++) {
+    if (b.open[i].machineId === mid && b.open[i].type === t.id && b.open[i].state === 'open') return { id: b.open[i].id, already: true };
+  }
+  var id = newId();
+  var path = 'salary/jacquard/breakdowns/' + id;
+  var now = Date.now();
+  var urgent = !!req.urgent;
+  var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
+  var d = {
+    machineId: mid, machineName: m.name || 'Loom', type: t.id, typeName: t.name, urgent: urgent, note: cleanName(req.note || ''),
+    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1,
+    photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
+    audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    history: [{ at: now, what: 'reported', by: w.name }],
+  };
+  ownWrite(path, d);
+  d.id = id;
+  b.open.push(summary(d));
+  writeBoard(b, ps);
+  ensureRingTimer();
+  var rang = ring(repairers(ps, t.id, w.id), 'ring', id, bdTitle(d), bdBody(d), 'repairs');
+  return { id: id, rang: rang };
+}
+
+// A breakdown this card may act on: the repair people of its kind and the supervisors fix it;
+// the worker who reported it (or a supervisor) confirms it.
+function loadBd(id) {
+  if (!RID.test(String(id || ''))) throw new Error('bad-id');
+  var path = 'salary/jacquard/breakdowns/' + id;
+  var d = ownRead(path);
+  if (!d) throw new Error('not-found');
+  d.id = id;
+  return { d: d, path: path };
+}
+
+function saveBd(x, b, ps) {
+  var d = x.d;
+  var id = d.id;
+  delete d.id;
+  ownWrite(x.path, d);
+  d.id = id;
+  b.open = b.open.filter(function (s) { return s.id !== id; });
+  if (d.state !== 'closed') b.open.push(summary(d));
+  writeBoard(b, ps);
+}
+
+function bdRepaired(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!(w.supervisor || w.types.indexOf(d.type) >= 0)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  d.state = 'repaired';
+  d.repairedAt = now;
+  d.repairedBy = w.name;
+  d.repairedById = w.id;
+  d.history = (d.history || []).concat([{ at: now, what: 'repaired', by: w.name, note: cleanName(req.note || '') }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, ''), 'stop', d.id);
+  ring([d.reporterId], 'note', d.id, '✅ ' + d.machineName + ' repaired', w.name + ' says it is repaired. Check it and confirm.', 'home');
+  return { state: d.state };
+}
+
+function bdConfirm(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (d.state !== 'repaired') throw new Error('not-repaired');
+  var now = Date.now();
+  if (req.ok) {
+    d.state = 'closed';
+    d.closedAt = now;
+    d.history = (d.history || []).concat([{ at: now, what: 'confirmed', by: w.name }]);
+    saveBd(x, readBoard(), ps);
+    return { state: d.state };
+  }
+  d.state = 'open';
+  d.reopened = (d.reopened || 0) + 1;
+  d.rings = (d.rings || 0) + 1;
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: 'not repaired', by: w.name, note: cleanName(req.note || '') }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, w.id), 'ring', d.id, '↩️ ' + bdTitle(d), w.name + ' says it is still not repaired.', 'repairs');
+  return { state: d.state };
+}
+
+function fault(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var to = ps.byId[String(req.workerId || '')];
+  if (!to) throw new Error('bad-worker');
+  var id = newId();
+  var path = 'salary/jacquard/faults/' + id;
+  var now = Date.now();
+  var stamp = istDate(0) + ' ' + cleanName(to.name);
+  var f = {
+    workerId: to.id, worker: to.name, byId: w.id, by: w.name, machineName: cleanName(req.machineName || ''), note: cleanName(req.note || ''),
+    state: 'calling', at: now, nextRing: now + FAULT_EVERY,
+    photo: keepMedia(path, ['Saree faults', to.name], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
+    audio: keepMedia(path, ['Saree faults', to.name], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+  };
+  ownWrite(path, f);
+  f.id = id;
+  var b = readBoard();
+  b.faults = b.faults.filter(function (x) { return x.at > now - 24 * HOUR; });
+  b.faults.push(faultSummary(f));
+  writeBoard(b, ps);
+  ensureRingTimer();
+  var rang = ring([to.id], 'ring', id, '🧵 Saree fault · come to ' + w.name, (f.machineName ? f.machineName + ': ' : '') + (f.note || 'Come and see it.'), 'home');
+  return { id: id, rang: rang };
+}
+
+function faultSummary(f) {
+  return { id: f.id, workerId: f.workerId, worker: f.worker, byId: f.byId, by: f.by, machineName: f.machineName, note: f.note, state: f.state, at: f.at, nextRing: f.nextRing || 0, comingAt: f.comingAt || 0, photo: !!f.photo, audio: !!f.audio };
+}
+
+function faultComing(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var path = 'salary/jacquard/faults/' + req.id;
+  var f = ownRead(path);
+  if (!f) throw new Error('not-found');
+  if (f.workerId !== w.id) throw new Error('not-allowed');
+  if (f.state === 'calling' || f.state === 'missed') {
+    f.state = 'coming';
+    f.comingAt = Date.now();
+    ownWrite(path, f);
+    f.id = req.id;
+    var b = readBoard();
+    b.faults = b.faults.filter(function (x) { return x.id !== req.id; }).concat([faultSummary(f)]);
+    writeBoard(b, ps);
+    ring([w.id], 'stop', req.id);
+    ring([f.byId], 'note', req.id, w.name + ' is coming', 'About the saree fault' + (f.machineName ? ' on ' + f.machineName : '') + '.', 'home');
+  }
+  return { state: 'coming' };
+}
+
+// At the start and end of a shift the worker marks each of his looms OK or Problem.
+function shiftCheck(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var shift = req.shift === 'end' ? 'end' : 'start';
+  var items = {};
+  var n = 0;
+  for (var k in req.items || {}) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(k) || ++n > 40) continue;
+    items[k] = req.items[k] === 'ok' ? 'ok' : 'problem';
+  }
+  if (!n) throw new Error('no-looms');
+  var date = istDate(0);
+  var now = Date.now();
+  ownWrite('salary/jacquard/shiftChecks/' + date + '_' + w.id + '_' + shift, { date: date, workerId: w.id, worker: w.name, shift: shift, at: now, items: items });
+  var b = readBoard();
+  var c = b.checks[w.id] && b.checks[w.id].date === date ? b.checks[w.id] : { date: date, name: w.name };
+  c[shift] = now;
+  b.checks[w.id] = c;
+  for (var id in b.checks) if (b.checks[id].date < addDay(date, -1)) delete b.checks[id];
+  writeBoard(b, ps);
+  return { saved: true };
+}
+
+// The photo or voice message of a breakdown or a fault, for whoever it concerns.
+function media(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
+  var d = ownRead(path);
+  if (!d) throw new Error('not-found');
+  var ok = req.of === 'fault' ? w.supervisor || d.workerId === w.id : w.supervisor || d.reporterId === w.id || w.types.indexOf(d.type) >= 0;
+  if (!ok) throw new Error('not-allowed');
+  var ref = (req.what === 'audio' ? d.audio : d.photo) || {};
+  if (!ref.id) throw new Error('not-found');
+  var blob = ourFile(ref.id, path).getBlob();
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a
+// saree fault nobody answered (each 15 minutes, for 2 hours).
+function ringDue() {
+  var b = readBoard();
+  var now = Date.now();
+  var due = b.open.filter(function (s) { return s.state === 'open' && s.nextRing <= now; });
+  var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
+  if (!due.length && !calls.length) return { rang: 0 };
+  var ps = people();
+  var rang = 0;
+  due.forEach(function (s) {
+    var x = loadBd(s.id);
+    var d = x.d;
+    if (d.state !== 'open') return;
+    d.rings = (d.rings || 0) + 1;
+    d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+    var since = Math.max(1, Math.round((now - d.at) / HOUR));
+    saveBd(x, b, ps);
+    rang += ring(repairers(ps, d.type, d.reporterId), 'ring', d.id, '⏰ ' + bdTitle(d), 'Still not repaired after ' + since + ' hour' + (since > 1 ? 's' : '') + '. ' + bdBody(d), 'repairs');
+  });
+  calls.forEach(function (s) {
+    var path = 'salary/jacquard/faults/' + s.id;
+    var f = ownRead(path);
+    if (!f || f.state !== 'calling') return;
+    if (now - f.at > FAULT_FOR) f.state = 'missed';
+    else {
+      f.nextRing = now + FAULT_EVERY;
+      rang += ring([f.workerId], 'ring', s.id, '🧵 Saree fault · come to ' + f.by, (f.machineName ? f.machineName + ': ' : '') + (f.note || 'Come and see it.'), 'home');
+    }
+    ownWrite(path, f);
+    f.id = s.id;
+    b.faults = b.faults.filter(function (x) { return x.id !== s.id; }).concat([faultSummary(f)]);
+  });
+  writeBoard(b, ps);
+  return { rang: rang };
 }

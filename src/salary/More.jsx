@@ -636,6 +636,96 @@ function HistorySheet({ onClose }) {
   );
 }
 
+// Repairs: each kind of repair with the workers who fix it, and the supervisors. When a worker
+// reports a machine problem from his job card, that kind's people and the supervisors ring.
+const REPAIR_IDEAS = ['Mechanical', 'Electrical', 'Jacquard', 'Harness', 'Other'];
+
+function RepairsSheet({ ctx, onClose }) {
+  const { data, toast, name } = ctx;
+  const may = ctx.can('sal_pay', 'add') || ctx.can('sal_pay', 'edit');
+  const [setup, setSetup] = useState(null);
+  const [types, setTypes] = useState([]);
+  const [sups, setSups] = useState([]);
+  const [open, setOpen] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => sal.watchDoc(['repairs', 'setup'], (st) => {
+    if (!st.ready) return;
+    const d = st.data || {};
+    setSetup(d);
+    setTypes((d.types || []).map((t) => ({ ...t, people: t.people || [] })));
+    setSups(d.supervisors || []);
+  }), []);
+  const workers = sortByName(data.workerList.filter((w) => w.active !== false));
+  const withPin = (id) => !!(data.workerPay[id] && data.workerPay[id].pin);
+  const nameOf = (id) => (data.workerList.find((w) => w.id === id) || {}).name || '?';
+  const toggle = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : list.concat([id]));
+  const setType = (i, patch) => setTypes(types.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  function addType(n) {
+    if (types.length >= 20) return;
+    const id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    setTypes(types.concat([{ id, name: n || '', people: [] }]));
+    setOpen(id);
+  }
+  async function save() {
+    const clean = types.map((t) => ({ id: t.id, name: String(t.name || '').trim().slice(0, 30), people: t.people.slice(0, 20) })).filter((t) => t.name);
+    if (!clean.length) return toast('Add at least one kind of repair with a name.');
+    setBusy(true);
+    try {
+      await sal.saveRepairs({ types: clean, supervisors: sups.slice(0, 20) }, name);
+      toast('Saved. Job cards use it now.');
+      onClose();
+    } catch (e) {
+      toast(errorText(e));
+    }
+    setBusy(false);
+  }
+  const Picker = ({ list, onPick }) => (
+    <div class="chips wrap">
+      {workers.map((w) => (
+        <button key={w.id} class={list.includes(w.id) ? 'on' : ''} disabled={!may} onClick={() => onPick(w.id)}>
+          {w.name}{withPin(w.id) ? '' : ' ⚠️'}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <Sheet title="Repairs and supervisors" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">When a worker reports a machine problem on his job card, the people of that repair kind and the supervisors get a ringing call in the Tashi Job Card app. It rings again every hour (loom stopped) or every 6 hours (can wait) until it is repaired. ⚠️ = no job card PIN yet, so he can't get calls.</p>
+      {!setup ? <p class="muted">Opening…</p> : (
+        <>
+          <div class="card">
+            <b>👔 Supervisors</b>
+            <p class="small muted" style="margin:4px 0 8px">They hear about every repair, and can send a saree fault to a worker.</p>
+            <Picker list={sups} onPick={(id) => setSups(toggle(sups, id))} />
+          </div>
+          {types.map((t, i) => (
+            <div class="card" key={t.id}>
+              <div class="row" style="gap:8px">
+                <input class="plain grow" placeholder="Kind of repair, e.g. Electrical" value={t.name} disabled={!may} maxLength={30} onInput={(e) => setType(i, { name: e.target.value })} />
+                {may && <button class="btn small alt" onClick={() => setTypes(types.filter((_, j) => j !== i))}>Remove</button>}
+              </div>
+              <button class="linkrow" onClick={() => setOpen(open === t.id ? '' : t.id)}>
+                🔧 {t.people.length ? t.people.map(nameOf).join(', ') : 'Nobody yet: tap to pick who repairs it'} <span>{open === t.id ? '⌃' : '›'}</span>
+              </button>
+              {open === t.id && <Picker list={t.people} onPick={(id) => setType(i, { people: toggle(t.people, id) })} />}
+            </div>
+          ))}
+          {may && (
+            <div class="card">
+              <b>+ Add a kind of repair</b>
+              <div class="chips wrap" style="margin-top:8px">
+                {REPAIR_IDEAS.filter((n) => !types.some((t) => t.name === n)).map((n) => <button key={n} onClick={() => addType(n)}>+ {n}</button>)}
+                <button onClick={() => addType('')}>+ Other name</button>
+              </div>
+            </div>
+          )}
+          {may && <button class="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 function cardLink() {
   return new URL('card/', location.href.split('?')[0].replace(/[^/]*$/, '')).href;
 }
@@ -674,6 +764,7 @@ export function MoreView({ ctx }) {
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines, their designs and beams <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Pessing charges <span>›</span></button>}
+          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('repairs')}>🔧 Repairs and supervisors <span>›</span></button>}
           {(access.master || ctx.can('sal_bill')) && <button class="linkrow" onClick={() => setSheet('prices')}>🏷️ Party prices (challan invoices) <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
           {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}
@@ -699,6 +790,7 @@ export function MoreView({ ctx }) {
       {sheet === 'machines' && <MachinesSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'beamq' && <BeamQualitiesSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'charges' && <PassingChargesSheet ctx={ctx} onClose={() => setSheet('')} />}
+      {sheet === 'repairs' && <RepairsSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'history' && <HistorySheet onClose={() => setSheet('')} />}
       {sheet === 'prices' && <PartyPricesSheet ctx={ctx} onClose={() => setSheet('')} />}
     </div>

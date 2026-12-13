@@ -29,6 +29,16 @@ function fsValue(v) {
   return { mapValue: { fields: fsFields(v) } };
 }
 const fsFields = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fsValue(v)]));
+function fromValue(v) {
+  if ('nullValue' in v) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromValue);
+  return fromFields(v.mapValue.fields || {});
+}
+const fromFields = (f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, fromValue(v)]));
 
 function world(source) {
   const docs = {}; // path -> data
@@ -97,6 +107,10 @@ function world(source) {
     // The script's own Google token (this Gmail owns the Firebase project): reads everything.
     if (auth === 'Bearer oauth-token') {
       const path = m[2];
+      if (method === 'patch') {
+        docs[path] = fromFields(JSON.parse(opts.payload).fields || {});
+        return resp(200, '{}');
+      }
       if (url.includes('?pageSize')) {
         const depth = path.split('/').length + 1;
         const list = Object.keys(docs).filter((k) => k.startsWith(path + '/') && k.split('/').length === depth);
@@ -170,6 +184,7 @@ function world(source) {
   const props = {};
   const cache = {};
   const triggers = [];
+  let uuids = 0;
   const ctx = {
     UrlFetchApp: { fetch: fetchOne, fetchAll: (reqs) => reqs.map((r) => fetchOne(r.url, r)) },
     Utilities: {
@@ -183,6 +198,7 @@ function world(source) {
       computeDigest: (alg, s) => [...createHash('sha256').update(s).digest()].map((b) => (b > 127 ? b - 256 : b)),
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'UTF-8' },
+      getUuid: () => 'uuid-' + String(++uuids).padStart(4, '0') + '-0000-0000-000000000000',
     },
     DriveApp: {
       getRootFolder: () => root,
@@ -218,6 +234,7 @@ function world(source) {
         const b = {
           timeBased: () => b,
           everyDays: (n) => ((t.every = n), b),
+          everyMinutes: (n) => ((t.minutes = n), b),
           atHour: (h) => ((t.hour = h), b),
           inTimezone: (z) => ((t.zone = z), b),
           create: () => (triggers.push(t), t),
@@ -612,4 +629,146 @@ test('evening check: problems only, to the master phones, at the hour the master
   const before = w.sent.length;
   w.ctx.eveningCheck();
   assert.equal(w.sent.length, before);
+});
+
+// ---- Breakdowns, saree faults and shift checks from the job card's Android app ----
+
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const cardOf = (pin) => sha('cashbook-card:' + pin);
+const BOARD = 'salary/jacquard/cards/' + sha('cashbook-board');
+
+function factory() {
+  const w = world();
+  const people = { w1: ['Ramesh', '1111'], w2: ['Fitter Ravi', '2222'], w3: ['Sup Anil', '3333'], w4: ['Electric Suresh', '4444'], w5: ['Old', '5555'] };
+  for (const [id, [name, pin]] of Object.entries(people)) {
+    w.docs['salary/jacquard/workers/' + id] = { name, kind: 'meter', active: id !== 'w5' };
+    w.docs['salary/jacquard/workerPay/' + id] = { pin };
+  }
+  w.docs['salary/jacquard/repairs/setup'] = { types: [{ id: 'loom', name: 'Loom fitter', people: ['w2'] }, { id: 'elec', name: 'Electric', people: ['w4'] }], supervisors: ['w3'] };
+  w.docs['salary/jacquard/machines/m3'] = { name: 'M3', active: true };
+  const phone = (pin, tag) => w.post({ action: 'phoneOn', card: cardOf(pin), fcm: tag.padEnd(30, 'x') });
+  return { w, phone, card: cardOf };
+}
+const tokensTo = (w) => w.sent.map((x) => x.body.message.token.slice(0, 2));
+
+test('breakdowns: who may report, who rings, repaired, confirmed or sent back', () => {
+  const { w, phone } = factory();
+  assert.equal(w.post({ action: 'me', card: 'x' }).error, 'bad-card');
+  assert.equal(w.post({ action: 'me', card: cardOf('9999') }).error, 'no-card');
+  assert.equal(w.post({ action: 'me', card: cardOf('5555') }).error, 'no-card'); // not working here any more
+  const meR = w.post({ action: 'me', card: cardOf('1111') });
+  assert.deepEqual(meR.worker, { id: 'w1', name: 'Ramesh' });
+  assert.deepEqual(meR.types.map((t) => t.id), ['loom', 'elec']);
+  assert.equal(meR.supervisor, false);
+  assert.deepEqual(meR.workers, []);
+  assert.equal(w.post({ action: 'me', card: cardOf('3333') }).workers.length, 4);
+  for (const [pin, tag] of [['1111', 'r1'], ['2222', 'f2'], ['3333', 's3'], ['4444', 'e4']]) assert.ok(phone(pin, tag).registered);
+  assert.ok(w.triggers.some((t) => t.fn === 'ringDue' && t.minutes === 15));
+
+  const audio = Buffer.from('voice').toString('base64');
+  const photo = Buffer.from('jpeg').toString('base64');
+  assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'nope' }).error, 'bad-type');
+  assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm9', type: 'loom' }).error, 'bad-machine');
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true, note: 'Shaft broken', photo, audio, audioMime: 'audio/webm' });
+  assert.ok(r.ok && r.id, JSON.stringify(r));
+  // The loom fitter and the supervisor ring; not the electrician, not the reporter.
+  assert.deepEqual(tokensTo(w).sort(), ['f2', 's3']);
+  assert.equal(w.sent[0].body.message.data.kind, 'ring');
+  assert.equal(w.sent[0].body.message.android.priority, 'HIGH');
+  const d = w.docs['salary/jacquard/breakdowns/' + r.id];
+  assert.equal(d.state, 'open');
+  assert.equal(d.reporter, 'Ramesh');
+  assert.ok(d.photo.id && d.audio.id);
+  assert.equal(w.docs[BOARD].open.length, 1);
+  assert.equal(w.docs[BOARD].open[0].machineName, 'M3');
+  // The same loom and kind again: the open one, no second ring.
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom' }).already, true);
+  assert.equal(w.sent.length, 0);
+
+  // Its photo and voice: for those it concerns.
+  assert.equal(w.post({ action: 'media', card: cardOf('4444'), id: r.id, what: 'audio' }).error, 'not-allowed');
+  assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('2222'), id: r.id, what: 'audio' }).data, 'base64').toString(), 'voice');
+  assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('1111'), id: r.id, what: 'photo' }).data, 'base64').toString(), 'jpeg');
+
+  // Only a loom fitter or a supervisor marks it repaired; the rings stop, the reporter hears.
+  assert.equal(w.post({ action: 'bdRepaired', card: cardOf('4444'), id: r.id }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('1111'), id: r.id, ok: true }).error, 'not-repaired');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'bdRepaired', card: cardOf('2222'), id: r.id }).state, 'repaired');
+  const kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
+  assert.deepEqual(kinds, ['f2:stop', 'r1:note', 's3:stop']);
+  // Someone else can't confirm; the reporter says not repaired: open again and it rings.
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('4444'), id: r.id, ok: true }).error, 'not-allowed');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('1111'), id: r.id, ok: false }).state, 'open');
+  assert.deepEqual(tokensTo(w).sort(), ['f2', 's3']);
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].reopened, 1);
+  w.post({ action: 'bdRepaired', card: cardOf('3333'), id: r.id });
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('1111'), id: r.id, ok: true }).state, 'closed');
+  assert.equal(w.docs[BOARD].open.length, 0);
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].history.length, 5);
+});
+
+test('breakdowns: the 15-minute timer rings again what is due, each hour or 6 hours', () => {
+  const { w, phone } = factory();
+  phone('2222', 'f2');
+  phone('3333', 's3');
+  const a = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true }).id;
+  const b = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'elec', urgent: false }).id;
+  w.sent.length = 0;
+  assert.equal(w.ctx.ringDue().rang, 0); // nothing due yet
+  // An hour on: the urgent one is due.
+  const board = w.docs[BOARD];
+  board.open.find((x) => x.id === a).nextRing = Date.now() - 1000;
+  const out = w.ctx.ringDue();
+  assert.equal(out.rang, 2); // the fitter and the supervisor
+  assert.match(w.sent[0].body.message.data.title, /M3/);
+  assert.ok(w.docs['salary/jacquard/breakdowns/' + a].nextRing > Date.now() + 59 * 60 * 1000);
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + a].rings, 2);
+  assert.ok(w.docs['salary/jacquard/breakdowns/' + b].nextRing > Date.now() + 5 * 3600 * 1000);
+});
+
+test('saree faults: only a supervisor sends; the worker rings until he taps Coming', () => {
+  const { w, phone } = factory();
+  phone('1111', 'r1');
+  phone('3333', 's3');
+  assert.equal(w.post({ action: 'fault', card: cardOf('2222'), workerId: 'w1' }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'fault', card: cardOf('3333'), workerId: 'w9' }).error, 'bad-worker');
+  w.sent.length = 0;
+  const f = w.post({ action: 'fault', card: cardOf('3333'), workerId: 'w1', machineName: 'M3', note: 'Thread missing', photo: Buffer.from('p').toString('base64') });
+  assert.ok(f.id);
+  assert.deepEqual(tokensTo(w), ['r1']);
+  assert.equal(w.post({ action: 'media', card: cardOf('2222'), of: 'fault', id: f.id, what: 'photo' }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'media', card: cardOf('1111'), of: 'fault', id: f.id, what: 'photo' }).ok, true);
+  // Not answered for 15 minutes: it rings again.
+  w.docs[BOARD].faults[0].nextRing = Date.now() - 1;
+  w.sent.length = 0;
+  assert.equal(w.ctx.ringDue().rang, 1);
+  // Someone else can't answer for him; he taps Coming: the ring stops and the supervisor hears.
+  assert.equal(w.post({ action: 'faultComing', card: cardOf('2222'), id: f.id }).error, 'not-allowed');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'faultComing', card: cardOf('1111'), id: f.id }).state, 'coming');
+  assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort(), ['r1:stop', 's3:note']);
+  assert.equal(w.docs[BOARD].faults[0].state, 'coming');
+});
+
+test('shift checks: each loom OK or problem, kept by day and worker', () => {
+  const { w } = factory();
+  assert.equal(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: {} }).error, 'no-looms');
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: { m3: 'ok', m4: 'bad', '../x': 'ok' } }).saved);
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const rec = w.docs['salary/jacquard/shiftChecks/' + today + '_w1_start'];
+  assert.deepEqual(rec.items, { m3: 'ok', m4: 'problem' });
+  assert.equal(w.docs[BOARD].checks.w1.date, today);
+  assert.ok(w.docs[BOARD].checks.w1.start > 0);
+});
+
+test('a breakdown photo or voice opens in the office apps by the safety rules', () => {
+  const { w } = factory();
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', audio: Buffer.from('v').toString('base64') });
+  const path = 'salary/jacquard/breakdowns/' + r.id;
+  const id = w.docs[path].audio.id;
+  // NOBODY can't read the record, so gets nothing.
+  assert.equal(w.post({ action: 'get', token: NOBODY, kind: 'breakdownAudio', path, id }).error, 'not-allowed');
 });

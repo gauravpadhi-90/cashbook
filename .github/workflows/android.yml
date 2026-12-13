@@ -1,0 +1,58 @@
+# Builds the Tashi Job Card Android app (android/) and, once Firebase is set up for it
+# (android/app/google-services.json), publishes the APK as the newest release, which the job card's
+# "Get the ringing app" button downloads. The signing key and its password come from the
+# repository's secrets (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD).
+name: Android app
+
+on:
+  push:
+    branches: ['**']
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          # The signing key lives only in the repository's secrets, never in the code. Without it
+          # the app is built with a throwaway key and not published.
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tashi.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/tashi.p12" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: tashi
+        run: gradle --no-daemon assembleRelease
+      - name: Publish the app
+        if: github.ref == 'refs/heads/main' && hashFiles('android/app/google-services.json') != '' && env.KEYSTORE_FILE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk tashi-jobcard.apk
+          gh release create "jobcard-${{ github.run_number }}" tashi-jobcard.apk \
+            --title "Tashi Job Card ${{ github.run_number }}" \
+            --notes "The ringing job card app for Android. Open it from the job card's Get the ringing app button." \
+            --latest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tashi-jobcard
+          path: android/app/build/outputs/apk/release/app-release.apk

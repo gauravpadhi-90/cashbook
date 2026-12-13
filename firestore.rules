@@ -410,6 +410,29 @@ service cloud.firestore {
           || cardPhoto();
         allow delete: if false;
       }
+      // Breakdowns, saree faults and shift checks from the job card's Android app: only the Google
+      // Drive script writes them (it checks the worker's PIN); the office reads them.
+      match /breakdowns/{id} {
+        allow read: if salSee() || pnlSee();
+        allow write: if false;
+      }
+      match /faults/{id} {
+        allow read: if salSee();
+        allow write: if false;
+      }
+      match /shiftChecks/{id} {
+        allow read: if salSee();
+        allow write: if false;
+      }
+      // Who repairs what (a kind of repair and its people) and who the supervisors are: set with the
+      // pay tick, as it is worked out from the workers' PINs.
+      match /repairs/{doc} {
+        allow read: if salSee();
+        allow write: if doc == 'setup' && (can('sal_pay', 'add') || can('sal_pay', 'edit'))
+          && request.resource.data.keys().hasOnly(['types', 'supervisors', 'by', 'at'])
+          && request.resource.data.types is list && request.resource.data.types.size() <= 20
+          && request.resource.data.supervisors is list && request.resource.data.supervisors.size() <= 20;
+      }
       // Delivery challans (job work), each with a photo of the handwritten challan in Google Drive:
       // added by the login itself at the server's time; whoever added one can add its photo;
       // changing anything else needs Edit (who added it, and when, never change). A challan on an

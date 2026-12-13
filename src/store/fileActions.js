@@ -73,6 +73,11 @@ export function makeFileStore(backend) {
       if (trial || !url) return Promise.resolve({ sent: 0 });
       return callScript(url, { action: 'notify', report });
     },
+    // The job card's repairs, saree faults and shift checks (the script checks the card itself).
+    jobcard(url, body) {
+      if (!url) return Promise.reject(codeError(trial ? 'trial' : 'no-drive'));
+      return callScript(url, body);
+    },
     // The photo of a Beam passed report, from the job card without a login.
     async cardPhoto(url, report, blob) {
       const data = await blobToBase64(blob);

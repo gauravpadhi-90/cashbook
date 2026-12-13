@@ -13,6 +13,7 @@ import { machinesListId } from '../lib/salary.js';
 import { publicSlots, beamName, slotsText } from '../lib/beams.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { LANGS, storedLang, storeLang, words } from '../lib/i18n.js';
+import { JobHome, rememberBeam } from './JobHome.jsx';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -245,6 +246,7 @@ function BeamFinished({ ids, workerName, t, onClose }) {
       .sendReport({ card: ids.cardId, worker: workerName, machine, slots: chosen })
       .then((id) => {
         setState('sent');
+        rememberBeam(id);
         files.notify(looms.drive, id).catch(() => {});
       })
       .catch(() => setState(t('notSent')));
@@ -315,6 +317,7 @@ function BeamPassed({ ids, workerName, t, onClose }) {
       if (!id) {
         id = await beamStore.sendPassReport({ card: ids.cardId, worker: workerName, machine });
         setReportId(id);
+        rememberBeam(id);
       }
       let r = photo.sent;
       if (!r) {
@@ -380,6 +383,8 @@ function WorkerCard({ ids, onLeave, onMissing }) {
   const today = todayIST();
   const [period, setPeriod] = useState(periodOf(today));
   const [beam, setBeam] = useState(''); // '' | 'finished' | 'passed'
+  const [view, setView] = useState('home'); // home | card
+  const looms = useLooms();
   const [lang, setLang] = useState(storedLang);
   const t = words(lang);
   const pickLang = (id) => {
@@ -405,17 +410,20 @@ function WorkerCard({ ids, onLeave, onMissing }) {
             <button key={l.id} class={lang === l.id ? 'on' : ''} onClick={() => pickLang(l.id)}>{l.name}</button>
           ))}
         </div>
-        <div class="beambtns">
-          <button class="btn" onClick={() => setBeam('finished')}><span class="bi">🧵</span>{t('beamFinished')}</button>
-          <button class="btn" onClick={() => setBeam('passed')}><span class="bi">🛞</span>{t('beamPassed')}</button>
-        </div>
+        {view === 'home' ? (
+          <JobHome t={t} ids={ids} c={c} looms={looms} onBeam={setBeam} onMyCard={() => setView('card')} onLeave={onLeave} />
+        ) : (
+          <>
+        <button class="btn alt backhome" onClick={() => setView('home')}>‹ {t('jcHome')}</button>
         <div class="menubar">
           <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
           <div class="menu-date">{periodLabel(period)}</div>
           <button class="menu-btn" disabled={period >= periodOf(today)} onClick={() => setPeriod(shiftPeriod(period, 1))} aria-label="Next 15 days">›</button>
         </div>
         <CardBody c={c} pay={pay.data} from={from} to={to} halves={[period]} today={today} />
-        <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
+        <button class="btn alt" onClick={() => setView('home')}>‹ {t('jcHome')}</button>
+          </>
+        )}
       </div>
       {beam === 'finished' && <BeamFinished ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}
       {beam === 'passed' && <BeamPassed ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}

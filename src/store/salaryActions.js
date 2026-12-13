@@ -266,6 +266,14 @@ export function makeSalaryStore(backend) {
 
     // Machine groups for the office views of the job card page, kept in the salary settings:
     // [{ id, name, machineIds }]. change: a line for the history ("added group Line 1 (M1, M2)").
+    // Who repairs what, and who the supervisors are (read by the Google script for the job cards).
+    saveRepairs({ types, supervisors }, by) {
+      return backend.commit([
+        { path: S('repairs', 'setup'), mode: 'set', data: { types, supervisors, by, at: NOW } },
+        log({ action: 'repairs', change: types.length + ' repair kinds, ' + supervisors.length + ' supervisors', by }),
+      ]);
+    },
+
     saveMachineGroups(groups, by, change) {
       return backend.commit([{ path: S(), mode: 'merge', data: { machineGroups: groups } }, log({ action: 'groups', change, by })]);
     },

@@ -24,6 +24,7 @@ import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Report
 import { ChallanList, BillsPage, PartiesPage, PnlYear, salesPanel } from './Sales.jsx';
 import { GridPage, PowerPage, BeamPage } from './Work.jsx';
 import { SalaryPage, CashBookPage, BankPage } from './Money.jsx';
+import { RepairsPage } from './Repairs.jsx';
 import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -61,6 +62,7 @@ export const MENU = [
       { id: 'grid', icon: '🗓️', label: 'Production grid', view: 'grid', need: (a) => a.can('sal_sheet') },
       { id: 'power', icon: '⚡', label: 'Electricity', view: 'power', need: (a) => a.can('sal_sheet') },
       { id: 'beamlist', icon: '🧵', label: 'Beams', view: 'beamlist', need: (a) => a.can('sal_beam') },
+      { id: 'repairs', icon: '🔧', label: 'Machine repairs', view: 'repairs', need: (a) => a.sees('sal_') },
       { id: 'cards', icon: '🪪', label: 'Job cards', page: 'card', tab: 'office', need: (a) => a.sees('sal_') },
     ],
   },
@@ -378,6 +380,7 @@ function Main({ user }) {
   else if (item.view === 'grid') body = <GridPage ctx={ctx} />;
   else if (item.view === 'power') body = <PowerPage ctx={ctx} />;
   else if (item.view === 'beamlist') body = <BeamPage ctx={ctx} />;
+  else if (item.view === 'repairs') body = <RepairsPage ctx={ctx} />;
   else if (item.view === 'salary') body = <SalaryPage ctx={ctx} />;
   else if (item.view === 'cashbook') body = <CashBookPage ctx={ctx} />;
   else if (item.view === 'banks') body = <BankPage ctx={ctx} />;

@@ -1,0 +1,655 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { backend, files } from '../store/index.js';
+import { Sheet } from '../app/ui.jsx';
+import { boardId } from '../lib/salary.js';
+import { shrinkPhoto } from '../lib/photo.js';
+import { blobToBase64, base64ToBlob } from '../lib/files.js';
+import { todayIST } from '../lib/dates.js';
+
+// The job card's home page: the looms and beam reports of this worker, his repairs and saree
+// faults, and the shift check. Everything that rings goes through the Google script, which checks
+// the card; the page watches the public repairs board for what is open.
+
+const S = (...r) => ['salary', 'jacquard', ...r];
+const BEAMS_KEY = 'jobcard-beams';
+const FCM_KEY = 'jobcard-fcm';
+const MAX_SECONDS = 60;
+export const APP_LINK = 'https://github.com/gauravpadhi-90/cashbook/releases/latest/download/tashi-jobcard.apk';
+
+const store = {
+  get(k) {
+    try {
+      return localStorage.getItem(k) || '';
+    } catch (e) {
+      return '';
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem(k, v);
+    } catch (e) {
+      /* not remembered */
+    }
+  },
+};
+
+// The ringing Android app shows this page and adds window.TashiApp.
+export const inApp = typeof window !== 'undefined' && !!window.TashiApp;
+
+function clock(at) {
+  if (!at) return '';
+  const d = new Date(at);
+  const opts = { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' };
+  const day = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const time = d.toLocaleTimeString('en-IN', opts);
+  if (day === todayIST()) return time;
+  return d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }) + ' ' + time;
+}
+
+function useWatch(path) {
+  const key = path ? path.join('/') : '';
+  const [st, setSt] = useState({ ready: false, data: null });
+  useEffect(() => {
+    setSt({ ready: false, data: null });
+    return path ? backend.watchDoc(path, setSt) : undefined;
+  }, [key]);
+  return st;
+}
+
+export function useBoard() {
+  const [id, setId] = useState('');
+  useEffect(() => {
+    boardId().then(setId);
+  }, []);
+  const b = useWatch(id ? S('cards', id) : null);
+  const d = b.data || {};
+  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [] };
+}
+
+// Who this card is to the repairs: his name and id, the repair kinds he does, supervisor or not.
+export function useMe(drive, card) {
+  const [me, setMe] = useState({ ready: false });
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!drive || !card) return undefined;
+    let live = true;
+    files
+      .jobcard(drive, { action: 'me', card })
+      .then((r) => live && setMe({ ready: true, ...r }))
+      .catch((e) => live && setMe({ ready: true, error: e.code || 'error' }));
+    return () => {
+      live = false;
+    };
+  }, [drive, card, tries]);
+  return { ...me, retry: () => setTries(tries + 1) };
+}
+
+// In the Android app: tell the script which phone rings for this card.
+export function useRingPhone(drive, card, me) {
+  useEffect(() => {
+    if (!inApp || !drive || !card || !me.worker) return undefined;
+    const send = (tok) => {
+      if (!tok || store.get(FCM_KEY + ':' + card) === tok) return;
+      files
+        .jobcard(drive, { action: 'phoneOn', card, fcm: tok })
+        .then(() => store.set(FCM_KEY + ':' + card, tok))
+        .catch(() => {});
+    };
+    try {
+      send(window.TashiApp.token());
+    } catch (e) {
+      /* the app has no token yet */
+    }
+    const on = (e) => send(e.detail);
+    window.addEventListener('tashitoken', on);
+    return () => window.removeEventListener('tashitoken', on);
+  }, [drive, card, me.worker && me.worker.id]);
+}
+
+export function rememberBeam(id) {
+  const list = store.get(BEAMS_KEY).split(',').filter(Boolean).filter((x) => x !== id);
+  list.unshift(id);
+  store.set(BEAMS_KEY, list.slice(0, 6).join(','));
+}
+
+// ---- Photo and voice ----
+
+export function PhotoPick({ t, photo, onPhoto }) {
+  async function pick(file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      onPhoto({ blob, url: URL.createObjectURL(blob) });
+    } catch (e) {
+      onPhoto(null);
+    }
+  }
+  return (
+    <>
+      {photo && <img class="cartphoto" src={photo.url} alt="" />}
+      <label class={'btn' + (photo ? ' alt' : '')} style="display:block;text-align:center">
+        📷 {photo ? t('retake') : t('jcPhoto')}
+        <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(e.target.files && e.target.files[0])} />
+      </label>
+    </>
+  );
+}
+
+export function VoiceRec({ t, voice, onVoice }) {
+  const [rec, setRec] = useState(null); // { mr, stream, start }
+  const [secs, setSecs] = useState(0);
+  const [err, setErr] = useState('');
+  const timer = useRef(null);
+  const live = useRef(null);
+  // Leaving the page stops the microphone.
+  useEffect(
+    () => () => {
+      clearInterval(timer.current);
+      const mr = live.current;
+      if (mr && mr.state !== 'inactive') {
+        mr.onstop = null;
+        try {
+          mr.stop();
+          mr.stream.getTracks().forEach((x) => x.stop());
+        } catch (e) {
+          /* already stopped */
+        }
+      }
+    },
+    [],
+  );
+  async function start() {
+    setErr('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+      const mr = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+      const parts = [];
+      mr.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
+      mr.onstop = () => {
+        stream.getTracks().forEach((x) => x.stop());
+        const type = (mr.mimeType || mime || 'audio/webm').split(';')[0];
+        const blob = new Blob(parts, { type });
+        if (blob.size) onVoice({ blob, url: URL.createObjectURL(blob), mime: type });
+        setRec(null);
+      };
+      live.current = mr;
+      mr.start();
+      const begun = Date.now();
+      setSecs(0);
+      timer.current = setInterval(() => {
+        const s = Math.round((Date.now() - begun) / 1000);
+        setSecs(s);
+        if (s >= MAX_SECONDS) {
+          clearInterval(timer.current);
+          if (mr.state !== 'inactive') mr.stop();
+        }
+      }, 500);
+      setRec({ mr, stream });
+    } catch (e) {
+      setErr('🎤 ✖');
+    }
+  }
+  function stop() {
+    clearInterval(timer.current);
+    if (rec && rec.mr.state !== 'inactive') rec.mr.stop();
+  }
+  if (rec) {
+    return (
+      <button class="btn rec" onClick={stop}>
+        ⏹ {t('jcStopRec')} · {t('jcRecording', { s: secs })}
+      </button>
+    );
+  }
+  return (
+    <>
+      {voice && <audio class="voice" controls src={voice.url} />}
+      <button class={'btn' + (voice ? ' alt' : '')} onClick={start}>🎤 {voice ? t('jcVoiceAgain') : t('jcVoice')}</button>
+      {err && <p class="small out">{err}</p>}
+    </>
+  );
+}
+
+// The photo or voice of a breakdown or a fault, fetched through the script when tapped.
+function MediaBtns({ t, drive, card, of, item }) {
+  const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
+  async function open(what) {
+    setShown((s) => ({ ...s, [what]: 'loading' }));
+    try {
+      const r = await files.jobcard(drive, { action: 'media', card, of, id: item.id, what });
+      const url = URL.createObjectURL(base64ToBlob(r.data, r.mime));
+      setShown((s) => ({ ...s, [what]: url }));
+    } catch (e) {
+      setShown((s) => ({ ...s, [what]: 'error' }));
+    }
+  }
+  if (!item.photo && !item.audio) return null;
+  const btn = (what, label) => {
+    const v = shown[what];
+    if (v && v !== 'loading' && v !== 'error') return null;
+    return (
+      <button class="chipbtn" disabled={v === 'loading'} onClick={() => open(what)}>
+        {v === 'loading' ? '…' : v === 'error' ? '⚠️ ' + label : label}
+      </button>
+    );
+  };
+  return (
+    <div class="media">
+      <div class="chips">
+        {item.photo && btn('photo', '📷')}
+        {item.audio && btn('audio', '▶ ' + t('jcPlay'))}
+      </div>
+      {shown.photo && !['loading', 'error'].includes(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
+      {shown.audio && !['loading', 'error'].includes(shown.audio) && <audio class="voice" controls autoplay src={shown.audio} />}
+    </div>
+  );
+}
+
+async function mediaFields(photo, voice) {
+  const out = {};
+  if (photo) out.photo = await blobToBase64(photo.blob);
+  if (voice) {
+    out.audio = await blobToBase64(voice.blob);
+    out.audioMime = voice.mime;
+  }
+  return out;
+}
+
+const errText = (t, e) => (e && e.code === 'offline' ? t('notSent') : t('notSent') + (e && e.code ? ' (' + e.code + ')' : ''));
+
+// ---- Machine problem ----
+
+export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose }) {
+  const [mid, setMid] = useState(startLoom || '');
+  const [type, setType] = useState(me.types && me.types.length === 1 ? me.types[0].id : '');
+  const [urgent, setUrgent] = useState(null);
+  const [photo, setPhoto] = useState(null);
+  const [voice, setVoice] = useState(null);
+  const [note, setNote] = useState('');
+  const [state, setState] = useState('');
+  const machine = machines.find((m) => m.id === mid);
+  const ready = machine && type && urgent !== null;
+  async function send() {
+    setState('sending');
+    try {
+      const body = { action: 'bdReport', card, machineId: mid, type, urgent, note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice)) };
+      await files.jobcard(drive, body);
+      setState('sent');
+    } catch (e) {
+      setState(errText(t, e));
+    }
+  }
+  return (
+    <Sheet title={'🔧 ' + t('jcMachineProblem')} onClose={onClose}>
+      {state === 'sent' ? (
+        <>
+          <p class="bigdone">✅ {machine.name}</p>
+          <p>{t('jcReported')}</p>
+          <button class="btn" onClick={onClose}>{t('done')}</button>
+        </>
+      ) : !(me.types || []).length ? (
+        <p>{t('jcNoRepairKinds')}</p>
+      ) : (
+        <>
+          <p class="stepq">1️⃣ {t('pickLoom')}</p>
+          <div class="machinegrid">
+            {machines.map((m) => (
+              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => setMid(m.id)}>{m.name}</button>
+            ))}
+          </div>
+          <p class="stepq">2️⃣ {t('jcWhatKind')}</p>
+          <div class="kindgrid">
+            {me.types.map((k) => (
+              <button key={k.id} class={type === k.id ? 'on' : ''} onClick={() => setType(k.id)}>{k.name}</button>
+            ))}
+          </div>
+          <p class="stepq">3️⃣ {t('jcHowBad')}</p>
+          <div class="urgentgrid">
+            <button class={'bad' + (urgent === true ? ' on' : '')} onClick={() => setUrgent(true)}>
+              <b>🚨 {t('jcUrgent')}</b>
+              <small>{t('jcUrgentNote')}</small>
+            </button>
+            <button class={urgent === false ? 'on' : ''} onClick={() => setUrgent(false)}>
+              <b>🕒 {t('jcCanWait')}</b>
+              <small>{t('jcCanWaitNote')}</small>
+            </button>
+          </div>
+          <p class="stepq">4️⃣ 📷 🎤</p>
+          <div class="stack">
+            <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
+            <VoiceRec t={t} voice={voice} onVoice={setVoice} />
+            <input class="input" placeholder={t('jcNote')} value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
+          </div>
+          {state && state !== 'sending' && <p class="small out">{state}</p>}
+          <button class="btn sendbtn" disabled={!ready || state === 'sending'} onClick={send}>
+            {state === 'sending' ? t('sending') : '📤 ' + t('send') + (machine ? ': ' + machine.name : '')}
+          </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// ---- Shift check ----
+
+export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) {
+  const [shift, setShift] = useState(done.start && !done.end ? 'end' : 'start');
+  const [marks, setMarks] = useState({});
+  const [state, setState] = useState('');
+  const all = looms.every((m) => marks[m.id]);
+  const problems = looms.filter((m) => marks[m.id] === 'problem');
+  async function save() {
+    setState('sending');
+    try {
+      await files.jobcard(drive, { action: 'shiftCheck', card, shift, items: marks });
+      setState('sent');
+    } catch (e) {
+      setState(errText(t, e));
+    }
+  }
+  return (
+    <Sheet title={'✅ ' + t('jcShiftCheck')} onClose={onClose}>
+      {state === 'sent' ? (
+        <>
+          <p class="bigdone">✅ {t('jcCheckSaved')}</p>
+          {problems.map((m) => (
+            <button key={m.id} class="btn bad" style="margin-bottom:8px" onClick={() => onProblem(m.id)}>🔧 {m.name}: {t('jcProblemNow')}</button>
+          ))}
+          <button class="btn alt" onClick={onClose}>{t('done')}</button>
+        </>
+      ) : !looms.length ? (
+        <p>{t('jcNoMyLooms')}</p>
+      ) : (
+        <>
+          <div class="seg jc">
+            <button class={shift === 'start' ? 'on' : ''} onClick={() => setShift('start')}>🌅 {t('jcShiftStart')}</button>
+            <button class={shift === 'end' ? 'on' : ''} onClick={() => setShift('end')}>🌙 {t('jcShiftEnd')}</button>
+          </div>
+          <p class="stepq">{t('jcCheckLooms')}</p>
+          {looms.map((m) => (
+            <div class="checkrow" key={m.id}>
+              <b class="grow">{m.name}</b>
+              <button class={'ok' + (marks[m.id] === 'ok' ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: 'ok' })}>✅ {t('jcOk')}</button>
+              <button class={'no' + (marks[m.id] === 'problem' ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: 'problem' })}>⚠️ {t('jcProblem')}</button>
+            </div>
+          ))}
+          {state && state !== 'sending' && <p class="small out">{state}</p>}
+          <button class="btn sendbtn" disabled={!all || state === 'sending'} onClick={save}>
+            {state === 'sending' ? t('sending') : '💾 ' + t('jcSave')}
+          </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// ---- Saree fault (supervisor) ----
+
+export function FaultSheet({ t, drive, card, me, machines, onClose }) {
+  const [wid, setWid] = useState('');
+  const [mid, setMid] = useState('');
+  const [photo, setPhoto] = useState(null);
+  const [voice, setVoice] = useState(null);
+  const [note, setNote] = useState('');
+  const [state, setState] = useState('');
+  const worker = (me.workers || []).find((w) => w.id === wid);
+  const machine = machines.find((m) => m.id === mid);
+  async function send() {
+    setState('sending');
+    try {
+      await files.jobcard(drive, { action: 'fault', card, workerId: wid, machineName: machine ? machine.name : '', note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice)) });
+      setState('sent');
+    } catch (e) {
+      setState(errText(t, e));
+    }
+  }
+  return (
+    <Sheet title={'🧵 ' + t('jcSareeFault')} onClose={onClose}>
+      {state === 'sent' ? (
+        <>
+          <p class="bigdone">✅ {t('jcFaultSent', { name: worker.name })}</p>
+          <button class="btn" onClick={onClose}>{t('done')}</button>
+        </>
+      ) : (
+        <>
+          <p class="stepq">1️⃣ {t('jcPickWorker')}</p>
+          <div class="kindgrid">
+            {(me.workers || []).filter((w) => w.id !== me.worker.id).map((w) => (
+              <button key={w.id} class={wid === w.id ? 'on' : ''} onClick={() => setWid(w.id)}>{w.name}</button>
+            ))}
+          </div>
+          <p class="stepq">2️⃣ {t('pickLoom')}</p>
+          <div class="machinegrid">
+            {machines.map((m) => (
+              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => setMid(mid === m.id ? '' : m.id)}>{m.name}</button>
+            ))}
+          </div>
+          <p class="stepq">3️⃣ 📷 🎤</p>
+          <div class="stack">
+            <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
+            <VoiceRec t={t} voice={voice} onVoice={setVoice} />
+            <input class="input" placeholder={t('jcNote')} value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
+          </div>
+          {state && state !== 'sending' && <p class="small out">{state}</p>}
+          <button class="btn sendbtn" disabled={!worker || (!photo && !voice && !note.trim()) || state === 'sending'} onClick={send}>
+            {state === 'sending' ? t('sending') : '📤 ' + t('send') + (worker ? ': ' + worker.name : '')}
+          </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// ---- Home sections ----
+
+function BeamReports({ t }) {
+  const ids = store.get(BEAMS_KEY).split(',').filter(Boolean).slice(0, 4);
+  if (!ids.length) return null;
+  return (
+    <section class="jcsec">
+      <h3>🧵 {t('jcBeamReports')}</h3>
+      {ids.map((id) => <BeamRow key={id} id={id} t={t} />)}
+    </section>
+  );
+}
+
+function BeamRow({ id, t }) {
+  const r = useWatch(S('beamReports', id));
+  if (!r.ready || !r.data) return null;
+  const d = r.data;
+  const st = d.state === 'yes' ? ['good', '✅ ' + t('jcBeamOk')] : d.state === 'no' ? ['bad', '✖ ' + t('jcBeamNo')] : ['warn', '⏳ ' + t('jcBeamWaiting')];
+  return (
+    <div class="jcrow">
+      <span class="grow"><b>{d.machineName}</b> {d.kind === 'pass' ? '🛞 ' + t('beamPassed') : '🧵 ' + t('beamFinished')}</span>
+      <span class={'pill ' + st[0]}>{st[1]}</span>
+    </div>
+  );
+}
+
+export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
+  const drive = looms.drive;
+  const board = useBoard();
+  const me = useMe(drive, ids.cardId);
+  useRingPhone(drive, ids.cardId, me);
+  const [sheet, setSheet] = useState(''); // problem | shift | fault
+  const [startLoom, setStartLoom] = useState('');
+  const [busy, setBusy] = useState({});
+  const [err, setErr] = useState('');
+  const myId = me.worker && me.worker.id;
+  const machines = looms.machines;
+
+  // His looms: what he wove on in the last 10 days, else every loom.
+  const since = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+  const names = new Set();
+  for (const [date, day] of Object.entries(c.days || {})) {
+    if (date < since) continue;
+    for (const x of (day && day.m) || []) names.add(Array.isArray(x) ? x[0] : x.n);
+  }
+  const mine = machines.filter((m) => names.has(m.name));
+  const myLooms = mine.length ? mine : [];
+  const openOn = (id) => board.open.filter((b) => b.machineId === id && b.state !== 'closed');
+
+  const todo = board.open
+    .filter((b) => b.state === 'open' && me.worker && (me.supervisor || (me.mine || []).includes(b.type)))
+    .sort((a, b) => (b.urgent - a.urgent) || a.at - b.at);
+  const toConfirm = board.open.filter((b) => b.state === 'repaired' && myId && b.reporterId === myId);
+  const myFaults = board.faults.filter((f) => f.workerId === myId && (f.state === 'calling' || f.state === 'missed'));
+  const sentFaults = me.supervisor ? board.faults.filter((f) => f.byId === myId && f.at > Date.now() - 12 * 3600000) : [];
+  const today = todayIST();
+  const check = (myId && board.checks[myId] && board.checks[myId].date === today && board.checks[myId]) || {};
+
+  async function act(key, body) {
+    setBusy((b) => ({ ...b, [key]: true }));
+    setErr('');
+    try {
+      await files.jobcard(drive, { card: ids.cardId, ...body });
+    } catch (e) {
+      setErr(errText(t, e));
+    }
+    setBusy((b) => ({ ...b, [key]: false }));
+  }
+
+  useEffect(() => {
+    if (location.hash === '#repairs') {
+      const el = document.getElementById('repairs');
+      if (el) el.scrollIntoView();
+    }
+  }, [todo.length]);
+
+  const canRepairs = me.worker && (me.supervisor || (me.mine || []).length);
+
+  return (
+    <>
+      {myFaults.map((f) => (
+        <section class="alertbox bad" key={f.id}>
+          <h3>🧵 {t('jcFaultFor', { name: f.by })}</h3>
+          {(f.machineName || f.note) && <p>{[f.machineName, f.note].filter(Boolean).join(': ')}</p>}
+          <p class="small">{t('jcSince', { t: clock(f.at) })}</p>
+          <MediaBtns t={t} drive={drive} card={ids.cardId} of="fault" item={f} />
+          <button class="btn big" disabled={busy[f.id]} onClick={() => act(f.id, { action: 'faultComing', id: f.id })}>🏃 {t('jcComing')}</button>
+        </section>
+      ))}
+      {toConfirm.map((b) => (
+        <section class="alertbox good" key={b.id}>
+          <h3>✅ {t('jcRepairedQ', { loom: b.machineName, name: b.repairedBy })}</h3>
+          <p class="small">{b.typeName}</p>
+          <div class="two">
+            <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: true })}>👍 {t('jcYesWorking')}</button>
+            <button class="btn bad" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: false })}>👎 {t('jcNotRepaired')}</button>
+          </div>
+        </section>
+      ))}
+      {err && <p class="small out">{err}</p>}
+
+      <div class="jcbtns">
+        <button class="btn bad" onClick={() => { setStartLoom(''); setSheet('problem'); }} disabled={!me.ready}>
+          <span class="bi">🔧</span>{t('jcMachineProblem')}
+        </button>
+        <button class="btn" onClick={() => setSheet('shift')} disabled={!me.ready}>
+          <span class="bi">✅</span>{t('jcShiftCheck')}
+        </button>
+        <button class="btn" onClick={() => onBeam('finished')}><span class="bi">🧵</span>{t('beamFinished')}</button>
+        <button class="btn" onClick={() => onBeam('passed')}><span class="bi">🛞</span>{t('beamPassed')}</button>
+        {me.supervisor && (
+          <button class="btn warn wide" onClick={() => setSheet('fault')}><span class="bi">🧵</span>{t('jcSareeFault')}</button>
+        )}
+      </div>
+      {me.ready && me.error && me.error !== 'no-card' && (
+        <p class="small muted">⚠️ {t('notSent')} <button class="linkbtn" onClick={me.retry}>↻</button></p>
+      )}
+
+      {canRepairs && (
+        <section class="jcsec" id="repairs">
+          <h3>🛠️ {t('jcRepairsToDo')} {todo.length ? <span class="pill bad">{todo.length}</span> : null}</h3>
+          {!todo.length && <p class="muted small">✅</p>}
+          {todo.map((b) => (
+            <div class={'repair' + (b.urgent ? ' urgent' : '')} key={b.id}>
+              <div class="row">
+                <b class="grow">{b.urgent ? '🚨 ' : '🕒 '}{b.machineName} · {b.typeName}</b>
+                <span class="small muted">{t('jcSince', { t: clock(b.at) })}</span>
+              </div>
+              <div class="small">{t('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
+              <MediaBtns t={t} drive={drive} card={ids.cardId} of="breakdown" item={b} />
+              <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdRepaired', id: b.id })}>🔧 {t('jcRepaired')}</button>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {sentFaults.length > 0 && (
+        <section class="jcsec">
+          <h3>🧵 {t('jcFaultsSent')}</h3>
+          {sentFaults.map((f) => {
+            const st = f.state === 'coming' ? ['good', '🏃 ' + t('jcComingState')] : f.state === 'missed' ? ['bad', '✖ ' + t('jcMissedState')] : ['warn', '🔔 ' + t('jcCallingState')];
+            return (
+              <div class="jcrow" key={f.id}>
+                <span class="grow"><b>{f.worker}</b> {f.machineName}</span>
+                <span class="small muted">{clock(f.at)}</span>
+                <span class={'pill ' + st[0]}>{st[1]}</span>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      <section class="jcsec">
+        <h3>🧺 {t('jcMyLooms')}</h3>
+        {!myLooms.length && <p class="muted small">{t('jcNoMyLooms')}</p>}
+        <div class="loomstatus">
+          {myLooms.map((m) => {
+            const o = openOn(m.id);
+            const stopped = o.some((x) => x.state === 'open' && x.urgent);
+            const waiting = o.some((x) => x.state === 'open');
+            const fixed = o.some((x) => x.state === 'repaired');
+            const st = stopped ? ['bad', '🚨', t('jcStopped')] : waiting ? ['warn', '🕒', t('jcWaitingRepair')] : fixed ? ['warn', '🔍', t('jcCheckConfirm')] : ['good', '✅', t('jcRunning')];
+            return (
+              <button key={m.id} class={'loomst ' + st[0]} onClick={() => { setStartLoom(m.id); setSheet('problem'); }} disabled={!me.ready}>
+                <b>{m.name}</b>
+                <span>{st[1]} {st[2]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section class="jcsec">
+        <h3>🕐 {t('jcShiftCheck')}</h3>
+        <div class="jcrow">
+          <span class="grow">🌅 {t('jcShiftStart')}</span>
+          <span class={'pill ' + (check.start ? 'good' : 'warn')}>{check.start ? '✅ ' + t('jcCheckDone', { t: clock(check.start) }) : t('jcNotDone')}</span>
+        </div>
+        <div class="jcrow">
+          <span class="grow">🌙 {t('jcShiftEnd')}</span>
+          <span class={'pill ' + (check.end ? 'good' : 'warn')}>{check.end ? '✅ ' + t('jcCheckDone', { t: clock(check.end) }) : t('jcNotDone')}</span>
+        </div>
+      </section>
+
+      <BeamReports t={t} />
+
+      <button class="btn mycard" onClick={onMyCard}>📋 {t('jcMyCard')}</button>
+      {!inApp && (
+        <a class="btn alt getapp" href={APP_LINK}>
+          📲 {t('jcGetApp')}
+          <small>{t('jcGetAppNote')}</small>
+        </a>
+      )}
+      <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
+
+      {sheet === 'problem' && (
+        <ProblemSheet t={t} drive={drive} card={ids.cardId} me={me} machines={machines} startLoom={startLoom} onClose={() => setSheet('')} />
+      )}
+      {sheet === 'shift' && (
+        <ShiftSheet
+          t={t}
+          drive={drive}
+          card={ids.cardId}
+          looms={myLooms.length ? myLooms : machines}
+          done={check}
+          onClose={() => setSheet('')}
+          onProblem={(id) => { setStartLoom(id); setSheet('problem'); }}
+        />
+      )}
+      {sheet === 'fault' && <FaultSheet t={t} drive={drive} card={ids.cardId} me={me} machines={machines} onClose={() => setSheet('')} />}
+    </>
+  );
+}

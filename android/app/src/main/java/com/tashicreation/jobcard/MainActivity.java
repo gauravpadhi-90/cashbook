@@ -1,0 +1,265 @@
+package com.tashicreation.jobcard;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import androidx.core.content.FileProvider;
+
+import com.google.firebase.messaging.FirebaseMessaging;
+
+import java.io.File;
+import java.lang.ref.WeakReference;
+
+// The job card page in a full-screen web view, with the phone's camera and microphone, and the
+// ringing calls. The page asks window.TashiApp.token() for this phone's address for calls.
+public class MainActivity extends Activity {
+    private static final int FILES = 1;
+    private static final int PERMS = 2;
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
+
+    private WebView web;
+    private ValueCallback<Uri[]> filesBack;
+    private Uri photoUri;
+    private PermissionRequest micAsk;
+
+    static void sendToken(String token) {
+        MainActivity a = current.get();
+        if (a != null) a.runOnUiThread(() -> a.giveToken(token));
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        current = new WeakReference<>(this);
+        web = new WebView(this);
+        setContentView(web);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        web.addJavascriptInterface(new Bridge(), "TashiApp");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if ("gauravpadhi-90.github.io".equals(u.getHost())) return false;
+                // Anything else (a phone number, another site) opens outside the app.
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (Exception e) {
+                    // nothing can open it
+                }
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                String t = token();
+                if (!t.isEmpty()) giveToken(t);
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> back, FileChooserParams p) {
+                if (filesBack != null) filesBack.onReceiveValue(null);
+                filesBack = back;
+                pickPhoto();
+                return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest r) {
+                runOnUiThread(() -> {
+                    boolean wantsMic = false;
+                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) wantsMic = true;
+                    if (!wantsMic) {
+                        r.deny();
+                        return;
+                    }
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        micAsk = r;
+                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERMS);
+                    }
+                });
+            }
+        });
+        web.loadUrl(BuildConfig.APP_URL + hashFor(getIntent()));
+        askOnce();
+        if (BuildConfig.HAS_FIREBASE) {
+            try {
+                FirebaseMessaging.getInstance().getToken().addOnSuccessListener(t -> {
+                    getSharedPreferences(RingService.PREFS, MODE_PRIVATE).edit().putString("token", t).apply();
+                    giveToken(t);
+                });
+            } catch (Exception e) {
+                // Firebase is not set up in this build
+            }
+        }
+    }
+
+    private static String hashFor(Intent i) {
+        String page = i == null ? null : i.getStringExtra("page");
+        return "repairs".equals(page) ? "#repairs" : "";
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        if ("repairs".equals(i.getStringExtra("page"))) {
+            web.evaluateJavascript("location.hash='repairs';var e=document.getElementById('repairs');if(e)e.scrollIntoView();", null);
+        }
+    }
+
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        // A touch on the app answers the call: the ringing stops (it comes again if still not done).
+        // Not on opening alone, as a locked phone opens the app by itself when a call comes.
+        ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancelAll();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current.get() == this) current = new WeakReference<>(null);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    private String token() {
+        String t = getSharedPreferences(RingService.PREFS, MODE_PRIVATE).getString("token", "");
+        return t == null ? "" : t;
+    }
+
+    private void giveToken(String t) {
+        if (web == null || t == null || !t.matches("[A-Za-z0-9:_\\-]+")) return;
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('tashitoken',{detail:'" + t + "'}))", null);
+    }
+
+    // The first time: allow notifications (Android 13+), and let the app run when the phone sleeps.
+    private void askOnce() {
+        SharedPreferences p = getSharedPreferences(RingService.PREFS, MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PERMS + 1);
+        }
+        if (!p.getBoolean("askedBattery", false)) {
+            p.edit().putBoolean("askedBattery", true).apply();
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (!pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                try {
+                    @SuppressLint("BatteryLife")
+                    Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Exception e) {
+                    // not offered on this phone
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (!nm.canUseFullScreenIntent() && !p.getBoolean("askedFull", false)) {
+                p.edit().putBoolean("askedFull", true).apply();
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    // not offered on this phone
+                }
+            }
+        }
+    }
+
+    // A photo from the camera, or one already on the phone.
+    private void pickPhoto() {
+        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        try {
+            File dir = new File(getCacheDir(), "photos");
+            dir.mkdirs();
+            File f = File.createTempFile("photo", ".jpg", dir);
+            photoUri = FileProvider.getUriForFile(this, "com.tashicreation.jobcard.files", f);
+            camera.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
+            camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception e) {
+            photoUri = null;
+        }
+        Intent gallery = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+        Intent chooser = Intent.createChooser(gallery, "Photo");
+        if (photoUri != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
+        try {
+            startActivityForResult(chooser, FILES);
+        } catch (Exception e) {
+            filesBack.onReceiveValue(null);
+            filesBack = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != FILES || filesBack == null) return;
+        Uri[] out = null;
+        if (res == RESULT_OK) {
+            if (data != null && data.getData() != null) out = new Uri[]{data.getData()};
+            else if (photoUri != null) out = new Uri[]{photoUri};
+        }
+        filesBack.onReceiveValue(out);
+        filesBack = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        if (req == PERMS && micAsk != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                micAsk.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                micAsk.deny();
+            }
+            micAsk = null;
+        }
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public String token() {
+            return MainActivity.this.token();
+        }
+
+        @JavascriptInterface
+        public void stop(String id) {
+            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id, 1);
+        }
+
+        @JavascriptInterface
+        public String version() {
+            return BuildConfig.VERSION_NAME;
+        }
+    }
+}

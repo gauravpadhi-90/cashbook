@@ -681,6 +681,12 @@ export function machinesListId() {
   return sha256hex('cashbook-machines');
 }
 
+// The repairs board: open breakdowns, saree faults and today's shift checks, written by the Google
+// script and read live by every job card (it holds names and looms, nothing worked out from a PIN).
+export function boardId() {
+  return sha256hex('cashbook-board');
+}
+
 // The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where
 // only that PIN finds it, like a worker's card.
 export async function masterId(pin) {
