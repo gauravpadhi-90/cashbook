@@ -150,3 +150,11 @@ label.f small { display: block; margin-top: 4px; }
 details.removed { margin: 4px 0 12px; }
 details.removed summary { padding: 6px 2px; cursor: pointer; }
 .editdetails { display: block; width: 100%; margin: 2px 0 12px; }
+
+/* Back from a day to its month */
+.backmonth { display: block; padding: 6px 4px 2px; font-weight: 700; }
+
+/* P&L by month on a big screen (the web app): two cards side by side, the chart kept short */
+html.desk .mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-items: start; }
+html.desk .pchart { max-height: 230px; }
+@media (max-width: 900px) { html.desk .mgrid { display: block; } }

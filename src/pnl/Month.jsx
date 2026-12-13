@@ -27,7 +27,7 @@ function niceStep(range) {
 // has every number.
 function PnlChart({ rows, picked, onPick, today }) {
   const W = 340;
-  const H = 210;
+  const H = 170;
   const left = 46;
   const right = 6;
   const top = 18;
@@ -107,7 +107,11 @@ function PnlChart({ rows, picked, onPick, today }) {
 export function MonthView({ ctx }) {
   const { input, today, start, pick, toast } = ctx;
   const thisMonth = monthKey(today);
-  const [month, setMonth] = useState(thisMonth);
+  // Back from a day: the month of that day.
+  const [month, setMonth] = useState(() => {
+    const m = ctx.date ? monthKey(ctx.date) : thisMonth;
+    return m > thisMonth ? thisMonth : m;
+  });
   const [openId, setOpenId] = useState('');
   const [picked, setPicked] = useState('');
   const [part, setPart] = useState('days');
@@ -209,6 +213,7 @@ export function MonthView({ ctx }) {
 
       {part === 'days' && r.days.length > 0 && (
         <>
+          <div class="mgrid">
           <div class={'card plcard ' + (r.totals.result < 0 ? 'loss' : 'profit')}>
             <div class="plk">
               {plWord(r.totals.result)} in {monthLabel(month)}
@@ -257,6 +262,9 @@ export function MonthView({ ctx }) {
             </div>
           </div>
 
+          </div>
+
+          <div class="mgrid">
           <div class="card">
             <h2>Costs by heading</h2>
             {r.order.map((h) => (
@@ -289,6 +297,8 @@ export function MonthView({ ctx }) {
               </div>
             </div>
           )}
+
+          </div>
 
           <div class="card ledger-card">
             <table class="ptable">

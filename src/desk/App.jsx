@@ -17,6 +17,15 @@ import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
 const STUCK_MS = 10000;
+// Menu headings the person left open, kept on this computer.
+const OPEN_KEY = 'desk-open-groups';
+function storedOpen() {
+  try {
+    return JSON.parse(localStorage.getItem(OPEN_KEY)) || {};
+  } catch (e) {
+    return {};
+  }
+}
 const seesCash = (a) => a.can('cash_jacquard') || a.can('cash_viscose');
 const seesBank = (a) => a.master || a.can('bank_jacquard') || a.can('bank_viscose');
 
@@ -64,7 +73,6 @@ export const MENU = [
   {
     group: 'Business',
     items: [
-      { id: 'pday', icon: '📅', label: 'P&L by day', page: 'pnl', tab: 'day', need: (a) => a.can('pnl') },
       { id: 'pmonth', icon: '📊', label: 'P&L by month', page: 'pnl', tab: 'month', need: (a) => a.can('pnl') },
       { id: 'loans', icon: '🏦', label: 'Loans', page: 'pnl', tab: 'loans', need: (a) => a.can('pnl') },
       { id: 'links', icon: '🔗', label: 'Links', page: 'pnl', tab: 'links', need: (a) => a.can('pnl') },
@@ -169,6 +177,19 @@ function Main({ user }) {
   const [opened, setOpened] = useState({});
   const frames = useRef({});
   const [menuOpen, setMenuOpen] = useState(false);
+  // Each menu heading folds: closed until tapped, remembered on this computer. The heading of the
+  // screen that shows stays open.
+  const [openGroups, setOpenGroups] = useState(storedOpen);
+  const flipGroup = (g) =>
+    setOpenGroups((o) => {
+      const next = { ...o, [g]: !o[g] };
+      try {
+        localStorage.setItem(OPEN_KEY, JSON.stringify(next));
+      } catch (e) {
+        /* private browsing: kept for this visit */
+      }
+      return next;
+    });
 
   const visible = useMemo(
     () => (access.ready ? MENU.map((g) => ({ ...g, items: g.items.filter((it) => it.need(access)) })).filter((g) => g.items.length) : []),
@@ -253,6 +274,7 @@ function Main({ user }) {
   const name = sal.mode === 'local' ? 'Trial' : storedName() || user.email || '';
   const ctx = { access, data, today, go, pnl, can: (id) => items.some((x) => x.id === id) };
   const shownPage = item.page ? pageOf(item, access) : '';
+  const groupOpen = (g) => !g.group || !!openGroups[g.group] || g.items.some((it) => it.id === item.id);
   const toCheck = openReports(data.beamReports).length;
 
   let body = null;
@@ -275,8 +297,13 @@ function Main({ user }) {
         <nav>
           {visible.map((g) => (
             <div class="sgroup" key={g.group || 'main'}>
-              {g.group && <div class="sglabel">{g.group}</div>}
-              {g.items.map((it) => (
+              {g.group && (
+                <button class={'sglabel' + (g.items.some((it) => it.id === item.id) ? ' here' : '')} onClick={() => flipGroup(g.group)} aria-expanded={groupOpen(g) ? 'true' : 'false'}>
+                  <span class="grow">{g.group}</span>
+                  <span class="scaret">{groupOpen(g) ? '▾' : '▸'}</span>
+                </button>
+              )}
+              {groupOpen(g) && g.items.map((it) => (
                 <button key={it.id} class={'sitem' + (it.id === item.id ? ' on' : '')} onClick={() => go(it.id)}>
                   <span class="sic">{it.icon}</span>
                   <span class="grow">{it.label}</span>

@@ -18,7 +18,6 @@ import { RulesSteps } from '../app/OwnLogin.jsx';
 // nobody types anything here day to day. The master login also manages the logins here.
 
 const TABS = [
-  { id: 'day', icon: '📅', label: 'Day' },
   { id: 'month', icon: '📊', label: 'Month' },
   { id: 'loans', icon: '🏦', label: 'Loans' },
   { id: 'links', icon: '🔗', label: 'Links' },
@@ -51,8 +50,9 @@ function Main({ user }) {
   const access = useAccess(user);
   const owner = access.ready && access.can('pnl');
   // #logins or #drive open Setup at that page; any other tab's #id (the big-screen web app's menu) that tab.
-  const tabOf = (h) => (['logins', 'drive'].includes(h) ? 'setup' : TABS.some((t) => t.id === h) ? h : '');
-  const [tab, setTab] = useState(() => tabOf(hashTab()) || 'day');
+  // The day's P&L has no tab of its own: it opens from a date in the month (and #day still opens it).
+  const tabOf = (h) => (['logins', 'drive'].includes(h) ? 'setup' : h === 'day' || TABS.some((t) => t.id === h) ? h : '');
+  const [tab, setTab] = useState(() => tabOf(hashTab()) || 'month');
   useHashTab((h) => tabOf(h) && setTab(tabOf(h)));
   const [name, setName] = useState(storedName());
   const today = useToday();
@@ -125,7 +125,7 @@ function Main({ user }) {
       {body}
       <div class="tabs">
         {TABS.map((t) => (
-          <button key={t.id} class={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+          <button key={t.id} class={tab === t.id || (tab === 'day' && t.id === 'month') ? 'on' : ''} onClick={() => setTab(t.id)}>
             <span class="ic">{t.icon}</span>
             {t.label}
           </button>

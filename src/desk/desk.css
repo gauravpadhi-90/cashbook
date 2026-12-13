@@ -10,8 +10,14 @@ html, body { height: 100%; }
 .brand b { display: block; font-size: 17px; }
 .brand small { opacity: .8; font-size: 12px; }
 .side nav { flex: 1; padding: 0 10px; }
-.sgroup { margin-bottom: 10px; }
-.sglabel { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .65; padding: 8px 10px 4px; }
+.sglabel {
+  display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: #fff; cursor: pointer;
+  font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .75; padding: 9px 10px; border-radius: 10px; text-align: left;
+}
+.sglabel:hover { background: rgba(255,255,255,.12); opacity: 1; }
+.sglabel.here { opacity: 1; }
+.scaret { font-size: 12px; }
+.sgroup { margin-bottom: 2px; }
 .sitem {
   display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: #fff;
   padding: 9px 10px; border-radius: 10px; font-size: 15px; font-weight: 600; text-align: left;
