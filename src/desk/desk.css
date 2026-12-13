@@ -31,6 +31,11 @@ html, body { height: 100%; }
 .deskpage { padding: 10px 28px 40px; max-width: 1400px; width: 100%; box-sizing: border-box; }
 .deskframe { flex: 1; width: 100%; border: 0; min-height: calc(100vh - 60px); background: var(--bg); }
 .deskframe.hidden { display: none; }
+.deskmain { position: relative; }
+.deskstuck { position: absolute; left: 0; right: 0; top: 60px; display: flex; justify-content: center; padding: 40px 20px; z-index: 5; }
+.deskstuck .card { max-width: 460px; text-align: center; }
+.deskstuck h2 { margin: 0 0 8px; }
+.deskstuck p { margin: 0 0 16px; font-size: 16px; }
 
 /* Home */
 .hello { font-size: 16px; color: var(--muted); margin: 0 0 14px; }
@@ -117,7 +122,7 @@ table.dtable td.zero { color: var(--muted); }
 
 /* Printing a report: only the report, on white. */
 @media print {
-  .side, .deskbar, .noprint, .scrimside, .deskframe { display: none !important; }
+  .side, .deskbar, .noprint, .scrimside, .deskframe, .deskstuck { display: none !important; }
   .desk-app, .deskmain { display: block; }
   html, body { background: #fff; }
   .deskpage { padding: 0; max-width: none; }

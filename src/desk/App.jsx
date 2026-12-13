@@ -16,6 +16,7 @@ import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Report
 import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
+const STUCK_MS = 10000;
 const seesCash = (a) => a.can('cash_jacquard') || a.can('cash_viscose');
 const seesBank = (a) => a.master || a.can('bank_jacquard') || a.can('bank_viscose');
 
@@ -194,6 +195,30 @@ function Main({ user }) {
     if (item && item.page && !opened[pageOf(item, access)]) setOpened((o) => ({ ...o, [pageOf(item, access)]: item.tab }));
   }, [item && item.id, access.ready]);
 
+  // A phone screen that hasn't drawn anything after 10 seconds (a white page): show a note asking to
+  // restart the app. It goes away by itself if the screen opens after all.
+  const shownNow = item && item.page ? pageOf(item, access) : '';
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    setStuck(false);
+    if (!shownNow) return undefined;
+    const start = Date.now();
+    const timer = setInterval(() => {
+      let drawn = true;
+      try {
+        const f = frames.current[shownNow];
+        const doc = f && f.contentDocument;
+        const app = doc && doc.getElementById('app');
+        drawn = !!(app && app.childElementCount > 0);
+      } catch (e) {
+        drawn = true; // can't look inside: don't warn
+      }
+      if (drawn) setStuck(false);
+      else if (Date.now() - start > STUCK_MS) setStuck(true);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [shownNow]);
+
   // A phone app moved to another tab by itself (Today's checklist opens the sheet, say): follow it.
   useEffect(() => {
     const hear = (e) => {
@@ -275,6 +300,15 @@ function Main({ user }) {
           </h1>
         </div>
         {body && <div class="deskpage">{body}</div>}
+        {stuck && (
+          <div class="deskstuck">
+            <div class="card">
+              <h2>Not opening?</h2>
+              <p>Close the app fully and open it again. Also check that the app isn't open in another tab or window.</p>
+              <button class="btn" onClick={() => location.reload()}>Reload</button>
+            </div>
+          </div>
+        )}
         {Object.entries(opened).map(([page, tab]) => (
           <iframe
             key={page}
