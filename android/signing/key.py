@@ -1,8 +1,10 @@
 # The app's signing key, worked out from one secret word (the repository secret
-# ANDROID_SIGNING_SEED), so the key itself is never stored anywhere. cert.pem beside this file is
-# the public half: every build must match it, or phones refuse the update.
+# ANDROID_SIGNING_SEED, which only the owner knows), so the key itself is never stored anywhere.
+# cert.pem beside this file is the public half: the first build on main after the secret is added
+# writes it and saves it to the repository; every later build must match it, or phones refuse the
+# update.
 #   python3 key.py key   -> writes key.pem (private, only inside the build) and checks cert.pem
-#   python3 key.py cert  -> writes cert.pem (done once)
+#   python3 key.py cert  -> writes cert.pem (done once, by the build)
 import datetime
 import hashlib
 import hmac

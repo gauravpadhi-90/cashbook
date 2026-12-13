@@ -30,10 +30,14 @@ jobs:
           ANDROID_SIGNING_SEED: ${{ secrets.ANDROID_SIGNING_SEED }}
         run: |
           # The signing key is worked out from the secret ANDROID_SIGNING_SEED and must match
-          # android/signing/cert.pem. Without the secret the app is built with a throwaway key and
-          # not published.
+          # android/signing/cert.pem (made by the first build that has the secret). Without the
+          # secret the app is built with a throwaway key and not published.
           if [ -n "$ANDROID_SIGNING_SEED" ]; then
             python3 -m pip install --quiet cryptography
+            if [ ! -f android/signing/cert.pem ]; then
+              # First build with the secret: make the public certificate (saved below, on main).
+              python3 android/signing/key.py cert
+            fi
             python3 android/signing/key.py key "$RUNNER_TEMP/key.pem"
             PW=$(openssl rand -hex 24)
             echo "::add-mask::$PW"
@@ -55,6 +59,16 @@ jobs:
             sleep 60
           done
           exit 1
+      - name: Save the public certificate
+        if: github.ref == 'refs/heads/main' && env.KEYSTORE_FILE != ''
+        run: |
+          if [ -n "$(git status --porcelain android/signing/cert.pem)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android/signing/cert.pem
+            git commit -m "Android app: public signing certificate"
+            git push origin HEAD:main
+          fi
       - name: Publish the app
         if: github.ref == 'refs/heads/main' && hashFiles('android/app/google-services.json') != '' && env.KEYSTORE_FILE != ''
         env:
