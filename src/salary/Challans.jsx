@@ -400,7 +400,7 @@ export function ChallanView({ ctx }) {
                             <b>{c.invoice.no}</b> {invoiceMark(data.invoices[c.invoice.id], data.challans, data.prices)}
                             <div class="idt">{shortDate(c.invoice.date)}</div>
                           </button>
-                        ) : <span class="muted">–</span>}
+                        ) : <span class="nobill" aria-label="No invoice">✕</span>}
                       </td>
                     )}
                     {i === 0 && <td class="ph" rowSpan={span} aria-label={mark === '📷' ? 'Photo kept' : mark === '⏳' ? 'Photo on its way' : 'No photo'}>{mark}</td>}

@@ -200,6 +200,7 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable tfoot td { font-weight: 800; border-bottom: 0; padding-top: 12px; }
 .ctable .inv { font-size: 13px; white-space: nowrap; }
 .ctable .invcell { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--primary); text-align: left; }
+.ctable .nobill { color: #000; font-weight: 800; font-size: 15px; }
 .ctable .invcell .idt { color: var(--muted); font-size: 12px; }
 .ctable .tick { width: 30px; padding-left: 2px; padding-right: 2px; text-align: center; }
 .ctable .tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }

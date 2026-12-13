@@ -7,7 +7,7 @@ import {
 import { sameParty } from '../lib/challans.js';
 import { fmtInt } from '../lib/beams.js';
 import { rupees } from '../lib/ledger.js';
-import { shortDate } from '../lib/dates.js';
+import { shortDate, monthKey, monthLabel } from '../lib/dates.js';
 import { NOT_ALLOWED } from '../lib/access.js';
 import { Sheet, run } from '../app/ui.jsx';
 
@@ -106,16 +106,19 @@ function PickTable({ rows, ticks, setTicks, prices }) {
 
 // ---- To bill: challans with no invoice yet (every month), above the Challan table ----
 
+// Only challans from before this month: this month's are billed week by week, so they aren't late yet.
 export function ToBill({ ctx, onNew, onOpen }) {
-  const rows = unbilled(ctx.data.challans);
+  const thisMonth = monthKey(ctx.today);
+  const all = unbilled(ctx.data.challans);
+  const rows = all.filter((c) => monthKey(c.date) < thisMonth);
   const sarees = rows.reduce((n, c) => n + (Number(c.sarees) || 0), 0);
   return (
     <div class="card tablecard">
       <div class="row" style="justify-content:space-between;padding:8px 2px 2px">
-        <h3 class="h3" style="margin:0">To bill</h3>
-        {ctx.can('sal_bill', 'add') && rows.length > 0 && <button class="btn small" onClick={onNew}>＋ New invoice</button>}
+        <h3 class="h3" style="margin:0">Not billed · before {monthLabel(thisMonth)}</h3>
+        {ctx.can('sal_bill', 'add') && all.length > 0 && <button class="btn small" onClick={onNew}>＋ New invoice</button>}
       </div>
-      {!rows.length && <div class="empty">Every challan has an invoice.</div>}
+      {!rows.length && <div class="empty">Every challan before {monthLabel(thisMonth)} has an invoice.</div>}
       {rows.length > 0 && (
         <table class="ctable">
           <thead><tr><th>No.</th><th>Date</th><th>Party</th><th class="num">Sarees</th></tr></thead>
