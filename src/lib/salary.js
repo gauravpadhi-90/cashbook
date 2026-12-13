@@ -738,3 +738,31 @@ export function boxValue(day, box) {
   }
   return (day.attendance || {})[box.workerId] ?? null;
 }
+
+// The office home: one month's meters woven up to today, against the month before.
+// A running month is compared with the same days of the month before (1–13 Dec with 1–13 Nov),
+// so a half month isn't measured against a whole one; a past month with the whole month before.
+export function monthCompare(od, key, today) {
+  const last = lastDayOfMonth(key);
+  const days = Number(last.slice(8));
+  const cur = dailyTotals(od, key + '-01', last, today);
+  const pk = shiftOffice(key, -1);
+  const plast = lastDayOfMonth(pk);
+  const running = today >= key + '-01' && today <= last;
+  const upTo = running ? Math.min(Number(today.slice(8)), Number(plast.slice(8))) : Number(plast.slice(8));
+  const prevTo = pk + '-' + pad(upTo);
+  const prevAll = dailyTotals(od, pk + '-01', plast, today);
+  const prevTotal = r2(prevAll.rows.filter((r) => r.date <= prevTo).reduce((a, r) => a + r.total, 0));
+  const pct = prevTotal > 0 ? Math.round(((cur.grand - prevTotal) / prevTotal) * 1000) / 10 : null;
+  return {
+    days,
+    rows: cur.rows,
+    total: cur.grand,
+    upTo: cur.rows.length ? cur.rows[cur.rows.length - 1].date : '',
+    prevKey: pk,
+    prevRows: prevAll.rows,
+    prevTotal,
+    prevTo,
+    pct,
+  };
+}

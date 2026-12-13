@@ -4,7 +4,7 @@ import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
 import {
   cardIds, masterId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
-  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, monthCompare,
 } from '../lib/salary.js';
 import { todayIST, ddmm, shortDate } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
@@ -523,9 +523,131 @@ function DailyChart({ rows, max, picked, onPick, today }) {
   );
 }
 
+// ---- The office home: the month's meters as a line, against the month before ----
+
+const PREV = '#b9aeb1'; // last month: a quiet grey line
+const mfmt = (v) => Number(r2(v || 0)).toLocaleString('en-IN');
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = (key) => MONTH_NAMES[Number(key.slice(5, 7)) - 1];
+
+function LineChart({ cmp, picked, onPick, today }) {
+  const W = inDesk ? 900 : 340;
+  const H = inDesk ? 200 : 190;
+  const left = 38;
+  const right = 8;
+  const top = 18;
+  const bottom = 22;
+  const plotW = W - left - right;
+  const plotH = H - top - bottom;
+  const slots = cmp.days;
+  const band = plotW / slots;
+  const max = Math.max(0, ...cmp.rows.map((r) => r.total), ...cmp.prevRows.map((r) => r.total));
+  const yTop = niceTop(max);
+  const ticks = [0, yTop / 2, yTop];
+  const x = (n) => left + (n - 0.5) * band;
+  const y = (v) => top + plotH - (v / yTop) * plotH;
+  const fmt = (v) => (v >= 10000 ? r2(v / 1000) + 'K' : String(r2(v)));
+  const line = (rows) => rows.filter((r) => dayNo(r.date) <= slots).map((r, i) => (i ? 'L' : 'M') + x(dayNo(r.date)).toFixed(1) + ',' + y(r.total).toFixed(1)).join('');
+  const todayNo = today.slice(0, 7) === cmp.rows[0]?.date.slice(0, 7) ? dayNo(today) : 0;
+  // Day labels: 1, today, the last day, then every 5th; never one next to another.
+  const axis = [];
+  for (const n of [1, todayNo, slots, ...Array.from({ length: Math.floor(slots / 5) }, (_, i) => (i + 1) * 5)]) {
+    if (n && !axis.some((m) => Math.abs(m - n) <= 1)) axis.push(n);
+  }
+  const pickRow = cmp.rows.find((r) => r.date === picked);
+  return (
+    <svg class="dchart lchart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={'Meters woven each day of ' + monthName(cmp.rows[0]?.date || today) + ', with last month in grey'}>
+      {ticks.map((t) => (
+        <g key={t}>
+          <line x1={left} x2={W - right} y1={y(t)} y2={y(t)} class="dgrid" />
+          <text x={left - 6} y={y(t) + 4} class="dtick" text-anchor="end">{fmt(t)}</text>
+        </g>
+      ))}
+      {cmp.prevRows.length > 0 && <path d={line(cmp.prevRows)} fill="none" stroke={PREV} stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />}
+      {cmp.rows.length > 0 && <path d={line(cmp.rows)} fill="none" stroke={BAR} stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />}
+      {cmp.rows.map((r) => (
+        <circle key={r.date} cx={x(dayNo(r.date))} cy={y(r.total)} r={r.date === picked ? 4.5 : 2.5} fill={r.date === picked ? BAR_ON : BAR} />
+      ))}
+      {pickRow && <line x1={x(dayNo(pickRow.date))} x2={x(dayNo(pickRow.date))} y1={top} y2={top + plotH} class="dgrid" stroke-dasharray="3 3" />}
+      {axis.map((n) => (
+        <text key={'d' + n} x={x(n)} y={H - 6} class={'dtick' + (n === todayNo ? ' dtoday' : '')} text-anchor="middle">{n}</text>
+      ))}
+      {cmp.rows.map((r) => (
+        <rect key={'hit' + r.date} class="dhit" x={x(dayNo(r.date)) - band / 2} y={top} width={band} height={plotH + bottom} onClick={() => onPick(r.date)} onMouseEnter={() => onPick(r.date)}>
+          <title>{shortDate(r.date) + ': ' + (r.total ? fmt(r.total) + ' m' : 'nothing')}</title>
+        </rect>
+      ))}
+    </svg>
+  );
+}
+
+const HOME_VIEWS = [
+  ['workers', '👷', 'Workers'],
+  ['machines', '⚙️', 'Machines'],
+  ['allMachines', '🏭', 'All machines'],
+  ['groups', '🗂️', 'Machine groups'],
+  ['allGroups', '📚', 'All groups'],
+  ['daily', '📊', 'Daily total'],
+];
+
+export function OfficeHome({ od, mkey, today, onOpen }) {
+  const [picked, setPicked] = useState('');
+  const cmp = monthCompare(od, mkey, today);
+  const running = today.slice(0, 7) === mkey;
+  const span = (key, to) => '1–' + Number(to.slice(8)) + ' ' + monthName(key).slice(0, 3);
+  const pickRow = cmp.rows.find((r) => r.date === picked);
+  const prevSame = pickRow ? cmp.prevRows.find((r) => dayNo(r.date) === dayNo(pickRow.date)) : null;
+  const up = cmp.pct !== null && cmp.pct >= 0;
+  return (
+    <>
+      <div class="card ohtotal">
+        <div class="k">{running ? 'Meters woven till today' : 'Meters woven in ' + monthName(mkey)}</div>
+        <div class="ohrow">
+          <div class="ohbig">{mfmt(cmp.total)} m</div>
+          {cmp.pct !== null ? (
+            <div class={'ohpct ' + (up ? 'up' : 'down')}>
+              {up ? '▲' : '▼'} {Math.abs(cmp.pct)}%
+            </div>
+          ) : null}
+        </div>
+        <div class="small muted">
+          {cmp.upTo ? span(mkey, cmp.upTo) : 'No days yet'}
+          {cmp.pct !== null
+            ? ' · ' + (up ? 'more' : 'less') + ' than ' + span(cmp.prevKey, cmp.prevTo) + ' (' + mfmt(cmp.prevTotal) + ' m)'
+            : ' · nothing woven in ' + monthName(cmp.prevKey) + ' to compare'}
+        </div>
+      </div>
+      <div class="card dcard">
+        <div class="dhead">
+          <b>Meters woven each day</b>
+          {pickRow ? (
+            <span class="muted">{shortDate(pickRow.date)}: <b class="dpick">{mfmt(pickRow.total)} m</b>{prevSame ? ' · ' + monthName(cmp.prevKey).slice(0, 3) + ' ' + mfmt(prevSame.total) : ''}</span>
+          ) : (
+            <span class="small muted">Tap a day</span>
+          )}
+        </div>
+        <LineChart cmp={cmp} picked={picked} onPick={setPicked} today={today} />
+        <div class="lkey">
+          <span><i style={{ background: BAR }} />{monthName(mkey)}</span>
+          <span><i class="dash" style={{ borderColor: PREV }} />{monthName(cmp.prevKey)}</span>
+        </div>
+      </div>
+      <div class="ohviews">
+        {HOME_VIEWS.map(([k, icon, label]) => (
+          <button key={k} class="ohview" onClick={() => onOpen(k)}>
+            <span class="ic">{icon}</span>
+            {label}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 // ---- The office: every card put together ----
 
 const VIEWS = {
+  home: 'Home',
   workers: 'Workers',
   machines: 'Machines',
   allMachines: 'All machines',
@@ -538,7 +660,7 @@ function Office({ list, onLock }) {
   const today = todayIST();
   const workers = list.workers || [];
   const groups = list.groups || [];
-  const [view, setView] = useState('workers');
+  const [view, setView] = useState('home');
   const [key, setKey] = useState(periodOf(today));
   const [openId, setOpenId] = useState('');
   const [worker, setWorker] = useState(null);
@@ -577,8 +699,18 @@ function Office({ list, onLock }) {
     else setKey(key === today.slice(0, 7) ? periodOf(today) : key + '-1');
   };
 
+  // The home works by whole months: a 15-day period shows its month there.
+  const mkey = key.slice(0, 7);
+  const openView = (k) => {
+    setView(k);
+    setWorker(null);
+    setKey(mkey);
+  };
+
   let body;
-  if (view === 'workers') {
+  if (view === 'home') {
+    body = <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />;
+  } else if (view === 'workers') {
     if (worker) {
       const c = cards[worker.cardId];
       body = (
@@ -720,18 +852,31 @@ function Office({ list, onLock }) {
             ))}
           </Menu>
           <span class="grow" />
-          <button class="menu-btn" onClick={() => setKey(shiftOffice(key, -1))} aria-label={month ? 'Previous month' : 'Previous 15 days'}>‹</button>
-          <Menu id="period" openId={openId} setOpenId={setOpenId} label={officeLabel(key, true)} align="right" ariaLabel="Period">
-            <MenuItem checked={!month} onSelect={() => setKind(false)}>15 days</MenuItem>
-            <MenuItem checked={month} onSelect={() => setKind(true)}>Whole month</MenuItem>
-          </Menu>
-          <button class="menu-btn" disabled={key >= nowKey} onClick={() => setKey(shiftOffice(key, 1))} aria-label={month ? 'Next month' : 'Next 15 days'}>›</button>
+          {view === 'home' ? (
+            <>
+              <button class="menu-btn" onClick={() => setKey(shiftOffice(mkey, -1))} aria-label="Previous month">‹</button>
+              <span class="menu-btn ohmonth">{officeLabel(mkey)}</span>
+              <button class="menu-btn" disabled={mkey >= today.slice(0, 7)} onClick={() => setKey(shiftOffice(mkey, 1))} aria-label="Next month">›</button>
+            </>
+          ) : (
+            <>
+              <button class="menu-btn" onClick={() => setKey(shiftOffice(key, -1))} aria-label={month ? 'Previous month' : 'Previous 15 days'}>‹</button>
+              <Menu id="period" openId={openId} setOpenId={setOpenId} label={officeLabel(key, true)} align="right" ariaLabel="Period">
+                <MenuItem checked={!month} onSelect={() => setKind(false)}>15 days</MenuItem>
+                <MenuItem checked={month} onSelect={() => setKind(true)}>Whole month</MenuItem>
+              </Menu>
+              <button class="menu-btn" disabled={key >= nowKey} onClick={() => setKey(shiftOffice(key, 1))} aria-label={month ? 'Next month' : 'Next 15 days'}>›</button>
+            </>
+          )}
         </div>
+        {view !== 'home' && !(view === 'workers' && worker) && (
+          <button class="btn small alt ohback" onClick={() => setView('home')}>‹ Home</button>
+        )}
         {loaded < workers.length && view !== 'workers' && (
           <div class="small muted" style="margin:0 0 8px">Opening the cards ({loaded} of {workers.length})…</div>
         )}
         {body}
-        {!(view === 'workers' && !worker) && (
+        {view !== 'home' && !(view === 'workers' && !worker) && (
           <p class="small muted" style="margin:4px 2px 14px">Production only: incentive meters are not counted, and a box typed 18+6 counts as 24.</p>
         )}
         <button class="btn alt" onClick={onLock}>Lock: forget the master PIN on this phone</button>

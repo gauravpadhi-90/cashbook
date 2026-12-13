@@ -5,7 +5,7 @@ import {
   lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
   cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
-  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, officeGroups,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, officeGroups, monthCompare,
  payRows, beamPayRows } from '../src/lib/salary.js';
 import { after } from 'node:test';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -548,4 +548,31 @@ test('pay details as a table: by date, then machine (2 before 10), incentive aft
   ]);
   assert.deepEqual(b.rows.map((r) => r.id), ['z', 'y', 'x']);
   assert.deepEqual([b.charge, b.unknown], [240000, 1]);
+});
+
+test('office home: a running month against the same days of the month before', () => {
+  // od: { [date]: { [machine]: { [cardId]: meters } } }
+  const od = {
+    '2026-11-02': { M1: { a: 50 } },
+    '2026-11-10': { M1: { a: 50 } },
+    '2026-11-20': { M1: { a: 300 } }, // after the 13th: not compared while December runs
+    '2026-12-03': { M1: { a: 60 }, M2: { b: 60 } },
+  };
+  const c = monthCompare(od, '2026-12', '2026-12-13');
+  assert.equal(c.days, 31);
+  assert.equal(c.rows.length, 13);
+  assert.equal(c.total, 120);
+  assert.equal(c.prevTotal, 100);
+  assert.equal(c.prevTo, '2026-11-13');
+  assert.equal(c.pct, 20);
+  assert.equal(c.prevRows.length, 30);
+  // A past month: whole month against the whole month before.
+  const n = monthCompare(od, '2026-11', '2026-12-13');
+  assert.equal(n.total, 400);
+  assert.equal(n.rows.length, 30);
+  assert.equal(n.prevTotal, 0);
+  assert.equal(n.pct, null);
+  // 31 March against a 28-day February.
+  const m = monthCompare({}, '2027-03', '2027-03-31');
+  assert.equal(m.prevTo, '2027-02-28');
 });
