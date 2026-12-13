@@ -25,7 +25,7 @@ export function DayView({ ctx }) {
 
   return (
     <div class="page">
-      <button class="linkbtn backmonth" onClick={() => goTab('month')}>‹ Back to month</button>
+      <button class="btn small backmonth" onClick={() => goTab('month')}>‹ Back to P&L by month</button>
       <div class="menubar">
         <button class="menu-btn" disabled={date <= start} onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">‹</button>
         <label class="menu-date datepick">

@@ -152,7 +152,7 @@ details.removed summary { padding: 6px 2px; cursor: pointer; }
 .editdetails { display: block; width: 100%; margin: 2px 0 12px; }
 
 /* Back from a day to its month */
-.backmonth { display: block; padding: 6px 4px 2px; font-weight: 700; }
+.backmonth { display: inline-block; margin: 10px 0 8px; font-size: 15px; font-weight: 700; padding: 10px 16px; }
 
 /* P&L by month on a big screen (the web app): a short chart across the top, then the result,
    the costs by heading, per meter woven and the days side by side, so it all shows without scrolling. */
