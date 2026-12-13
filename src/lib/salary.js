@@ -10,7 +10,7 @@ export const KINDS = {
   meter: 'Per meter',
   monthly: 'Fixed monthly',
   daily: 'Daily wage',
-  beam: 'Per beam (passing)',
+  beam: 'Per beam (pessing)',
 };
 
 export function periodOf(ymd) {

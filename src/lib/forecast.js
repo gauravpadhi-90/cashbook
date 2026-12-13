@@ -56,7 +56,7 @@ export function beamForecast({ beams, days, machineList, beamQualities, today })
 
 // Short words for one beam's forecast, e.g. "about 3 days left (by Mon 15 Dec)".
 export function forecastText(f, dayName = (d) => d) {
-  if (f.level === 'due') return 'should finish any time';
+  if (f.level === 'due') return 'beran any time';
   if (f.level === 'unknown') return f.total ? 'not enough days on the sheet yet' : 'beam meters not typed';
   const when = f.daysLeft === 1 ? 'about 1 day left' : 'about ' + f.daysLeft + ' days left';
   return when + ' (by ' + dayName(f.finish) + ')';

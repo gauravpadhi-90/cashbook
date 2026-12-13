@@ -149,7 +149,7 @@ function ReportCard({ ctx, r, onPass }) {
     const cur = currentBeams(data.beams, r.machineId);
     const list = (r.slots || []).map((s) => cur[s]).filter((b) => b && !(b.finished && b.finished.date));
     const date = r.at ? dateOfMs(r.at) : ctx.today;
-    run(beamStore.finishBeams(list, { date, report: r, by: name }), toast, list.length ? 'Marked finished.' : 'Checked. No running beam was saved for that loom.');
+    run(beamStore.finishBeams(list, { date, report: r, by: name }), toast, list.length ? 'Marked beran.' : 'Checked. No running beam was saved for that loom.');
   }
   const sent = 'Sent by ' + r.worker + (r.at ? ' · ' + shortDate(dateOfMs(r.at)) + ', ' + timeIST(r.at) : '');
   if (pass) {
@@ -161,11 +161,11 @@ function ReportCard({ ctx, r, onPass }) {
           <div class="rphoto" style="display:flex;align-items:center;justify-content:center;font-size:26px">{r.photo ? '⏳' : '🚫'}</div>
         )}
         <div class="grow">
-          <b>🛞 {r.machineName} · Beam passed</b>
+          <b>🛞 {r.machineName} · Beam pessing</b>
           <div class="small muted">{sent}{r.photo ? '' : ' · no photo came'}</div>
           <div class="row" style="gap:6px;margin-top:6px">
             <button class="btn small" onClick={() => onPass(r)}>Yes: type beam no. and meters</button>
-            <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as not passed.')}>Not right</button>
+            <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as no pessing.')}>Not right</button>
           </div>
         </div>
         {view && photo && <PhotoViewer src={photo} onClose={() => setView(false)} />}
@@ -175,12 +175,12 @@ function ReportCard({ ctx, r, onPass }) {
   return (
     <div class="report">
       <div class="grow">
-        <b>🧵 {r.machineName} · {slotsText(r.slots)} finished</b>
+        <b>🧵 {r.machineName} · {slotsText(r.slots)} beran</b>
         <div class="small muted">{sent}</div>
       </div>
       <div class="row" style="gap:6px">
-        <button class="btn small" onClick={yes}>Yes, finished</button>
-        <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as not finished.')}>Not yet</button>
+        <button class="btn small" onClick={yes}>Yes, beran</button>
+        <button class="btn small alt" onClick={() => run(beamStore.rejectReport(r, name), toast, 'Kept as not beran.')}>Not yet</button>
       </div>
     </div>
   );
@@ -251,7 +251,7 @@ function PassingForm({ ctx, machineId, report, onClose }) {
     const list = slots.map((s) => ({ slot: s.slot, quality: s.quality ? { id: s.qualityId, ...s.quality } : null, ...(items[s.slot] || {}) }));
     const chk = checkPassing({ machine, date, today, items: list });
     if (chk.error) return toast(chk.error);
-    if (passers.length && !passerId) return toast('Choose who passed the beams.');
+    if (passers.length && !passerId) return toast('Choose who did the pessing.');
     setBusy(true);
     try {
       const ticked = list.filter((i) => i.on);
@@ -262,7 +262,7 @@ function PassingForm({ ctx, machineId, report, onClose }) {
       }
       if (passerId && !report) keep(PASSER_KEY, passerId);
       onClose();
-      afterSave(ctx, done, 'Passing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
+      afterSave(ctx, done, 'Pessing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
     } catch (e) {
       setBusy(false);
       toast(errorText(e));
@@ -271,18 +271,18 @@ function PassingForm({ ctx, machineId, report, onClose }) {
 
   if (!machines.length) {
     return (
-      <Sheet title="New passing" onClose={onClose}>
+      <Sheet title="New pessing" onClose={onClose}>
         <p>No machine has its beams set yet. Set each machine's beams in the Salary app › More › Machines.</p>
       </Sheet>
     );
   }
 
   return (
-    <Sheet title={report ? '🛞 Beam passed · ' + report.machineName : 'New passing'} onClose={onClose}>
+    <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : 'New pessing'} onClose={onClose}>
       {report && (
         <div class="card small" style="display:flex;gap:10px;align-items:center">
           {reportPhoto ? <img class="rphoto" src={reportPhoto} alt="Beam cart" /> : <div class="rphoto" />}
-          <div class="grow">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that was not passed, then type the beam no. and meters.{report.photo ? ' This photo is kept with the passing.' : ''}</div>
+          <div class="grow">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that had no pessing, then type the beam no. and meters.{report.photo ? ' This photo is kept with the pessing.' : ''}</div>
         </div>
       )}
       <div class="grid2">
@@ -303,7 +303,7 @@ function PassingForm({ ctx, machineId, report, onClose }) {
           </select>
         </label>
       ) : (
-        <p class="small muted">No passing worker yet: add him in the Salary app › More › Workers as "Per beam (passing)".</p>
+        <p class="small muted">No pessing worker yet: add him in the Salary app › More › Workers as "Per beam (pessing)".</p>
       )}
       {slots.map((s) => {
         const it = items[s.slot] || {};
@@ -344,8 +344,8 @@ function PassingForm({ ctx, machineId, report, onClose }) {
           </div>
         );
       })}
-      <p class="small muted">All beams are ticked: they are mostly passed on the same day. Untick one to pass it on another date.</p>
-      <button class="btn" disabled={busy} onClick={save}>Save passing</button>
+      <p class="small muted">All beams are ticked: they mostly get pessing on the same day. Untick one to save it on another date.</p>
+      <button class="btn" disabled={busy} onClick={save}>Save pessing</button>
     </Sheet>
   );
 }
@@ -360,26 +360,26 @@ function FinishForm({ ctx, machine, onClose }) {
   const [date, setDate] = useState(today);
   function save() {
     const list = running.filter((b) => on[b.id]);
-    if (!list.length) return toast('Tick the beam that finished.');
+    if (!list.length) return toast('Tick the beam that is beran.');
     if (!date || date > today) return toast('Choose a date that is not in the future.');
-    run(beamStore.finishBeams(list, { date, by: name }), toast, 'Marked finished.');
+    run(beamStore.finishBeams(list, { date, by: name }), toast, 'Marked beran.');
     onClose();
   }
   return (
-    <Sheet title={'Beam finished · ' + machine.name} onClose={onClose}>
+    <Sheet title={'Beam beran · ' + machine.name} onClose={onClose}>
       {!running.length && <p>No running beam saved on this machine.</p>}
       {running.map((b) => (
         <label class="row" style="gap:10px;margin-bottom:10px" key={b.id}>
           <input type="checkbox" checked={!!on[b.id]} onChange={(e) => setOn({ ...on, [b.id]: e.target.checked })} />
-          <span>{beamName(b.slot)} · No. {b.beamNo} · passed {shortDate(b.date)}</span>
+          <span>{beamName(b.slot)} · No. {b.beamNo} · pessing {shortDate(b.date)}</span>
         </label>
       ))}
       {running.length > 0 && (
         <>
-          <label class="f">Finished on
+          <label class="f">Beran on
             <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
           </label>
-          <button class="btn" onClick={save}>Mark finished</button>
+          <button class="btn" onClick={save}>Mark beran</button>
         </>
       )}
     </Sheet>
@@ -450,7 +450,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
     beamStore
       .deleteBeam(beam, name)
       .then(() => {
-        toast('Passing deleted.');
+        toast('Pessing deleted.');
         if (id) files.bin(ctx.drive, { kind: 'beam', path: BEAM_PATH(beam.id), id }).catch(() => {});
       })
       .catch((e) => toast(errorText(e)));
@@ -466,8 +466,8 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>
         <div class="pl"><span>Meters</span><b>{fmtInt(beam.meters)}</b></div>
         {beam.colour && <div class="pl"><span>Colour</span><b>{beam.colour}</b></div>}
-        <div class="pl"><span>Passed</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
-        <div class="pl"><span>{st.state === 'finished' ? 'Finished' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
+        <div class="pl"><span>Pessing</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
+        <div class="pl"><span>{st.state === 'finished' ? 'Beran' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
         {beam.finished && beam.finished.sentBy && <div class="small muted">Reported by {beam.finished.sentBy}, checked by {beam.finished.by}</div>}
         <div class="small muted" style="margin-top:6px">Saved by {beam.by}{beam.at ? ' · ' + shortDate(dateOfMs(beam.at)) + ', ' + timeIST(beam.at) : ''}</div>
       </div>
@@ -490,7 +490,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button class="btn alt small" onClick={startEdit}>Change details</button>
           {st.state === 'finished' ? (
-            <button class="btn alt small" onClick={() => run(beamStore.unfinishBeam(beam, name), toast, 'Marked as running again.')}>Not finished</button>
+            <button class="btn alt small" onClick={() => run(beamStore.unfinishBeam(beam, name), toast, 'Marked as running again.')}>Not beran</button>
           ) : null}
         </div>
       )}
@@ -521,7 +521,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         </div>
       )}
       {ctx.can('sal_beam', 'delete') && (
-        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this passing' : 'Delete this passing'}</button>
+        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this pessing' : 'Delete this pessing'}</button>
       )}
       {view && <PhotoViewer src={view} onClose={() => setView('')} />}
     </Sheet>
@@ -560,7 +560,7 @@ function NotifySheet({ ctx, onClose }) {
   }
   return (
     <Sheet title="Notifications" onClose={onClose}>
-      <p class="small">When a worker sends Beam finished from his job card, this phone gets a notification, even with the app closed. The popup in the app and the red count on Beams show it too.</p>
+      <p class="small">When a worker sends Beam beran from his job card, this phone gets a notification, even with the app closed. The popup in the app and the red count on Beams show it too.</p>
       <p class="small muted">On an iPhone it works only when the Production app is added to the Home Screen (Share › Add to Home Screen) and opened from there.</p>
       {!ctx.drive && !files.trial && <div class="warn">Google Drive is not set up yet: the master sets it up in P&L › Setup › Google Drive.</div>}
       {blocked && <div class="warn">Notifications are blocked for this app. Allow them in the phone's settings, then try again.</div>}
@@ -638,7 +638,7 @@ export function BeamsView({ ctx }) {
       {ctx.beamsRefused && (
         <div class="warn">Firebase refused the beams: the new safety rules are not pasted yet. The master copies them in P&L › Setup › Logins (Copy the new rules) and publishes them in Firebase.</div>
       )}
-      {canAdd && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New passing</button>}
+      {canAdd && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New pessing</button>}
 
       {waiting.length > 0 && (
         <div class="card small">⏳ {waiting.length} beam card photo{waiting.length === 1 ? ' is' : 's are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
@@ -648,7 +648,7 @@ export function BeamsView({ ctx }) {
         <div class="card">
           <h3 class="h3">Beam reports to check ({reports.length})</h3>
           {canEdit ? reports.map((r) => <ReportCard key={r.id} ctx={ctx} r={r} onPass={(x) => setForm({ machineId: x.machineId, report: x })} />) : reports.map((r) => (
-            <div class="small" key={r.id}>{r.kind === 'pass' ? '🛞 ' + r.machineName + ' · passed' : '🧵 ' + r.machineName + ' · ' + slotsText(r.slots) + ' finished'} · sent by {r.worker}</div>
+            <div class="small" key={r.id}>{r.kind === 'pass' ? '🛞 ' + r.machineName + ' · Beam pessing' : '🧵 ' + r.machineName + ' · ' + slotsText(r.slots) + ' beran'} · sent by {r.worker}</div>
           ))}
         </div>
       )}
@@ -664,7 +664,7 @@ export function BeamsView({ ctx }) {
           <div class="card beamcard" key={m.id}>
             <div class="row">
               <b class="grow" style="font-size:17px">{m.name}</b>
-              {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ Passing</button>}
+              {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ Pessing</button>}
             </div>
             {slots.map((s) => {
               const b = cur[s.slot];
@@ -673,11 +673,11 @@ export function BeamsView({ ctx }) {
                 <button class={'beamline ' + st.state} key={s.slot} disabled={!b} onClick={() => b && setDetail(b.id)}>
                   <div><b>{s.name}</b> · {s.quality ? s.quality.name + ' · ' + fmtInt(patternEnds(s.quality.pattern)) + ' ends' : 'no beam quality'}</div>
                   <div class="small">
-                    {!b && <span class="muted">No passing saved yet</span>}
-                    {b && st.state === 'finished' && <span><span class="chip warn">Waiting for passing</span> finished {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
+                    {!b && <span class="muted">No pessing saved yet</span>}
+                    {b && st.state === 'finished' && <span><span class="chip warn">Waiting for pessing</span> beran {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
                     {b && st.state === 'running' && (
                       <span>
-                        <span class="chip ok">Running</span> No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · passed {shortDate(b.date)} · {fmtInt(st.meters)} m woven
+                        <span class="chip ok">Running</span> No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)} · {fmtInt(st.meters)} m woven
                         {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
                         <ForecastLine beam={b} days={data.days} today={today} />
                       </span>
@@ -686,7 +686,7 @@ export function BeamsView({ ctx }) {
                 </button>
               );
             })}
-            {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>Mark a beam finished</button>}
+            {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>Mark a beam beran</button>}
           </div>
         );
       })}
@@ -694,11 +694,11 @@ export function BeamsView({ ctx }) {
 
       <div class="menubar" style="margin-top:8px">
         <button class="menu-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
-        <div class="menu-date">Passings · {monthLabel(month)}</div>
+        <div class="menu-date">Pessing · {monthLabel(month)}</div>
         <button class="menu-btn" disabled={month >= monthKey(today)} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
       </div>
       <div class="card">
-        {!list.length && <div class="empty">No passings in {monthLabel(month)}.</div>}
+        {!list.length && <div class="empty">No pessing in {monthLabel(month)}.</div>}
         {list.map((b) => (
           <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
             <div class="grow">

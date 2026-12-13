@@ -81,7 +81,7 @@ function WorkerForm({ ctx, worker, onClose }) {
             </label>
           )}
           {kind === 'meter' && <p class="small muted" style="margin-top:-4px">Paid per meter at the rate of the design on the machine.</p>}
-          {kind === 'beam' && <p class="small muted" style="margin-top:-4px">Beam passing: paid once a month for every beam he passed, at the passing charge for its ends (More › Passing charges).</p>}
+          {kind === 'beam' && <p class="small muted" style="margin-top:-4px">Beam pessing: paid once a month for every beam pessing he did, at the pessing charge for its ends (More › Pessing charges).</p>}
           <label class="f">Job card PIN (4 digits)
             <div class="row" style="gap:8px;margin-top:4px">
               <input class="plain grow" inputMode="numeric" maxLength={4} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
@@ -426,7 +426,7 @@ function BeamQualityForm({ ctx, quality, onClose }) {
           <input value={colours} onInput={(e) => setColours(e.target.value)} placeholder="Red, White, Blue" />
         </label>
       </fieldset>
-      {usedOn.length > 0 && <p class="small muted">On {usedOn.join(', ')}. A change here applies to new passings; old passings keep their pattern.</p>}
+      {usedOn.length > 0 && <p class="small muted">On {usedOn.join(', ')}. A change here applies to new pessing; old pessing keeps its pattern.</p>}
       {edit && <button class="btn" onClick={save}>Save</button>}
       {canDelete && (
         usedOn.length ? (
@@ -482,8 +482,8 @@ function PassingChargesSheet({ ctx, onClose }) {
     setForm({ ...form, [ends]: { amount: '', from: today } });
   }
   return (
-    <Sheet title="Passing charges" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">The charge per beam passed, by its ends. The passing worker's monthly pay adds them up, and the P&L counts them as a cost.</p>
+    <Sheet title="Pessing charges" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">The charge per beam pessing, by its ends. The pessing worker's monthly pay adds them up, and the P&L counts them as a cost.</p>
       {!used.length && !extra.length && <div class="card empty">Add beam qualities first (More › Beam qualities).</div>}
       {used.concat(extra).map(({ ends, names }) => {
         const list = ratesFor(rates, ends);
@@ -673,7 +673,7 @@ export function MoreView({ ctx }) {
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines, their designs and beams <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
-          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Passing charges <span>›</span></button>}
+          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Pessing charges <span>›</span></button>}
           {(access.master || ctx.can('sal_bill')) && <button class="linkrow" onClick={() => setSheet('prices')}>🏷️ Party prices (challan invoices) <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
           {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}

@@ -305,7 +305,7 @@ export function makeSalaryStore(backend) {
       };
       const writes = [];
       if (mode === 'cash' && net > 0) {
-        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + (worker.kind === 'beam' ? (calc.beams || 0) + ' beams passed · ' : '') + periodLabel(period), salaryPay: pid }, by);
+        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + (worker.kind === 'beam' ? 'Beam pessing ' + (calc.beams || 0) + ' · ' : '') + periodLabel(period), salaryPay: pid }, by);
         record.cashEntryId = c.id;
         writes.push(...c.writes);
       }
@@ -445,17 +445,17 @@ export function describeSalaryLog(it) {
     case 'machine-beams':
       return who + ' set the beams of ' + it.name + ': ' + it.beams;
     case 'beam-pass':
-      return who + ' saved a passing on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
+      return who + ' saved a pessing on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
     case 'beam-edit':
-      return who + ' changed the passing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
+      return who + ' changed the pessing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
     case 'beam-delete':
-      return who + ' deleted the passing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
+      return who + ' deleted the pessing of ' + it.name + ' ' + it.beams + ' (' + it.date + ')';
     case 'beam-finish':
-      return who + ' marked ' + it.name + ' ' + it.beams + ' finished on ' + it.date;
+      return who + ' marked ' + it.name + ' ' + it.beams + ' beran on ' + it.date;
     case 'beam-unfinish':
       return who + ' marked ' + it.name + ' ' + it.beams + ' as running again';
     case 'beam-rates':
-      return who + ' set the passing charge: ' + (it.change || '');
+      return who + ' set the pessing charge: ' + (it.change || '');
     case 'challan-add':
       return who + ' added challan ' + it.no + ': ' + Number(it.sarees || 0).toLocaleString('en-IN') + ' sarees' + (it.lines ? ' (' + it.lines + ')' : '') + ' to ' + it.party + ' (' + it.date + ')';
     case 'challan-edit':

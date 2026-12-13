@@ -14,10 +14,10 @@ export const AREAS = [
   { id: 'bank_viscose', name: 'Bank · Viscose', short: 'Bank V', what: 'Statements, names, categories, accounts' },
   { id: 'sal_sheet', name: 'Salary · daily sheet', short: 'Daily sheet', what: 'Meters, attendance, meter reading, machine designs; the Production link' },
   { id: 'sal_staff', name: 'Salary · workers & machines', short: 'Workers & machines', what: 'Workers, machines, machine groups: no money' },
-  { id: 'sal_beam', name: 'Salary · beams', short: 'Beams', what: 'Beam passing, card photos, checking Beam finished reports: no money' },
+  { id: 'sal_beam', name: 'Salary · beams', short: 'Beams', what: 'Beam pessing, card photos, checking Beam beran reports: no money' },
   { id: 'sal_challan', name: 'Salary · challans', short: 'Challans', what: 'Delivery challans for job work, with their photos: no money' },
   { id: 'sal_bill', name: 'Salary · invoices', short: 'Invoices', what: 'Invoice no. and date on the challans, with the party prices and amounts, checked against Vyapar. Seeing it also shows the challans; only the master sets prices' },
-  { id: 'sal_pay', name: 'Salary · pay', short: 'Salary pay', what: 'Salaries, PINs, design rates, passing charges, pay, upad' },
+  { id: 'sal_pay', name: 'Salary · pay', short: 'Salary pay', what: 'Salaries, PINs, design rates, pessing charges, pay, upad' },
   { id: 'pnl', name: 'P&L & loans', short: 'P&L', what: 'P&L, loans, links, the P&L setup. Seeing it also reads the jacquard cashbook, passbook and salaries it is worked out from' },
 ];
 export const AREA_IDS = AREAS.map((a) => a.id);

@@ -248,12 +248,12 @@ function oneDay(input, prep, date, pw) {
   if (passing.items.length) {
     groups.push({
       key: 'passing',
-      label: 'Beam passing',
+      label: 'Beam pessing',
       items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot), amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
     });
   }
   if (passing.missing.length) {
-    warnings.push({ level: 'warn', text: 'No passing charge for ' + [...new Set(passing.missing.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Passing charges): that passing is missing.' });
+    warnings.push({ level: 'warn', text: 'No pessing charge for ' + [...new Set(passing.missing.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Pessing charges): that pessing is missing.' });
   }
 
   // Staff from the Salary app, and the expense list, under their headings.
@@ -435,7 +435,7 @@ export function pnlFor(input, from, to) {
   totals.result = totals.earning - totals.cost;
   const rank = (label) => {
     if (label === 'Meter wages') return -2;
-    if (label === 'Beam passing') return -1;
+    if (label === 'Beam pessing') return -1;
     const i = prep.headings.indexOf(label);
     if (i >= 0) return i;
     return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102, 'Loan interest': 103, 'Loan principal': 104 }[label] || 50;

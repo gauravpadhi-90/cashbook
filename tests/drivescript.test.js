@@ -341,7 +341,7 @@ test('phone notifications: register with the Beams tick, one notification per ne
   assert.equal(r.sent, 1, JSON.stringify(r));
   assert.equal(r.failed, 1);
   const msg = w.sent[0].body.message;
-  assert.equal(msg.data.title, 'Beam finished?');
+  assert.equal(msg.data.title, 'Beam beran?');
   assert.equal(msg.data.body, 'M3 · Gada beam & Pattern beam, sent by Ramesh Shah. Tap to check.');
   assert.equal(msg.data.link, 'https://example.github.io/cashbook/production/#beams');
   assert.equal(w.sent[0].headers['x-goog-user-project'], 'demo-cashbook');
@@ -403,7 +403,7 @@ test('Beam passed: the job card sends one photo for its own new report; the pass
   const RF = 'p:test';
   w.props[RF] = JSON.stringify({ fcm: 'f'.repeat(30), email: 'sup@example.com', name: 'Sup', at: Date.now() });
   const n = w.post({ action: 'notify', report: RID });
-  assert.equal(w.sent[w.sent.length - 1].body.message.data.title, 'Beam passed?', JSON.stringify(n));
+  assert.equal(w.sent[w.sent.length - 1].body.message.data.title, 'Beam pessing?', JSON.stringify(n));
   assert.equal(w.sent[w.sent.length - 1].body.message.data.body, 'M3, sent by Ramesh Shah with a photo. Tap to check.');
 });
 

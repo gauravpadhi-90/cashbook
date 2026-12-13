@@ -42,12 +42,12 @@ export function scorecardSheets(s, title) {
 export function forecastSheets(list, title, words) {
   return [
     {
-      name: 'Beams finishing',
+      name: 'Beam beran soon',
       widths: [12, 14, 10, 12, 12, 12, 12, 12, 16, 22],
       rows: [
         [B(title)],
         [],
-        [B('Loom'), B('Beam'), B('Beam no.'), B('Beam meters'), B('Woven'), B('Left'), B('A day'), B('Days left'), B('Finish by'), B('When')],
+        [B('Loom'), B('Beam'), B('Beam no.'), B('Beam meters'), B('Woven'), B('Left'), B('A day'), B('Days left'), B('Beran by'), B('When')],
         ...list.map((f) => [f.machineName, f.name, f.beamNo, f.total || '', f.woven, f.left ?? '', f.perDay || '', f.daysLeft ?? '', f.finish ? shortDate(f.finish) : '', words(f)]),
       ],
     },

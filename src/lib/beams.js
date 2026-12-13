@@ -253,7 +253,7 @@ export function checkPassing({ machine, date, today, items }) {
 
 // Excel rows for a month's passings. withPay: the charge column (only for logins that see pay).
 export function beamRows(list, { days, today, workers, rates, withPay }) {
-  const head = ['Date', 'Machine', 'Beam', 'Beam quality', 'Ends', 'Pattern', 'Colour', 'Beam no.', 'Meters', 'Passed by', 'Finished on', 'Meters woven'];
+  const head = ['Date', 'Machine', 'Beam', 'Beam quality', 'Ends', 'Pattern', 'Colour', 'Beam no.', 'Meters', 'Pessing by', 'Beran on', 'Meters woven'];
   if (withPay) head.push('Charge');
   const rows = [head];
   for (const b of list) {

@@ -93,7 +93,7 @@ test('passing charges by ends and date, the monthly pay and the P&L day', () => 
   assert.equal(passingOn(beams, rates, '2026-12-03').missing.length, 1);
 
   // The passing worker is paid once a month, with the second half.
-  assert.equal(KINDS.beam, 'Per beam (passing)');
+  assert.equal(KINDS.beam, 'Per beam (pessing)');
   const w = { id: 'w1', kind: 'beam', name: 'Suresh Patel' };
   const first = workerPay({ worker: w, days, machines: {}, designs: {}, period: '2026-12-1', beamPay: null });
   assert.equal(first.gross, 0);
@@ -105,11 +105,11 @@ test('passing charges by ends and date, the monthly pay and the P&L day', () => 
   // The P&L counts the charge on the passing date, and on that loom.
   const input = { startDate: '2026-12-01', today: '2026-12-09', days, machines: { m3: M3, m4: { id: 'm4', name: 'M4', beams: ['x'] } }, designs: {}, workers: [], workerPay: {}, beams, beamRates: rates };
   const d = pnlDay(input, '2026-12-02');
-  const g = d.groups.find((x) => x.label === 'Beam passing');
+  const g = d.groups.find((x) => x.label === 'Beam pessing');
   assert.equal(g.total, 155000);
   assert.equal(g.items[0].name, 'M3 · Gada beam');
   const d3 = pnlDay(input, '2026-12-03');
-  assert.ok(d3.warnings.some((x) => /No passing charge for 9,000 ends/.test(x.text)));
+  assert.ok(d3.warnings.some((x) => /No pessing charge for 9,000 ends/.test(x.text)));
   const mf = machinesFor(input, '2026-12-01', '2026-12-09');
   const m3 = mf.rows.find((r) => r.machineId === 'm3');
   assert.equal(m3.passing, 155000);

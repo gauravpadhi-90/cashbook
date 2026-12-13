@@ -151,7 +151,7 @@ export function PayView({ ctx }) {
               )}
               {w.kind === 'beam' && (
                 period.endsWith('-2') ? (
-                  <div class="pl"><span>{calc.beams} beam{calc.beams === 1 ? '' : 's'} passed in {monthLabel(period.slice(0, 7))}</span><b>{rupees(calc.beamPay)}</b></div>
+                  <div class="pl"><span>Beam pessing: {calc.beams} beam{calc.beams === 1 ? '' : 's'} in {monthLabel(period.slice(0, 7))}</span><b>{rupees(calc.beamPay)}</b></div>
                 ) : (
                   <div class="pl small muted"><span>Paid once a month, with the 16th to the month's end.</span></div>
                 )
@@ -190,7 +190,7 @@ export function PayView({ ctx }) {
 
             {(calc.beamMissing || []).length > 0 && (
               <div class="warn" style="margin:8px 0 0">
-                ⚠️ No passing charge for {[...new Set(calc.beamMissing.map((b) => fmtInt(b.ends)))].join(', ')} ends. Set it in More › Passing charges.
+                ⚠️ No pessing charge for {[...new Set(calc.beamMissing.map((b) => fmtInt(b.ends)))].join(', ')} ends. Set it in More › Pessing charges.
               </div>
             )}
 

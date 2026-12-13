@@ -303,11 +303,11 @@ function notify(req) {
   if (!(rep.at > Date.now() - 30 * 60 * 1000)) throw new Error('too-late');
   cache.put('n:' + id, '1', 21600);
   if (rep.kind === 'pass') {
-    return send(phones(), 'Beam passed?', (rep.machineName || 'A machine') + ', sent by ' + (rep.worker || 'a worker') + ' with a photo. Tap to check.', 'beam-' + id);
+    return send(phones(), 'Beam pessing?', (rep.machineName || 'A machine') + ', sent by ' + (rep.worker || 'a worker') + ' with a photo. Tap to check.', 'beam-' + id);
   }
   var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
   var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
-  return send(phones(), 'Beam finished?', body, 'beam-' + id);
+  return send(phones(), 'Beam beran?', body, 'beam-' + id);
 }
 
 // A worker's job card (no login) sends the photo of a Beam passed report: the beam cart at its loom.

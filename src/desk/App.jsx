@@ -49,7 +49,7 @@ export const MENU = [
       { id: 'cards', icon: '🪪', label: 'Job cards', page: 'card', tab: 'office', need: (a) => a.sees('sal_') },
       { id: 'r-week', icon: '📈', label: 'Weekly production', view: 'week', need: (a) => a.can('sal_sheet') },
       { id: 'r-workers', icon: '🏅', label: 'Worker scorecard', view: 'workers', need: (a) => a.can('sal_sheet') },
-      { id: 'r-beams', icon: '⏳', label: 'Beams finishing', view: 'beamsoon', need: (a) => a.can('sal_beam') },
+      { id: 'r-beams', icon: '⏳', label: 'Beam beran soon', view: 'beamsoon', need: (a) => a.can('sal_beam') },
       { id: 'r-unbilled', icon: '🧾', label: 'Challans not billed', view: 'unbilled', need: (a) => a.can('sal_bill') },
     ],
   },

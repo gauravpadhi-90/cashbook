@@ -228,7 +228,7 @@ export function BeamsReport({ ctx }) {
   const { data, today, go } = ctx;
   const list = useMemo(() => beamForecast({ beams: data.beams, days: data.days, machineList: data.machineList, beamQualities: data.beamQualities, today }), [data, today]);
   if (!data.ready) return <NoData data={data} />;
-  const title = 'Beams finishing ' + shortDate(today);
+  const title = 'Beam beran soon ' + shortDate(today);
   const words = (f) => forecastText(f, dayShort);
   return (
     <>
@@ -236,7 +236,7 @@ export function BeamsReport({ ctx }) {
       <h2 class="printonly">Tashi Creation · {title}</h2>
       <div class="card wide">
         <p class="small muted" style="margin-top:0">
-          Meters left = the beam's meters (typed at passing) − the meters woven on that loom since. Days left = meters left ÷ the loom's usual day. A guide: yarn shrinks a little in weaving.
+          Meters left = the beam's meters (typed at pessing) − the meters woven on that loom since. Days left = meters left ÷ the loom's usual day. A guide: yarn shrinks a little in weaving.
         </p>
         <div class="tscroll">
           <table class="dtable">
@@ -251,7 +251,7 @@ export function BeamsReport({ ctx }) {
                 <th>Left</th>
                 <th>A day</th>
                 <th>Days left</th>
-                <th class="l">Finish by</th>
+                <th class="l">Beran by</th>
               </tr>
             </thead>
             <tbody>
@@ -274,7 +274,7 @@ export function BeamsReport({ ctx }) {
         </div>
         {!list.length && (
           <div class="empty">
-            No running beams. They show once passings are saved. <button class="linkbtn" onClick={() => go('beams')}>Open Beams ›</button>
+            No running beams. They show once pessing is saved. <button class="linkbtn" onClick={() => go('beams')}>Open Beams ›</button>
           </div>
         )}
       </div>

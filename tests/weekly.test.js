@@ -41,7 +41,7 @@ test('beam forecast: levels, few days, no meters typed', () => {
   assert.equal(soon.level, 'soon');
   const due = beamLeft({ beam: { machineId: 'm1', date: '2026-12-08', meters: 100 }, days, today: '2026-12-10' });
   assert.equal(due.level, 'due');
-  assert.equal(forecastText(due), 'should finish any time');
+  assert.equal(forecastText(due), 'beran any time');
   const none = beamLeft({ beam: { machineId: 'm1', date: '2026-12-08' }, days, today: '2026-12-10' });
   assert.equal(none.level, 'unknown');
   assert.equal(forecastText(none), 'beam meters not typed');
