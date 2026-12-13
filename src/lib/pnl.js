@@ -533,3 +533,22 @@ export function perMeter(totals, order = []) {
     headings: order.map((h) => ({ label: h, amount: per(totals.groups[h]) })),
   };
 }
+
+// The P&L with GST on the earning (P&L by month › the GST tick on the Woven side): each day's
+// earning grows by the GST %, and so do its result, its three loan results and the running total;
+// the costs stay the same.
+export function withGst(r, rate) {
+  const g = (paise) => Math.round((paise * (Number(rate) || 0)) / 100);
+  let running = 0;
+  const days = r.days.map((d) => {
+    const extra = g(d.earning);
+    const results = { none: d.results.none + extra, interest: d.results.interest + extra, all: d.results.all + extra };
+    const result = d.result + extra;
+    running += result;
+    return { ...d, earning: d.earning + extra, gst: extra, result, results, running };
+  });
+  const gst = days.reduce((s, d) => s + d.gst, 0);
+  const t = r.totals;
+  const totals = { ...t, earning: t.earning + gst, gst, result: t.result + gst, results: { none: t.results.none + gst, interest: t.results.interest + gst, all: t.results.all + gst } };
+  return { ...r, days, totals };
+}

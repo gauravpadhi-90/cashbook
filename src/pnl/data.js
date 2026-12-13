@@ -218,3 +218,11 @@ export function storedGst() {
     return false;
   }
 }
+
+// The GST % from the party prices (Salary › Challan › Party prices), read only when on.
+export function useGstRate(on) {
+  const [st, setSt] = useState({ ready: !on, data: null });
+  useEffect(() => (on ? sal.watchDoc(['billing', 'prices'], setSt) : undefined), [on]);
+  const g = Number(st.data && st.data.gst);
+  return { ready: st.ready, error: st.error || '', rate: Number.isFinite(g) && g > 0 ? g : 0 };
+}

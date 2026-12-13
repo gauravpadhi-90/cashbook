@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { pnlFor, perMeter } from '../lib/pnl.js';
+import { pnlFor, perMeter, withGst as addGst } from '../lib/pnl.js';
 import { rupees as rsp } from '../lib/ledger.js';
 import { monthKey, shiftMonth, monthLabel, lastDayOfMonth, shortDate, dayShort, ddmmyyyy } from '../lib/dates.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
@@ -9,7 +9,7 @@ import { rs, short, plWord } from './fmt.js';
 import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
 import { MachinesPanel } from './Machines.jsx';
 import { inDesk } from '../app/desk.js';
-import { useBills, storedKind, KIND_KEY, storedGst, GST_KEY } from './data.js';
+import { useBills, useGstRate, storedKind, KIND_KEY, storedGst, GST_KEY } from './data.js';
 import { billsFor } from '../lib/invoices.js';
 
 
@@ -148,7 +148,11 @@ export function MonthView({ ctx }) {
     }
   };
   const hasLoans = ctx.pd.loans.length > 0;
-  const r = pnlFor(input, month + '-01', lastDayOfMonth(month));
+  const r0 = pnlFor(input, month + '-01', lastDayOfMonth(month));
+  // Woven with the GST tick: the earning with GST at the party prices' GST %.
+  const wovenGst = !byBills && withGst;
+  const gstRate = useGstRate(wovenGst);
+  const r = wovenGst && gstRate.rate ? addGst(r0, gstRate.rate) : r0;
   // What each meter woven earned, cost and left this month.
   const pm = perMeter(r.totals, r.order);
   const months = [];
@@ -235,7 +239,7 @@ export function MonthView({ ctx }) {
           ],
         });
       }
-      shareOrDownload(buildXlsx(sheets), 'P&L ' + monthLabel(month) + (byBills ? ' by bills' : '') + '.xlsx', XLSX_MIME);
+      shareOrDownload(buildXlsx(sheets), 'P&L ' + monthLabel(month) + (byBills ? ' by bills' : '') + (withGst ? ' with GST' : '') + '.xlsx', XLSX_MIME);
     } catch (e) {
       toast('Could not make the Excel file.');
     }
@@ -258,12 +262,10 @@ export function MonthView({ ctx }) {
           <button class={byBills ? '' : 'on'} aria-pressed={!byBills} onClick={() => setKind('woven')}>Woven</button>
           <button class={byBills ? 'on' : ''} aria-pressed={byBills} onClick={() => setKind('bills')}>Bills</button>
         </div>
-        {byBills && (
-          <label class={'gsttick' + (withGst ? ' on' : '')}>
-            <input type="checkbox" checked={withGst} onChange={(e) => setWithGst(e.currentTarget.checked)} />
-            GST
-          </label>
-        )}
+        <label class={'gsttick' + (withGst ? ' on' : '')}>
+          <input type="checkbox" checked={withGst} onChange={(e) => setWithGst(e.currentTarget.checked)} />
+          GST
+        </label>
         <span class="grow" />
         <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
           <MenuItem onSelect={download}>⬇️ Download Excel ({monthLabel(month)})</MenuItem>
@@ -283,6 +285,12 @@ export function MonthView({ ctx }) {
 
       {!byBills && part === 'days' && <LoanSwitch ctx={ctx} />}
 
+      {wovenGst && gstRate.ready && !gstRate.rate && (
+        <div class="card warnbox">
+          {gstRate.error ? 'This login can\'t read the GST %, so this is shown without GST.' : 'No GST % is set yet, so this is shown without GST. Set it in Salary › Challan › ⋯ › Party prices.'}
+        </div>
+      )}
+
       {!byBills && part === 'days' && !r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
 
       {!byBills && part === 'days' && r.days.length > 0 && (
@@ -298,7 +306,7 @@ export function MonthView({ ctx }) {
               Earning <b>{rs(r.totals.earning)}</b> · Costs <b>{rs(r.totals.cost)}</b>
             </div>
             <div class="small muted">
-              {shortDate(r.from)} to {shortDate(r.to)} · {r.totals.meters} m woven{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
+              {shortDate(r.from)} to {shortDate(r.to)} · {r.totals.meters} m woven{r.totals.gst ? ' · with GST ' + rs(r.totals.gst) : ''}{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
             </div>
             {hasLoans && (
               <div class="three">

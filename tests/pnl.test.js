@@ -269,3 +269,24 @@ test('salary sheet: the DGVCL reading box is saved on its own and shows in the h
   await s.saveCells({ items: [{ date: '2026-12-08', before, ...cellChange(before, { kind: 'pwr' }, null) }], workers: {}, machineNames: {}, workerNames: {}, by: 'Supervisor' });
   assert.equal(days.find((d) => d.id === '2026-12-08').reading, undefined);
 });
+
+test('the P&L with GST: the earning grows by the GST %, the costs stay', async () => {
+  const { withGst } = await import('../src/lib/pnl.js');
+  const r = {
+    from: '2026-12-01', to: '2026-12-02', order: [],
+    days: [
+      { date: '2026-12-01', earning: 100000, cost: 30000, result: 70000, results: { none: 80000, interest: 70000, all: 60000 }, running: 70000 },
+      { date: '2026-12-02', earning: 0, cost: 30000, result: -30000, results: { none: -20000, interest: -30000, all: -40000 }, running: 40000 },
+    ],
+    totals: { earning: 100000, cost: 60000, result: 40000, results: { none: 60000, interest: 40000, all: 20000 }, meters: 10 },
+  };
+  const x = withGst(r, 5);
+  assert.equal(x.days[0].earning, 105000);
+  assert.equal(x.days[0].result, 75000);
+  assert.equal(x.days[1].running, 45000);
+  assert.equal(x.totals.earning, 105000);
+  assert.equal(x.totals.cost, 60000);
+  assert.equal(x.totals.gst, 5000);
+  assert.equal(x.totals.results.all, 25000);
+  assert.equal(r.totals.earning, 100000);
+});
