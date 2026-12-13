@@ -201,6 +201,9 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable .inv { font-size: 13px; white-space: nowrap; }
 .ctable .invcell { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: var(--primary); text-align: left; }
 .ctable .nobill { color: #000; font-weight: 800; font-size: 15px; }
+/* The month's challan list: quality, sarees, invoice and photo sit in the middle of their columns. */
+.ctable.mlist th.c, .ctable.mlist th.ph, .ctable.mlist td.q, .ctable.mlist td.num, .ctable.mlist td.inv, .ctable.mlist td.ph { text-align: center; }
+.ctable.mlist .invcell { text-align: center; }
 .ctable .invcell .idt { color: var(--muted); font-size: 12px; }
 .ctable .tick { width: 30px; padding-left: 2px; padding-right: 2px; text-align: center; }
 .ctable .tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }

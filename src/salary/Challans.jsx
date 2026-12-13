@@ -376,9 +376,9 @@ export function ChallanView({ ctx }) {
       </div>
       {m.count > 0 && (
         <div class="card tablecard">
-          <table class={'ctable' + (billing ? ' dense' : '')}>
+          <table class={'ctable mlist' + (billing ? ' dense' : '')}>
             <thead>
-              <tr><th>No.</th><th>Date</th><th>Party</th><th>Quality</th><th class="num">Sarees</th>{billing && <th>Invoice</th>}<th class="ph" aria-label="Photo">📷</th></tr>
+              <tr><th>No.</th><th>Date</th><th>Party</th><th class="c">Quality</th><th class="c">Sarees</th>{billing && <th class="c">Invoice</th>}<th class="ph" aria-label="Photo">📷</th></tr>
             </thead>
             <tbody>
               {m.items.flatMap((c) => {
