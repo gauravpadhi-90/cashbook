@@ -318,47 +318,6 @@ export function HomeView({ ctx }) {
     <div class={'cr' + (seesSheet ? '' : ' nosheet')}>
       {kpis.length > 0 && <div class="cr-kpis">{kpis}</div>}
 
-      {seesSheet && (
-        <section class="panel cr-looms">
-          <div class="phead">
-            <h2>Looms · {dayShort(day)}</h2>
-            <span class="pkeys">
-              <span><i class="k run" />Running</span>
-              <span><i class="k low" />Under half</span>
-              <span><i class="k stop" />Stopped</span>
-              <span><i class="k none" />Not filled</span>
-            </span>
-            <div class="seg small-seg">
-              <button class={day === yesterday ? 'on' : ''} onClick={() => setLoomDay(yesterday)}>Yesterday</button>
-              <button class={day === today ? 'on' : ''} onClick={() => setLoomDay(today)}>Today</button>
-            </div>
-          </div>
-          {!board.length && <div class="empty">No looms yet. Add them in Workers & machines.</div>}
-          <div class="lboard">
-            {board.map((l) => (
-              <button key={l.id} class={'lc ' + l.state} onClick={() => openPanel({ kind: 'loom', id: l.id })} title={'Open ' + l.name}>
-                <span class="lc-top">
-                  <b>{l.name}</b>
-                  <Spark values={l.spark} />
-                </span>
-                <span class="lc-m">
-                  {l.meters > 0 ? fmtInt(l.meters) : l.stop ? stopIcon(l.stop) : '—'}
-                  {l.meters > 0 && <small> m</small>}
-                </span>
-                <span class="lc-sub">
-                  {l.state === 'run' && (l.usual ? 'Usual ' + fmtInt(l.usual) + ' m' : 'Running')}
-                  {l.state === 'low' && 'Low · usual ' + fmtInt(l.usual) + ' m'}
-                  {l.state === 'stop' && STOP_WORDS[l.stop]}
-                  {l.state === 'none' && 'Not filled'}
-                </span>
-                <span class="lc-who">👤 {l.workers.length ? l.workers[0].name + (l.workers.length > 1 ? ' +' + (l.workers.length - 1) : '') : '—'}</span>
-                <span class="lc-des">🎨 {l.design || 'No design set'}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
       <aside class="panel cr-alerts">
         <div class="phead">
           <h2>Needs a look</h2>

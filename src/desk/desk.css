@@ -88,8 +88,8 @@ html, body { height: 100%; }
 .cr {
   display: grid; gap: 14px; min-height: calc(100vh - 60px - 32px);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 360px;
-  grid-template-rows: auto auto minmax(250px, 1fr);
-  grid-template-areas: 'k k k' 'l l a' 'm w a';
+  grid-template-rows: auto minmax(300px, 1fr);
+  grid-template-areas: 'k k k' 'm w a';
 }
 .cr.nosheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: 'k' 'a'; }
 .cr.nosheet .cr-alerts { max-width: 760px; }
@@ -312,7 +312,7 @@ table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; 
 /* A smaller screen: the control room stacks; a narrow window (a tablet held upright) gets the menu
    from the ☰ button. */
 @media (max-width: 1500px) {
-  .cr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'k k' 'l l' 'a a' 'm w'; }
+  .cr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'k k' 'a a' 'm w'; }
   .cr-month, .cr-week { min-height: 300px; }
   .cr-alerts { max-height: none; }
 }
@@ -330,7 +330,7 @@ table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; 
   .topbar { padding: 0 12px; gap: 10px; }
   .tb-title { display: none; }
   .deskpage { padding-left: 12px; padding-right: 12px; }
-  .cr { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'k' 'l' 'a' 'm' 'w'; }
+  .cr { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'k' 'a' 'm' 'w'; }
   .lboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dgrid { grid-template-columns: 1fr; }
   .sgrid { grid-template-columns: 1fr; }
