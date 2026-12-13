@@ -152,7 +152,13 @@ details.removed summary { padding: 6px 2px; cursor: pointer; }
 .editdetails { display: block; width: 100%; margin: 2px 0 12px; }
 
 /* Back from a day to its month */
-.backmonth { display: inline-block; margin: 10px 0 8px; font-size: 15px; font-weight: 700; padding: 10px 16px; }
+/* A day's P&L: the back button and the day row form one bar that stays on top. */
+.daybar { position: sticky; top: env(safe-area-inset-top); z-index: 9; margin: -14px -14px 8px; padding: 10px 14px 0; background: var(--bg); }
+.daybar .menubar { position: static; margin: 0 -14px; }
+.backmonth { display: block; width: 100%; margin: 0 0 8px; font-size: 15px; font-weight: 700; padding: 10px 16px; }
+html.desk .daybar { margin: -18px 0 8px; padding: 10px 0 0; }
+html.desk .daybar .menubar { margin: 0; }
+html.desk .backmonth { display: inline-block; width: auto; }
 
 /* P&L by month on a big screen (the web app): a short chart across the top, then the result,
    the costs by heading, per meter woven and the days side by side, so it all shows without scrolling. */

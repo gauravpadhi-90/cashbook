@@ -96,6 +96,8 @@ function Main({ user }) {
   const pick = (d) => {
     setDate(d);
     setTab('day');
+    // Open the day at its top, so the back button shows (the month page may be scrolled down).
+    window.scrollTo(0, 0);
   };
   const ctx = {
     data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView,

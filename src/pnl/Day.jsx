@@ -25,6 +25,8 @@ export function DayView({ ctx }) {
 
   return (
     <div class="page">
+      {/* The back button and the day row stay together on top, so nothing covers the button. */}
+      <div class="daybar">
       <button class="btn small backmonth" onClick={() => goTab('month')}>‹ Back to P&L by month</button>
       <div class="menubar">
         <button class="menu-btn" disabled={date <= start} onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">‹</button>
@@ -38,6 +40,7 @@ export function DayView({ ctx }) {
           <MenuItem onSelect={() => setDate(today)}>📅 Go to today</MenuItem>
           {ctx.can('pnl', 'add') && <MenuItem onSelect={() => setSheet({ type: 'bank' })}>🏦 Add a payment made by bank</MenuItem>}
         </Menu>
+      </div>
       </div>
 
       <LoanSwitch ctx={ctx} />
