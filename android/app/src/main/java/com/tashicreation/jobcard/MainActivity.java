@@ -3,6 +3,7 @@ package com.tashicreation.jobcard;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
@@ -27,6 +28,12 @@ import androidx.core.content.FileProvider;
 import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.lang.ref.WeakReference;
 
 // The job card page in a full-screen web view, with the phone's camera and microphone, and the
@@ -109,6 +116,7 @@ public class MainActivity extends Activity {
         });
         web.loadUrl(BuildConfig.APP_URL + hashFor(getIntent()));
         askOnce();
+        checkUpdate();
         if (BuildConfig.HAS_FIREBASE) {
             try {
                 FirebaseMessaging.getInstance().getToken().addOnSuccessListener(t -> {
@@ -119,6 +127,47 @@ public class MainActivity extends Activity {
                 // Firebase is not set up in this build
             }
         }
+    }
+
+    // A newer version on GitHub: offer it (the same file the Telegram group gets).
+    private static final String RELEASES = "https://api.github.com/repos/gauravpadhi-90/cashbook/releases/latest";
+    private static final String APK = "https://github.com/gauravpadhi-90/cashbook/releases/latest/download/tashi-jobcard.apk";
+
+    private void checkUpdate() {
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(RELEASES).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                if (c.getResponseCode() != 200) return;
+                String body;
+                try (InputStream in = c.getInputStream(); Scanner sc = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+                    body = sc.hasNext() ? sc.next() : "";
+                }
+                Matcher m = Pattern.compile("\"tag_name\"\\s*:\\s*\"jobcard-(\\d+)\"").matcher(body);
+                if (!m.find()) return;
+                int latest = Integer.parseInt(m.group(1));
+                if (latest <= BuildConfig.VERSION_CODE) return;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("📲 New version 1." + latest)
+                            .setMessage("A new version of the app is ready.\nनया वर्शन तैयार है।\nନୂଆ ଭର୍ସନ୍ ପ୍ରସ୍ତୁତ।")
+                            .setPositiveButton("Update", (dlg, w) -> {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(APK)));
+                                } catch (Exception e) {
+                                    // no browser
+                                }
+                            })
+                            .setNegativeButton("Later", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                // no internet: try next time
+            }
+        }).start();
     }
 
     private static String hashFor(Intent i) {

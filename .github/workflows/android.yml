@@ -47,7 +47,14 @@ jobs:
         working-directory: android
         env:
           KEY_ALIAS: tashi
-        run: gradle --no-daemon assembleRelease
+        run: |
+          # Maven Central sometimes answers "too many requests"; try up to three times.
+          for n in 1 2 3; do
+            gradle --no-daemon assembleRelease && exit 0
+            echo "Build try $n failed; waiting before the next try."
+            sleep 60
+          done
+          exit 1
       - name: Publish the app
         if: github.ref == 'refs/heads/main' && hashFiles('android/app/google-services.json') != '' && env.KEYSTORE_FILE != ''
         env:
@@ -58,6 +65,23 @@ jobs:
             --title "Tashi Job Card ${{ github.run_number }}" \
             --notes "The ringing job card app for Android. Open it from the job card's Get the ringing app button." \
             --latest
+      # Each new version also goes to the factory's Telegram group, where workers tap it to update.
+      # Needs the repository secrets TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID.
+      - name: Send the app to Telegram
+        if: github.ref == 'refs/heads/main' && hashFiles('android/app/google-services.json') != '' && env.KEYSTORE_FILE != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram is not set up yet: skipped."
+            exit 0
+          fi
+          curl -sS --fail-with-body "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendDocument" \
+            --form-string "chat_id=$TELEGRAM_CHAT_ID" \
+            --form-string "caption=📲 Tashi Job Card, new version 1.${{ github.run_number }}. Tap the file, then Install (Update). आपका जॉब कार्ड ऐप: फाइल दबाएँ, फिर Install. ଫାଇଲ୍ ଦବାନ୍ତୁ, ତାପରେ Install." \
+            -F "document=@tashi-jobcard.apk;filename=Tashi-Job-Card-1.${{ github.run_number }}.apk" > /dev/null
+          echo "Sent to Telegram."
       - uses: actions/upload-artifact@v4
         with:
           name: tashi-jobcard
