@@ -1,3 +1,4 @@
+import { inDesk } from '../app/desk.js';
 import { useEffect, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
@@ -740,7 +741,8 @@ function Office({ list, onLock }) {
 }
 
 export function CardApp() {
-  const [mode, setMode] = useState(() => (keep.get(MASTER_KEY) ? 'office' : 'worker'));
+  // In the office's web app the page opens on Office (the master PIN pad).
+  const [mode, setMode] = useState(() => (keep.get(MASTER_KEY) || inDesk ? 'office' : 'worker'));
   const [pin, setPin] = useState(() => keep.get(PIN_KEY));
   const [ids, setIds] = useState(null);
   const [master, setMaster] = useState(() => keep.get(MASTER_KEY));

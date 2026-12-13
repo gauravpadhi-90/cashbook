@@ -1,18 +1,18 @@
-// Home of the big-screen web app: the day at a glance. Big numbers first, then today's checklist,
-// the beams finishing soon, every loom, and the week so far. Each part shows only when this login
-// may see it; a tap opens the full screen.
+// Home of the big-screen web app, for the office: money first (cash in hand, this month's P&L so far,
+// profit a meter, loan payments coming up, challans not billed), then production (meters today, this
+// week and this month against before, every loom, and the week by day). The supervisor's own jobs
+// live in his phone app, not here. Each part shows only when this login may see it; a tap opens the
+// full screen.
 import { useMemo, useState } from 'preact/hooks';
-import { addDays, dayShort, shortDate } from '../lib/dates.js';
-import { todayJobs, looms, stopIcon, STOP_WORDS } from '../lib/today.js';
-import { openReports, fmtInt } from '../lib/beams.js';
-import { beamForecast, forecastText } from '../lib/forecast.js';
+import { addDays, dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
+import { looms, stopIcon, STOP_WORDS } from '../lib/today.js';
+import { fmtInt } from '../lib/beams.js';
 import { weekOf, production, change, unbilledAgeing } from '../lib/weekly.js';
 import { closingOn, isCounted, rupees, UNITS } from '../lib/ledger.js';
-import { words, storedLang } from '../lib/i18n.js';
+import { pnlFor, perMeter } from '../lib/pnl.js';
+import { loanFigures, dueSoon, isClosed } from '../lib/loans.js';
+import { rs, plWord } from '../pnl/fmt.js';
 
-const JOB_WORD = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
-// Where a checklist job opens in the web app's menu.
-const JOB_ITEM = { meter: 'meter', sheet: 'sheet', beams: 'beams', more: 'smore', challan: 'challan' };
 export const LEVEL = {
   due: { word: 'Any time now', tone: 'bad' },
   soon: { word: 'In 3 days', tone: 'bad' },
@@ -46,31 +46,36 @@ function hello() {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+// This month's P&L so far, its profit a meter, and loan payments in the next 30 days.
+function useMoney(pnl, today) {
+  return useMemo(() => {
+    if (!pnl || !pnl.ready) return null;
+    if (pnl.err || pnl.pd.error) return { error: true };
+    const month = monthKey(today);
+    const r = pnlFor(pnl.input, month + '-01', today);
+    const pm = perMeter(r.totals, r.order);
+    const loans = pnl.pd.loans || [];
+    const figs = loans.map((l) => loanFigures(l, today));
+    const open = [];
+    loans.forEach((l, i) => !isClosed(l, figs[i]) && open.push(i));
+    const due = dueSoon(open.map((i) => loans[i]), open.map((i) => figs[i]), today, 30);
+    return { month, r, pm, due, dueTotal: due.reduce((a, d) => a + d.amount, 0), late: due.filter((d) => d.date < today || /not paid|overdue/.test(d.what)).length };
+  }, [pnl, today]);
+}
+
 export function HomeView({ ctx }) {
-  const { data, today, go, can, access } = ctx;
-  const t = useMemo(() => words(storedLang()), []);
+  const { data, today, go, can, access, pnl } = ctx;
   const yesterday = addDays(today, -1);
   const [loomDay, setLoomDay] = useState('');
   const seesSheet = can('sheet');
-  const seesBeams = can('beams');
   const seesBill = can('r-unbilled');
+  const seesPnl = can('pmonth');
 
   const loomList = useMemo(() => (seesSheet ? looms(data.days, data.machineList, today) : []), [data, today]);
   const ranToday = loomList.filter((l) => l.meters > 0).length;
   // Early in the day nothing is on the sheet yet: the looms show yesterday until today's first meters.
   const day = loomDay || (ranToday ? today : yesterday);
   const dayLooms = useMemo(() => (day === today ? loomList : seesSheet ? looms(data.days, data.machineList, day) : []), [day, loomList, data]);
-
-  const jobs = useMemo(
-    () =>
-      seesSheet
-        ? todayJobs({ days: data.days, date: today, machineList: data.machineList, workerList: data.workerList, beamReports: data.beamReports, challans: data.challans, seesBeams, seesChallans: can('challan') })
-        : [],
-    [data, today],
-  );
-  const forecast = useMemo(() => (seesBeams ? beamForecast({ beams: data.beams, days: data.days, machineList: data.machineList, beamQualities: data.beamQualities, today }) : []), [data, today]);
-  const soon = forecast.filter((f) => f.level === 'due' || f.level === 'soon');
-  const toCheck = seesBeams ? openReports(data.beamReports).length : 0;
   const unbilled = useMemo(() => (seesBill ? unbilledAgeing(data.challans, today) : null), [data, today]);
 
   const week = weekOf(today);
@@ -78,6 +83,16 @@ export function HomeView({ ctx }) {
   // The same days of last week, to compare like with like.
   const lastWeek = useMemo(() => (seesSheet ? production({ ...data, from: addDays(week.from, -7), to: addDays(today, -7), today }) : null), [data, today]);
   const fullLast = useMemo(() => (seesSheet ? production({ ...data, from: addDays(week.from, -7), to: addDays(week.to, -7), today }) : null), [data, today]);
+  // This month so far, and the same days of last month (cut at last month's end).
+  const month = monthKey(today);
+  const lastMonth = monthKey(addDays(month + '-01', -1));
+  const dayNo = Number(today.slice(8, 10));
+  const lastEnd = addDays(month + '-01', -1);
+  const sameDay = lastMonth + '-' + String(Math.min(dayNo, Number(lastEnd.slice(8, 10)))).padStart(2, '0');
+  const thisMonth = useMemo(() => (seesSheet ? production({ ...data, from: month + '-01', to: today, today }) : null), [data, today]);
+  const lastMonthSoFar = useMemo(() => (seesSheet ? production({ ...data, from: lastMonth + '-01', to: sameDay, today }) : null), [data, today]);
+
+  const money = useMoney(seesPnl ? pnl : null, today);
 
   const cash = ['jacquard', 'viscose']
     .filter((u) => access.can('cash_' + u))
@@ -93,78 +108,79 @@ export function HomeView({ ctx }) {
 
   if (!data.ready && access.sees('sal_')) return <div class="card empty">Loading the factory's data…</div>;
 
-  const left = jobs.filter((j) => !j.done).length;
   const metersToday = loomList.reduce((s, l) => s + l.meters, 0);
   const wk = thisWeek && lastWeek ? change(thisWeek.total, lastWeek.total) : null;
+  const mo = thisMonth && lastMonthSoFar ? change(thisMonth.total, lastMonthSoFar.total) : null;
   const maxDay = thisWeek && fullLast ? Math.max(1, ...thisWeek.dayTotals, ...fullLast.dayTotals) : 1;
+  const showMoney = cash.length || seesPnl || unbilled;
+  const pnlWaiting = seesPnl && !money;
+  const pnlError = money && money.error;
 
   return (
     <div class="home">
-      <p class="hello">
-        {hello()}. {seesSheet ? (left ? left + ' of today’s ' + jobs.length + ' jobs are still open.' : 'Today’s jobs are all done.') : ''}
-      </p>
+      <p class="hello">{hello()}. Here is the business today.</p>
 
-      <div class="dtiles">
-        {seesSheet && <Tile icon="📏" label="Meters today" value={fmtInt(metersToday)} sub={'Yesterday ' + fmtInt(metersYday) + ' m'} onClick={() => go('sheet')} />}
-        {seesSheet && (
-          <Tile icon="🧵" label="Looms running today" value={ranToday + ' / ' + loomList.length} sub={loomSub(loomList)} tone={!loomList.length ? '' : ranToday < loomList.length ? 'warn' : 'good'} onClick={() => go('sheet')} />
-        )}
-        {seesSheet && thisWeek && (
-          <Tile icon="📈" label="This week so far" value={fmtInt(thisWeek.total) + ' m'} sub={wk === null ? 'Nothing to compare with yet' : (wk >= 0 ? '▲ ' : '▼ ') + Math.abs(wk) + '% against last week'} tone={wk === null ? '' : wk >= 0 ? 'good' : 'bad'} onClick={() => go('r-week')} />
-        )}
-        {seesBeams && <Tile icon="📸" label="Beam reports to check" value={toCheck} sub={toCheck ? 'Waiting for the supervisor' : 'None waiting'} tone={toCheck ? 'warn' : 'good'} onClick={() => go('beams')} />}
-        {seesBeams && <Tile icon="⏳" label="Beams finishing in 3 days" value={soon.length} sub={soon.length ? 'Get the next beams ready' : 'None soon'} tone={soon.length ? 'bad' : 'good'} onClick={() => go('r-beams')} />}
-        {unbilled && (
-          <Tile icon="🧾" label="Challans not billed" value={unbilled.list.length} sub={unbilled.over15 ? unbilled.over15 + ' waiting more than 15 days' : fmtInt(unbilled.sarees) + ' sarees'} tone={unbilled.over15 ? 'bad' : ''} onClick={() => go('r-unbilled')} />
-        )}
-        {cash.map((c) => (
-          <Tile key={c.unit} icon="💵" label={'Cash in hand · ' + c.name} value={rupees(c.amount)} sub={c.counted ? 'Counted today ✅' : 'Not counted today'} tone={c.counted ? '' : 'warn'} onClick={() => go('book')} />
-        ))}
-      </div>
-
-      <div class="dgrid">
-        {seesSheet && (
-          <div class="card">
-            <div class="chead">
-              <h2>✅ Today's jobs</h2>
-              <button class="linkbtn" onClick={() => go('today')}>Open ›</button>
-            </div>
-            <div class="bar today-bar"><i class="in" style={{ width: (jobs.length ? ((jobs.length - left) * 100) / jobs.length : 0) + '%' }} /></div>
-            {jobs.map((j) => (
-              <button key={j.id} class={'drow' + (j.done ? ' done' : '')} onClick={() => go(JOB_ITEM[j.tab] || 'today')}>
-                <span class="dr-ic">{j.icon}</span>
-                <span class="grow">
-                  <b>{t(JOB_WORD[j.id])}</b>
-                  {j.of && <small> · {j.of.done} of {j.of.all}</small>}
-                  {typeof j.n === 'number' && j.n > 0 && <small> · {j.n} waiting</small>}
-                </span>
-                <span>{j.done ? '✅' : '⭕'}</span>
-              </button>
+      {showMoney && (
+        <>
+          <h2 class="dsec">💰 Money</h2>
+          <div class="dtiles">
+            {cash.map((c) => (
+              <Tile key={c.unit} icon="💵" label={'Cash in hand · ' + c.name} value={rupees(c.amount)} sub={c.counted ? 'Counted today ✅' : 'Not counted today'} tone={c.counted ? '' : 'warn'} onClick={() => go('book')} />
             ))}
+            {pnlWaiting && <Tile icon="📊" label={'P&L · ' + monthLabel(month)} value="…" sub="Working it out" />}
+            {pnlError && <Tile icon="📊" label={'P&L · ' + monthLabel(month)} value="—" sub="Could not read the P&L here. Open P&L by month." tone="warn" onClick={() => go('pmonth')} />}
+            {money && !pnlError && (
+              <Tile
+                icon="📊"
+                label={plWord(money.r.totals.result) + ' so far · ' + monthLabel(month)}
+                value={rs(money.r.totals.result)}
+                sub={'Earning ' + rs(money.r.totals.earning) + ' · Costs ' + rs(money.r.totals.cost)}
+                tone={money.r.totals.result < 0 ? 'bad' : 'good'}
+                onClick={() => go('pmonth')}
+              />
+            )}
+            {money && !pnlError && (
+              <Tile
+                icon="📏"
+                label={money.pm && money.pm.result < 0 ? 'Loss a meter' : 'Profit a meter'}
+                value={money.pm ? rs(Math.abs(money.pm.result)) : '—'}
+                sub={money.pm ? 'Earning ' + rs(money.pm.earning) + ' · Cost ' + rs(money.pm.cost) + ' a meter' : 'Nothing woven this month yet'}
+                tone={!money.pm ? '' : money.pm.result < 0 ? 'bad' : 'good'}
+                onClick={() => go('pmonth')}
+              />
+            )}
+            {money && !pnlError && (
+              <Tile
+                icon="🏦"
+                label="Loan payments · next 30 days"
+                value={money.due.length ? rs(money.dueTotal) : 'None'}
+                sub={money.due.length ? money.due.length + ' payment' + (money.due.length === 1 ? '' : 's') + (money.late ? ' · ' + money.late + ' late' : ' · first on ' + shortDate(money.due[0].date)) : 'Nothing due'}
+                tone={money.late ? 'bad' : money.due.length ? 'warn' : 'good'}
+                onClick={() => go('loans')}
+              />
+            )}
+            {unbilled && (
+              <Tile icon="🧾" label="Challans not billed" value={unbilled.list.length} sub={unbilled.over15 ? unbilled.over15 + ' waiting more than 15 days' : fmtInt(unbilled.sarees) + ' sarees'} tone={unbilled.over15 ? 'bad' : ''} onClick={() => go('r-unbilled')} />
+            )}
           </div>
-        )}
+        </>
+      )}
 
-        {seesBeams && (
-          <div class="card">
-            <div class="chead">
-              <h2>⏳ Beams finishing next</h2>
-              <button class="linkbtn" onClick={() => go('r-beams')}>All beams ›</button>
-            </div>
-            {!forecast.length && <div class="empty">No running beams yet. They show once passings are saved in Beams.</div>}
-            {forecast.slice(0, 7).map((f) => (
-              <div class="drow" key={f.beamId}>
-                <span class={'lvl ' + LEVEL[f.level].tone}>{LEVEL[f.level].word}</span>
-                <span class="grow">
-                  <b>{f.machineName}</b> · {f.name}
-                  {f.beamNo ? ' No. ' + f.beamNo : ''}
-                  <small class="muted"> · {forecastText(f, dayShort)}</small>
-                </span>
-                {f.left !== null && <span class="small">{fmtInt(f.left)} m left</span>}
-              </div>
-            ))}
+      {seesSheet && (
+        <>
+          <h2 class="dsec">🏭 Production</h2>
+          <div class="dtiles">
+            <Tile icon="📏" label="Meters today" value={fmtInt(metersToday)} sub={'Yesterday ' + fmtInt(metersYday) + ' m'} onClick={() => go('sheet')} />
+            <Tile icon="🧵" label="Looms running today" value={ranToday + ' / ' + loomList.length} sub={loomSub(loomList)} tone={!loomList.length ? '' : ranToday < loomList.length ? 'warn' : 'good'} onClick={() => go('sheet')} />
+            {thisWeek && (
+              <Tile icon="📈" label="This week so far" value={fmtInt(thisWeek.total) + ' m'} sub={wk === null ? 'Nothing to compare with yet' : (wk >= 0 ? '▲ ' : '▼ ') + Math.abs(wk) + '% against last week'} tone={wk === null ? '' : wk >= 0 ? 'good' : 'bad'} onClick={() => go('r-week')} />
+            )}
+            {thisMonth && (
+              <Tile icon="🗓️" label={monthLabel(month) + ' so far'} value={fmtInt(thisMonth.total) + ' m'} sub={mo === null ? 'Nothing to compare with yet' : (mo >= 0 ? '▲ ' : '▼ ') + Math.abs(mo) + '% against the same days last month'} tone={mo === null ? '' : mo >= 0 ? 'good' : 'bad'} onClick={() => go('r-week')} />
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {seesSheet && (
         <div class="card">
@@ -229,7 +245,7 @@ export function HomeView({ ctx }) {
         </div>
       )}
 
-      {!seesSheet && !seesBeams && !cash.length && <div class="card empty">Pick a part from the menu on the left.</div>}
+      {!seesSheet && !showMoney && <div class="card empty">Pick a part from the menu on the left.</div>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { prettyDay } from '../lib/dates.js';
 import { openReports } from '../lib/beams.js';
 import { HomeView } from './Home.jsx';
 import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Reports.jsx';
+import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
 const seesCash = (a) => a.can('cash_jacquard') || a.can('cash_viscose');
@@ -35,6 +36,7 @@ export const MENU = [
   {
     group: 'Reports',
     items: [
+      { id: 'cards', icon: '🪪', label: 'Job cards', page: 'card', tab: 'office', need: (a) => a.sees('sal_') },
       { id: 'r-week', icon: '📈', label: 'Weekly production', view: 'week', need: (a) => a.can('sal_sheet') },
       { id: 'r-workers', icon: '🏅', label: 'Worker scorecard', view: 'workers', need: (a) => a.can('sal_sheet') },
       { id: 'r-beams', icon: '⏳', label: 'Beams finishing', view: 'beamsoon', need: (a) => a.can('sal_beam') },
@@ -78,7 +80,7 @@ export const MENU = [
 ];
 
 // Where each phone app lives.
-const PAGES = { cash: '', production: 'production/', salary: 'salary/', pnl: 'pnl/' };
+const PAGES = { cash: '', production: 'production/', salary: 'salary/', pnl: 'pnl/', card: 'salary/card/' };
 
 // The phone app's address inside the web app. Trial mode keeps its ?as= / ?role= so the screens
 // open as the same trial login.
@@ -158,6 +160,8 @@ function Main({ user }) {
   const access = useAccess(user);
   const data = useDeskData(access);
   const today = useToday();
+  // The P&L, for Home's money tiles: read only for a login ticked for P&L & loans.
+  const pnl = usePnlInput(access.ready && access.can('pnl'), today, storedView());
   const [current, setCurrent] = useState(() => (typeof location !== 'undefined' && location.hash.slice(1)) || 'home');
   // Phone apps opened so far stay open (hidden), so moving between them is instant and nothing is
   // read twice from the database.
@@ -222,7 +226,7 @@ function Main({ user }) {
   }
 
   const name = sal.mode === 'local' ? 'Trial' : storedName() || user.email || '';
-  const ctx = { access, data, today, go, can: (id) => items.some((x) => x.id === id) };
+  const ctx = { access, data, today, go, pnl, can: (id) => items.some((x) => x.id === id) };
   const shownPage = item.page ? pageOf(item, access) : '';
   const toCheck = openReports(data.beamReports).length;
 

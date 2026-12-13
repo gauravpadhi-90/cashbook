@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
-import { pnl, sal, backend, bankStore } from './store.js';
+import { useEffect, useState } from 'preact/hooks';
+import { pnl, sal } from './store.js';
 import { Loading, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
-import { prettyDay, monthKey, shiftMonth } from '../lib/dates.js';
-import { passbookCosts, odEvents, loanPayments } from '../lib/passbook.js';
-import { expenseList, firstDataDate, LOAN_VIEWS } from '../lib/pnl.js';
-import { loanList } from '../lib/loans.js';
+import { prettyDay } from '../lib/dates.js';
+import { usePnlInput, storedView, VIEW_KEY } from './data.js';
 import { DayView } from './Day.jsx';
 import { MonthView } from './Month.jsx';
 import { LoansView } from './Loans.jsx';
@@ -19,98 +17,6 @@ import { RulesSteps } from '../app/OwnLogin.jsx';
 // Everything it shows is worked out from the Salary app, the Cashbook and its own settings;
 // nobody types anything here day to day. The master login also manages the logins here.
 
-function useCol(name, on) {
-  const [st, setSt] = useState({ ready: !on, items: [] });
-  useEffect(() => (on ? sal.watchCol([name], setSt) : undefined), [on]);
-  return st;
-}
-
-const byId = (items) => {
-  const out = {};
-  for (const it of items) out[it.id] = it;
-  return out;
-};
-
-// The salary settings document (design names, machine groups, the old supervisors list).
-function useConfig(on) {
-  const [cfg, setCfg] = useState({ ready: false, data: null });
-  useEffect(() => (on ? sal.watchDoc([], setCfg) : undefined), [on]);
-  return cfg.data || {};
-}
-
-// The P&L's own settings, prices, expense list and bank payments (salary/jacquard/pnl).
-function usePnlData(on) {
-  const [st, setSt] = useState({ ready: !on, items: [] });
-  useEffect(() => (on ? pnl.watchPnl(setSt) : undefined), [on]);
-  return useMemo(() => {
-    const docs = {};
-    const bank = [];
-    for (const it of st.items) {
-      if (it.kind === 'bank') bank.push(it);
-      else if (it.kind !== 'loan') docs[it.id] = it;
-    }
-    const settings = docs.settings || {};
-    const links = Object.entries(settings.links || {})
-      .map(([id, l]) => ({ id, ...l }))
-      .sort((a, b) => (a.order || 0) - (b.order || 0));
-    return {
-      ready: st.ready,
-      error: st.error,
-      settings,
-      prices: (docs.prices && docs.prices.designs) || {},
-      expenses: expenseList(docs.expenses),
-      bank,
-      loans: loanList(st.items),
-      links,
-    };
-  }, [st]);
-}
-
-// The jacquard passbook (Cashbook › Bank): its accounts, names and categories, and every month's rows
-// from the P&L's start to now. Before the new Firebase rules are published it is simply empty.
-function usePassbook(on, from, to) {
-  const [g, setG] = useState({ data: null });
-  const [months, setMonths] = useState({});
-  useEffect(() => (on ? bankStore.watchGroup('jacquard', setG) : undefined), [on]);
-  const accts = Object.keys((g.data && g.data.accounts) || {}).sort().join(',');
-  useEffect(() => {
-    if (!on || !accts) return undefined;
-    const list = [];
-    for (let m = from, i = 0; m <= to && i < 36; m = shiftMonth(m, 1), i++) list.push(m);
-    const offs = [];
-    for (const a of accts.split(',')) {
-      for (const m of list) {
-        offs.push(
-          bankStore.watchMonth('jacquard', a, m, (s) =>
-            setMonths((x) => ({ ...x, [a + '_' + m]: s.data && s.data.rows ? Object.entries(s.data.rows).map(([id, r]) => ({ id, acct: a, ...r })) : [] }))
-          )
-        );
-      }
-    }
-    return () => offs.forEach((f) => f());
-  }, [on, accts, from, to]);
-  return useMemo(() => {
-    const rowsByAcct = {};
-    for (const [k, rows] of Object.entries(months)) {
-      const a = k.slice(0, k.lastIndexOf('_'));
-      (rowsByAcct[a] = rowsByAcct[a] || []).push(...rows);
-    }
-    const accounts = (g.data && g.data.accounts) || {};
-    const upTo = Object.values(accounts)
-      .filter((a) => a.kind !== 'card' && a.last && a.last.date)
-      .map((a) => a.last.date)
-      .sort()
-      .pop() || null;
-    return { g: g.data || {}, rowsByAcct, rows: Object.values(rowsByAcct).flat(), upTo };
-  }, [g, months]);
-}
-
-function useBook(on) {
-  const [st, setSt] = useState({ ready: !on, entries: [], categories: null });
-  useEffect(() => (on ? backend.watchBook('jacquard', setSt) : undefined), [on]);
-  return st;
-}
-
 const TABS = [
   { id: 'day', icon: '📅', label: 'Day' },
   { id: 'month', icon: '📊', label: 'Month' },
@@ -118,17 +24,6 @@ const TABS = [
   { id: 'links', icon: '🔗', label: 'Links' },
   { id: 'setup', icon: '🛠️', label: 'Setup' },
 ];
-
-// The P&L three ways (No loans · Interest · Interest + principal), remembered on this phone.
-const VIEW_KEY = 'pnl-loan-view';
-function storedView() {
-  try {
-    const v = localStorage.getItem(VIEW_KEY);
-    return v in LOAN_VIEWS ? v : 'interest';
-  } catch (e) {
-    return 'interest';
-  }
-}
 
 // Shown when Firebase refuses the P&L's own data although this login may see it: the safety rules
 // in Firebase are older than the app.
@@ -155,31 +50,15 @@ const startPage = () => (typeof location !== 'undefined' && ['#logins', '#drive'
 function Main({ user }) {
   const access = useAccess(user);
   const owner = access.ready && access.can('pnl');
-  const config = useConfig(owner);
-  const workers = useCol('workers', owner);
-  const machines = useCol('machines', owner);
-  const days = useCol('days', owner);
-  const workerPay = useCol('workerPay', owner);
-  const designs = useCol('designs', owner);
-  const beams = useCol('beams', owner);
-  const pd0 = usePnlData(owner);
-  const book = useBook(owner);
   // #logins or #drive open Setup at that page; any other tab's #id (the big-screen web app's menu) that tab.
   const tabOf = (h) => (['logins', 'drive'].includes(h) ? 'setup' : TABS.some((t) => t.id === h) ? h : '');
   const [tab, setTab] = useState(() => tabOf(hashTab()) || 'day');
   useHashTab((h) => tabOf(h) && setTab(tabOf(h)));
   const [name, setName] = useState(storedName());
   const today = useToday();
-  const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
-  const passbook = usePassbook(owner, pbFrom, monthKey(today));
-  const pd = useMemo(() => {
-    const { items, uncategorised } = passbookCosts(passbook.g, passbook.rows, pd0.settings.bankCats || {});
-    const loans = pd0.loans.map((l) => (l.type === 'cc' ? { ...l, events: { ...(l.events || {}), ...odEvents(l, passbook.g, passbook.rowsByAcct) } } : l));
-    const linked = new Set(Object.values(passbook.g.parties || {}).map((p) => p && p.loan).filter(Boolean));
-    return { ...pd0, bank: [...pd0.bank, ...items], bankUncat: uncategorised, loans, loanPaid: loanPayments(passbook.g, passbook.rows), loanLinked: linked, bankUpTo: passbook.upTo, passbook };
-  }, [pd0, passbook]);
-  const [date, setDate] = useState(today);
   const [loanView, setView] = useState(storedView);
+  const { data, pd, book, input, start, ready, err } = usePnlInput(owner, today, loanView);
+  const [date, setDate] = useState(today);
   const setLoanView = (v) => {
     setView(v);
     try {
@@ -193,50 +72,6 @@ function Main({ user }) {
   useEffect(() => {
     document.documentElement.dataset.unit = 'jacquard';
   }, []);
-
-  const data = useMemo(() => {
-    const dayMap = {};
-    for (const d of days.items) dayMap[d.id] = d;
-    return {
-      workers: byId(workers.items),
-      workerList: workers.items,
-      machines: byId(machines.items),
-      machineList: machines.items,
-      days: dayMap,
-      workerPay: byId(workerPay.items),
-      designs: byId(designs.items),
-      designList: designs.items,
-      config,
-    };
-  }, [workers, machines, days, workerPay, designs, config]);
-
-  const start = pd.settings.startDate || firstDataDate(data.days) || today;
-  const input = useMemo(
-    () => ({
-      startDate: start,
-      today,
-      days: data.days,
-      machines: data.machines,
-      designs: data.designs,
-      workers: data.workerList,
-      workerPay: data.workerPay,
-      beams: beams.items,
-      beamRates: ((data.workerPay._beamRates || {}).rates) || [],
-      prices: pd.prices,
-      expenses: pd.expenses,
-      bank: pd.bank,
-      bankUncat: pd.bankUncat,
-      loanPaid: pd.loanPaid,
-      loanLinked: pd.loanLinked,
-      bankUpTo: pd.bankUpTo,
-      powerRates: pd.settings.power || [],
-      categories: pd.settings.categories || {},
-      entries: book.entries || [],
-      loans: pd.loans,
-      loanView,
-    }),
-    [start, today, data, pd, book, loanView, beams],
-  );
 
   if (!access.ready) return <Loading />;
   if (!owner) {
@@ -258,11 +93,6 @@ function Main({ user }) {
     );
   }
 
-  const cols = [workers, machines, days, workerPay, designs];
-  // Beams come later than the rest: until the new safety rules are pasted they can't be read, and
-  // the P&L simply shows no passing.
-  const ready = cols.every((c) => c.ready) && beams.ready && pd.ready && book.ready;
-  const err = cols.find((c) => c.error) || (book.error ? { error: book.error } : null);
   const pick = (d) => {
     setDate(d);
     setTab('day');
