@@ -8,6 +8,7 @@ import { Menu, MenuItem } from '../app/ui.jsx';
 import { rs, short, plWord } from './fmt.js';
 import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
 import { MachinesPanel } from './Machines.jsx';
+import { inDesk } from '../app/desk.js';
 
 // Profit bars blue, loss bars red: a diverging pair that colour-blind readers can still tell
 // apart (green and red can't be), and each bar also sits on its own side of the zero line.
@@ -25,9 +26,10 @@ function niceStep(range) {
 
 // Each day's profit or loss as a bar from the zero line. Tap a bar to read it; the table below
 // has every number.
-function PnlChart({ rows, picked, onPick, today }) {
-  const W = 340;
-  const H = 170;
+// In the web app the chart is a short strip across the screen (wide), so the rest fits beside it.
+function PnlChart({ rows, picked, onPick, today, wide }) {
+  const W = wide ? 900 : 340;
+  const H = wide ? 130 : 170;
   const left = 46;
   const right = 6;
   const top = 18;
@@ -213,8 +215,8 @@ export function MonthView({ ctx }) {
 
       {part === 'days' && r.days.length > 0 && (
         <>
-          <div class="mgrid">
-          <div class={'card plcard ' + (r.totals.result < 0 ? 'loss' : 'profit')}>
+          <div class="mlayout">
+          <div class={'card plcard msum ' + (r.totals.result < 0 ? 'loss' : 'profit')}>
             <div class="plk">
               {plWord(r.totals.result)} in {monthLabel(month)}
               {month === thisMonth ? ' so far' : ''}
@@ -242,7 +244,7 @@ export function MonthView({ ctx }) {
             )}
           </div>
 
-          <div class="card pchartcard">
+          <div class="card pchartcard mchart">
             <div class="phead">
               {pickedRow ? (
                 <>
@@ -255,17 +257,14 @@ export function MonthView({ ctx }) {
                 <span class="grow muted">Each day's profit or loss. Tap a bar.</span>
               )}
             </div>
-            <PnlChart rows={r.days} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} />
+            <PnlChart rows={r.days} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} />
             <div class="pkey">
               <span><i style={{ background: PROFIT }} />Profit</span>
               <span><i style={{ background: LOSS }} />Loss</span>
             </div>
           </div>
 
-          </div>
-
-          <div class="mgrid">
-          <div class="card">
+          <div class="card mcosts">
             <h2>Costs by heading</h2>
             {r.order.map((h) => (
               <div class="pl" key={h}>
@@ -280,7 +279,7 @@ export function MonthView({ ctx }) {
           </div>
 
           {pm && (
-            <div class="card">
+            <div class="card mpm">
               <h2>Per meter woven</h2>
               <p class="small muted" style="margin-top:0">The month's money ÷ {pm.meters} m woven.</p>
               <div class="pl"><span>Earning a meter</span><b>{rsp(pm.earning)}</b></div>
@@ -298,9 +297,7 @@ export function MonthView({ ctx }) {
             </div>
           )}
 
-          </div>
-
-          <div class="card ledger-card">
+          <div class="card ledger-card mdays">
             <table class="ptable">
               <thead>
                 <tr>
@@ -327,6 +324,7 @@ export function MonthView({ ctx }) {
               </tbody>
             </table>
             <p class="small muted" style="margin:8px 4px 0">Newest first. Tap a day to see its details.</p>
+          </div>
           </div>
         </>
       )}

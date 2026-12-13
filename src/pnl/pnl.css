@@ -154,7 +154,26 @@ details.removed summary { padding: 6px 2px; cursor: pointer; }
 /* Back from a day to its month */
 .backmonth { display: block; padding: 6px 4px 2px; font-weight: 700; }
 
-/* P&L by month on a big screen (the web app): two cards side by side, the chart kept short */
-html.desk .mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-items: start; }
-html.desk .pchart { max-height: 230px; }
-@media (max-width: 900px) { html.desk .mgrid { display: block; } }
+/* P&L by month on a big screen (the web app): a short chart across the top, then the result,
+   the costs by heading, per meter woven and the days side by side, so it all shows without scrolling. */
+html.desk .mlayout {
+  display: grid; gap: 12px; align-items: start;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  grid-template-areas: "chart chart chart" "sum costs days" "pm costs days";
+}
+html.desk .mlayout > .card { margin: 0; }
+html.desk .msum { grid-area: sum; padding: 12px; }
+html.desk .mchart { grid-area: chart; padding: 8px 10px 4px; }
+html.desk .mcosts { grid-area: costs; }
+html.desk .mpm { grid-area: pm; }
+html.desk .mdays { grid-area: days; max-height: max(260px, calc(100vh - 420px)); overflow-y: auto; }
+html.desk .mlayout h2 { font-size: 15px; margin: 0 0 6px; }
+html.desk .mlayout .pl { padding-top: 4px; padding-bottom: 4px; font-size: 14px; }
+html.desk .mlayout .plbig { font-size: 28px; }
+html.desk .mlayout table.ptable td { padding: 6px 4px; }
+html.desk .mlayout table.ptable thead th { position: sticky; top: -10px; background: var(--card); }
+html.desk .mchart .phead { min-height: 24px; margin-bottom: 0; }
+@media (max-width: 1000px) {
+  html.desk .mlayout { grid-template-columns: 1fr 1fr; grid-template-areas: "chart chart" "sum costs" "pm costs" "days days"; }
+  html.desk .mdays { max-height: none; }
+}
