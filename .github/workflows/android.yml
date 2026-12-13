@@ -1,7 +1,7 @@
 # Builds the Tashi Job Card Android app (android/) and, once Firebase is set up for it
 # (android/app/google-services.json), publishes the APK as the newest release, which the job card's
-# "Get the ringing app" button downloads. The signing key and its password come from the
-# repository's secrets (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD).
+# "Get the ringing app" button downloads. The signing key comes from the repository secret
+# ANDROID_SIGNING_SEED (android/signing/key.py).
 name: Android app
 
 on:
@@ -27,18 +27,25 @@ jobs:
           gradle-version: '8.9'
       - name: Signing key
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_SIGNING_SEED: ${{ secrets.ANDROID_SIGNING_SEED }}
         run: |
-          # The signing key lives only in the repository's secrets, never in the code. Without it
-          # the app is built with a throwaway key and not published.
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tashi.p12"
+          # The signing key is worked out from the secret ANDROID_SIGNING_SEED and must match
+          # android/signing/cert.pem. Without the secret the app is built with a throwaway key and
+          # not published.
+          if [ -n "$ANDROID_SIGNING_SEED" ]; then
+            python3 -m pip install --quiet cryptography
+            python3 android/signing/key.py key "$RUNNER_TEMP/key.pem"
+            PW=$(openssl rand -hex 24)
+            echo "::add-mask::$PW"
+            openssl pkcs12 -export -inkey "$RUNNER_TEMP/key.pem" -in android/signing/cert.pem -name tashi \
+              -out "$RUNNER_TEMP/tashi.p12" -passout "pass:$PW"
+            rm "$RUNNER_TEMP/key.pem"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/tashi.p12" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
           fi
       - name: Build
         working-directory: android
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: tashi
         run: gradle --no-daemon assembleRelease
       - name: Publish the app

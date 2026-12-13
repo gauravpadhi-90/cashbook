@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "75523049076",
+    "project_id": "cashbook-8ca4d",
+    "storage_bucket": "cashbook-8ca4d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:75523049076:android:e7ed54594b580c54f27321",
+        "android_client_info": {
+          "package_name": "com.tashicreation.jobcard"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAbuF9VTGqsarMWQRGRsWMxnO6rQmbP-zY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
