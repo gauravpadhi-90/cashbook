@@ -83,7 +83,7 @@ export function PeriodPick({ value, months, onChange, allLabel = 'All time' }) {
         {months.map((m) => (
           <option key={m} value={m}>{monthLabel(m)}</option>
         ))}
-        <option value="all">{allLabel}</option>
+        {allLabel && <option value="all">{allLabel}</option>}
       </select>
       <button class="menu-btn" disabled={value === 'all' || i <= 0} onClick={() => onChange(months[i - 1])} aria-label="Month after">›</button>
     </div>

@@ -1,8 +1,9 @@
 // Tashi Creation on a big screen (/desk/), made for a 1920×1080 screen: a folding menu on the left
 // (it shrinks to icons), a top bar with search (Ctrl+K: any page, worker, loom, challan, bill or
-// party), a control-room Home, wide sales pages and reports with filters, Print and Excel, side
-// panels for one loom, worker, challan, bill, party or month, and every phone screen not rebuilt
-// yet opened inside the page.
+// party), a control-room Home, wide pages for production (grid, electricity, beams), sales and
+// money (salary, cash book, bank) with filters, Print and Excel, side panels for one loom, worker,
+// challan, bill, party, month or pay, and the phone screens for typing (menu › Entry) opened inside
+// the page.
 // Same sign-in, same data and the same ticks as the phone apps (P&L › Setup › Logins): a login sees
 // only the parts it may see. The phone screens are the phone apps themselves, shown with ?desk=1
 // (src/app/desk.js), so nothing is built twice and every change there shows here too.
@@ -21,6 +22,8 @@ import { SidePanel } from './Panel.jsx';
 import { SearchBox } from './Search.jsx';
 import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Reports.jsx';
 import { ChallanList, BillsPage, PartiesPage, PnlYear, salesPanel } from './Sales.jsx';
+import { GridPage, PowerPage, BeamPage } from './Work.jsx';
+import { SalaryPage, CashBookPage, BankPage } from './Money.jsx';
 import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -55,10 +58,24 @@ export const MENU = [
     group: 'Production',
     items: [
       { id: 'today', icon: '✅', label: 'Today', page: 'production', tab: 'today', need: (a) => a.can('sal_sheet') },
+      { id: 'grid', icon: '🗓️', label: 'Production grid', view: 'grid', need: (a) => a.can('sal_sheet') },
+      { id: 'power', icon: '⚡', label: 'Electricity', view: 'power', need: (a) => a.can('sal_sheet') },
+      { id: 'beamlist', icon: '🧵', label: 'Beams', view: 'beamlist', need: (a) => a.can('sal_beam') },
+      { id: 'cards', icon: '🪪', label: 'Job cards', page: 'card', tab: 'office', need: (a) => a.sees('sal_') },
+    ],
+  },
+  {
+    group: 'Entry',
+    items: [
       { id: 'sheet', icon: '📒', label: 'Daily sheet', page: 'production', tab: 'sheet', need: (a) => a.can('sal_sheet') },
-      { id: 'meter', icon: '⚡', label: 'Meter reading', page: 'production', tab: 'meter', need: (a) => a.can('sal_sheet') },
-      { id: 'beams', icon: '🧵', label: 'Beams', page: 'production', tab: 'beams', need: (a) => a.can('sal_beam') },
+      { id: 'meter', icon: '🔌', label: 'Meter reading', page: 'production', tab: 'meter', need: (a) => a.can('sal_sheet') },
+      { id: 'beams', icon: '🪢', label: 'Beam pessing', page: 'production', tab: 'beams', need: (a) => a.can('sal_beam') },
       { id: 'challan', icon: '🚚', label: 'Challan entry', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
+      { id: 'pay', icon: '💰', label: 'Pay salary', page: 'salary', tab: 'pay', need: (a) => a.can('sal_pay') },
+      { id: 'upad', icon: '💸', label: 'Upad', page: 'salary', tab: 'upad', need: (a) => a.can('sal_pay') },
+      { id: 'book', icon: '✍️', label: 'Cash entry', page: 'cash', tab: 'book', need: seesCash },
+      { id: 'close', icon: '🧮', label: 'Cash count', page: 'cash', tab: 'close', need: seesCash },
+      { id: 'bank', icon: '📤', label: 'Bank upload', page: 'cash', tab: 'bank', need: seesBank },
     ],
   },
   {
@@ -73,27 +90,19 @@ export const MENU = [
   {
     group: 'Reports',
     items: [
-      { id: 'cards', icon: '🪪', label: 'Job cards', page: 'card', tab: 'office', need: (a) => a.sees('sal_') },
       { id: 'r-week', icon: '📈', label: 'Weekly production', view: 'week', need: (a) => a.can('sal_sheet') },
       { id: 'r-workers', icon: '🏅', label: 'Worker scorecard', view: 'workers', need: (a) => a.can('sal_sheet') },
       { id: 'r-beams', icon: '⏳', label: 'Beam beran soon', view: 'beamsoon', need: (a) => a.can('sal_beam') },
     ],
   },
   {
-    group: 'People',
-    items: [
-      { id: 'pay', icon: '💰', label: 'Salary pay', page: 'salary', tab: 'pay', need: (a) => a.can('sal_pay') },
-      { id: 'upad', icon: '💸', label: 'Upad', page: 'salary', tab: 'upad', need: (a) => a.can('sal_pay') },
-    ],
-  },
-  {
     group: 'Money',
     items: [
-      { id: 'book', icon: '📒', label: 'Cash book', page: 'cash', tab: 'book', need: seesCash },
-      { id: 'close', icon: '🧮', label: 'Cash count', page: 'cash', tab: 'close', need: seesCash },
+      { id: 'salary', icon: '💰', label: 'Salary', view: 'salary', need: (a) => a.can('sal_pay') },
+      { id: 'cashbook', icon: '📒', label: 'Cash book', view: 'cashbook', need: seesCash },
+      { id: 'banks', icon: '🏦', label: 'Bank', view: 'banks', need: seesBank },
       { id: 'creport', icon: '📊', label: 'Cash report', page: 'cash', tab: 'report', need: seesCash },
       { id: 'habit', icon: '🔥', label: 'Habit', page: 'cash', tab: 'habit', need: seesCash },
-      { id: 'bank', icon: '🏦', label: 'Bank', page: 'cash', tab: 'bank', need: seesBank },
     ],
   },
   {
@@ -149,7 +158,7 @@ function useBank(access) {
     const offs = groups.map((g) => bankStore.watchGroup(g, (s) => setSt((x) => ({ ...x, [g]: s }))));
     return () => offs.forEach((f) => f());
   }, [groups.join()]);
-  return useMemo(() => groups.filter((g) => st[g] && st[g].data && !st[g].error).map((g) => ({ group: g, accounts: st[g].data.accounts || {} })), [st, groups.join()]);
+  return useMemo(() => groups.filter((g) => st[g] && st[g].data && !st[g].error).map((g) => ({ group: g, accounts: st[g].data.accounts || {}, doc: st[g].data })), [st, groups.join()]);
 }
 
 // The party prices (what a challan not billed yet is worth), for a login that makes bills.
@@ -183,6 +192,9 @@ function useDeskData(access) {
   const challans = useCol('challans', on && seesChallans);
   const invoices = useCol('invoices', on && billing);
   const designs = useCol('designs', on && seesPay);
+  const workerPay = useCol('workerPay', on && seesPay);
+  const advances = useCol('advances', on && seesPay);
+  const pays = useCol('pays', on && seesPay);
   const [config, setConfig] = useState({ ready: !on, data: null });
   useEffect(() => (on ? sal.watchDoc([], setConfig) : undefined), [on]);
   const cashJ = useBook('jacquard', access.ready && access.can('cash_jacquard'));
@@ -194,7 +206,8 @@ function useDeskData(access) {
     const designNames = seesPay
       ? Object.fromEntries(designs.items.map((d) => [d.id, { name: d.name }]))
       : (config.data && config.data.designNames) || {};
-    const cols = [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs];
+    const cols = [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs, workerPay, advances, pays];
+    const payMap = byId(workerPay.items);
     return {
       ready: cols.every((c) => c.ready) && config.ready,
       error: cols.concat([config]).map((c) => c.error).find(Boolean) || '',
@@ -207,9 +220,15 @@ function useDeskData(access) {
       challans: challans.items,
       invoices: invoices.items,
       designNames,
+      designs: byId(designs.items),
+      machines: byId(machines.items),
+      workerPay: payMap,
+      beamRates: (payMap._beamRates && payMap._beamRates.rates) || [],
+      advances: advances.items,
+      pays: pays.items,
       cash: { jacquard: cashJ, viscose: cashV },
     };
-  }, [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs, config, cashJ, cashV, seesPay]);
+  }, [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs, workerPay, advances, pays, config, cashJ, cashV, seesPay]);
 }
 
 function Main({ user }) {
@@ -356,6 +375,12 @@ function Main({ user }) {
   else if (item.view === 'bills') body = <BillsPage ctx={ctx} />;
   else if (item.view === 'parties') body = <PartiesPage ctx={ctx} />;
   else if (item.view === 'pyear') body = <PnlYear ctx={ctx} />;
+  else if (item.view === 'grid') body = <GridPage ctx={ctx} />;
+  else if (item.view === 'power') body = <PowerPage ctx={ctx} />;
+  else if (item.view === 'beamlist') body = <BeamPage ctx={ctx} />;
+  else if (item.view === 'salary') body = <SalaryPage ctx={ctx} />;
+  else if (item.view === 'cashbook') body = <CashBookPage ctx={ctx} />;
+  else if (item.view === 'banks') body = <BankPage ctx={ctx} />;
 
   return (
     <div class={'desk-app' + (menuOpen ? ' menu-open' : '') + (rail ? ' rail' : '')}>
@@ -382,7 +407,7 @@ function Main({ user }) {
                   <button key={it.id} class={'sitem' + (it.id === item.id ? ' on' : '')} onClick={() => go(it.id)} title={rail ? it.label : undefined}>
                     <span class="sic">{it.icon}</span>
                     <span class="slabel grow">{it.label}</span>
-                    {it.id === 'beams' && toCheck > 0 && <span class="sbadge">{toCheck}</span>}
+                    {(it.id === 'beams' || it.id === 'beamlist') && toCheck > 0 && <span class="sbadge">{toCheck}</span>}
                   </button>
                 ))}
             </div>

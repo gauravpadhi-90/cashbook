@@ -338,6 +338,63 @@ table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; 
   .pkeys { display: none; }
 }
 
+/* Production grid: every loom (or worker) by day for a month. The name column stays put while the
+   days scroll sideways. */
+.gwrap { overflow: auto; max-height: calc(100vh - 330px); margin: 0 -4px; }
+table.dtable.grid { font-size: 12.5px; }
+table.dtable.grid th, table.dtable.grid td { padding: 5px 4px; text-align: center; white-space: nowrap; }
+table.dtable.grid th.l, table.dtable.grid td.l { text-align: left; padding-left: 8px; }
+.gsticky { position: sticky; left: 0; background: #fff; z-index: 1; min-width: 120px; box-shadow: 1px 0 0 var(--line); }
+table.dtable.grid thead th.gsticky { z-index: 3; }
+.gday { min-width: 34px; }
+table.dtable.grid tbody td.gsticky, table.dtable.grid tfoot td.gsticky { background: #fff; }
+table.dtable.grid tbody tr:hover td.gsticky { background: var(--soft); }
+table.dtable.grid td.sun { background: #f6f3ee; }
+table.dtable.grid td.gc.low { background: #fff0d1; }
+table.dtable.grid td.gc.stop { background: #fde8ea; }
+table.dtable.grid td.att.H { background: #fff0d1; }
+table.dtable.grid td.att.A { background: #fde8ea; }
+.gday.now { background: var(--primary); color: #fff; border-radius: 6px 6px 0 0; }
+.sun { background: #f6f3ee; }
+.gc { font-variant-numeric: tabular-nums; min-width: 34px; }
+.gc.zero { color: #c3c3c3; }
+.gc.low { background: #fff0d1; color: #9a6200; font-weight: 700; }
+.gc.stop { background: #fde8ea; }
+.gc.att.P { color: var(--good); font-weight: 800; }
+.gc.att.H { background: #fff0d1; color: #9a6200; font-weight: 800; }
+.gc.att.A { background: #fde8ea; color: var(--bad); font-weight: 800; }
+.gc.att.none { color: #c3c3c3; }
+td.out { color: var(--bad); font-weight: 700; }
+.glegend { margin: 10px 0 0; font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gkey { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); margin-left: 8px; }
+.gkey.low { background: #fff0d1; }
+.gkey.stop { background: #fde8ea; }
+.gkey.sun { background: #f6f3ee; }
+
+/* Electricity: a bar for each day's units. */
+.ubars { display: flex; align-items: flex-end; gap: 4px; height: 180px; padding-top: 6px; overflow-x: auto; }
+.ub { flex: 1 0 22px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
+.ub i { display: block; width: 70%; min-height: 2px; background: var(--primary); border-radius: 4px 4px 0 0; }
+.ub.est i { background: repeating-linear-gradient(45deg, var(--primary), var(--primary) 3px, var(--soft) 3px, var(--soft) 6px); }
+.ub small { font-size: 11px; color: var(--muted); }
+.ub .ub-v { font-weight: 700; color: var(--ink, #222); }
+
+/* Beams: how much of the beam is woven. */
+.used { display: inline-flex; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.used .hbar { width: 80px; }
+
+/* Money pages. */
+.plabel { min-width: 150px; text-align: center; font-size: 15px; }
+.cin { color: var(--good); font-weight: 700; }
+.cout { color: var(--bad); font-weight: 700; }
+.btext { display: inline-block; max-width: 520px; white-space: normal; font-size: 13px; }
+.hr-bar.out i { background: var(--bad); }
+.hr-bar.in i { background: var(--good); }
+h2.mt { margin-top: 18px; }
+.pv { min-width: 90px; text-align: right; }
+tr.sel td { background: var(--soft); }
+.spanel h3 { margin: 16px 0 4px; font-size: 15px; }
+
 /* Printing a report: only the report, on white. */
 @media print {
   .side, .topbar, .noprint, .scrimside, .deskframe, .deskstuck, .spanel, .pscrim { display: none !important; }
@@ -353,4 +410,8 @@ table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; 
   table.dtable tfoot td { position: static; }
   .chip { break-inside: avoid; }
   .sgrid { display: block; }
+  .gwrap { max-height: none; overflow: visible; }
+  .gsticky { position: static; box-shadow: none; }
+  table.dtable.grid { font-size: 9px; }
+  .ubars { height: 140px; }
 }

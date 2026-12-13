@@ -233,7 +233,7 @@ export function HomeView({ ctx }) {
         value={rupees(total)}
         sub={cash.length > 1 ? cash.map((c) => c.name + ' ' + short(c.amount)).join(' · ') : notCounted.length ? 'Not counted today' : 'Counted today ✅'}
         tone={notCounted.length ? 'warn' : ''}
-        onClick={() => go('book')}
+        onClick={() => go('cashbook')}
       />,
     );
   }
@@ -248,7 +248,7 @@ export function HomeView({ ctx }) {
         label="In the bank"
         value={short(inBank)}
         sub={(od.length ? 'OD ' + short(od.reduce((s, a) => s + a.last.bal, 0)) + ' · ' : '') + 'to ' + shortDate(oldest)}
-        onClick={() => go('bank')}
+        onClick={() => go('banks')}
       />,
     );
   }
