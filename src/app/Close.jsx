@@ -135,7 +135,7 @@ export function Close({ ctx }) {
   }
 
   return (
-    <div class="page">
+    <div class="page closepage dwide">
       <h2>Count today's cash</h2>
       <p class="muted small" style="margin-top:-6px">{prettyDay(today)} · only today can be counted, and it cannot be changed after saving.</p>
 
@@ -156,7 +156,7 @@ export function Close({ ctx }) {
         </div>
       )}
 
-      <div class="card">
+      <div class="card c-notes">
         {DENOMS.map((d) => (
           <div class="denom" key={d}>
             <div class="note">₹{d}</div>

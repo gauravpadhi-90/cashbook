@@ -6,7 +6,19 @@ export function Loading({ text = 'Loading…' }) {
   return <div class="center muted" style="text-align:center">{text}</div>;
 }
 
-export function Sheet({ title, onClose, children }) {
+// inline: the same form drawn in the page (the web app's wide screens), not as a pop-up.
+export function Sheet({ title, onClose, children, inline, onKeyDown }) {
+  if (inline) {
+    return (
+      <div class="sheet inline" onKeyDown={onKeyDown}>
+        <h2>
+          <span>{title}</span>
+          {onClose && <button class="x" onClick={onClose} aria-label="Close">×</button>}
+        </h2>
+        {children}
+      </div>
+    );
+  }
   return (
     <div class="scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class="sheet">

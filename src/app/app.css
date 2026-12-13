@@ -313,3 +313,60 @@ html.desk .toast { bottom: 28px; }
 html.desk .scrim { align-items: center; }
 html.desk .sheet { max-width: 680px; border-radius: 22px; max-height: 88vh; }
 html.desk .sheetpage, html.desk .numpad { max-width: 1100px; }
+
+/* The web app's wide entry screens (only inside the web app, html.desk; the phone look is unchanged).
+   A page marked dwide uses the whole width; dsplit puts a form or list on the left and the rest on
+   the right. */
+html.desk .shell:has(.dwide) { max-width: 1760px; }
+html.desk .dsplit { display: grid; grid-template-columns: 440px minmax(0, 1fr); gap: 20px; align-items: start; }
+html.desk .dleft { position: sticky; top: 12px; }
+html.desk .sheet.inline { max-width: none; max-height: none; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.06); padding: 16px; }
+html.desk .dright > .card:first-child, html.desk .dright > .menubar:first-child { margin-top: 0; }
+
+/* Cash count: the notes on the left, what the book says, the result and Save on the right. */
+html.desk .closepage { display: grid; grid-template-columns: minmax(0, 1fr) 460px; column-gap: 20px; align-items: start; grid-auto-flow: dense; }
+html.desk .closepage > * { grid-column: 2; }
+html.desk .closepage > h2, html.desk .closepage > p.muted:first-of-type { grid-column: 1 / -1; }
+html.desk .closepage > .c-notes { grid-column: 1; grid-row: span 8; }
+html.desk .closepage .denom .note { font-size: 20px; }
+
+/* Upad: the form, who still owes upad and the recent upad side by side. */
+html.desk .upadpage { display: grid; grid-template-columns: 420px minmax(0, 1fr) minmax(0, 1.3fr); gap: 20px; align-items: start; }
+html.desk .upadpage > .card { margin: 0; }
+
+/* Pay salary: the workers on the left, the one picked on the right. */
+html.desk .paypage .menubar { max-width: 640px; }
+html.desk .paylist { padding: 6px; max-height: calc(100vh - 220px); overflow: auto; }
+html.desk .plrow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 10px; padding: 9px 10px; font: inherit; color: var(--ink); cursor: pointer; }
+html.desk .plrow:hover { background: var(--soft); }
+html.desk .plrow.on { background: var(--primary); color: #fff; }
+html.desk .plrow small { display: block; font-size: 12px; opacity: .75; }
+html.desk .plrow .plamt { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+html.desk .plrow.paid:not(.on) .plamt { color: var(--good); }
+html.desk .paysplit .dright .paycard { margin-top: 0; }
+
+/* Daily sheet and Meter reading: wider, every loom one click away, typed with the keyboard. */
+html.desk .sheetpage { max-width: 1500px; }
+html.desk .dpages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 4px; flex: none; }
+html.desk .dpages button { border: 1px solid var(--line); background: var(--card); border-radius: 99px; padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 700; color: var(--ink); cursor: pointer; }
+html.desk .dpages button:hover { background: var(--soft); }
+html.desk .dpages button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+html.desk .dpages .dkeys { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+
+/* Web app: Beam pessing. The form on the left, the looms two to a row on the right. */
+html.desk .beamsdesk .dright { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; align-items: start; }
+html.desk .beamsdesk .dright > :not(.beamcard) { grid-column: 1 / -1; }
+
+/* Web app: Bank. Accounts three to a row; each statement row spread across the width. */
+html.desk .bankhome section { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+html.desk .bankhome section > h3, html.desk .bankhome section > p { grid-column: 1 / -1; margin-bottom: 0; }
+html.desk .bankhome .acard { margin: 0; }
+html.desk .bankpage .brow { display: grid; grid-template-columns: 56px minmax(200px, 1.2fr) minmax(170px, 0.9fr) minmax(0, 1.6fr) 190px; column-gap: 16px; align-items: center; padding: 9px 4px; }
+html.desk .bankpage .brow:hover { background: var(--bg); }
+html.desk .bankpage .brow .bmain { display: contents; }
+html.desk .bankpage .brow .bd { grid-column: 1; }
+html.desk .bankpage .brow .bp { grid-column: 2; }
+html.desk .bankpage .brow .bm { grid-column: 3; margin-top: 0; }
+html.desk .bankpage .brow .bt { grid-column: 4; margin-top: 0; font-size: 12px; }
+html.desk .bankpage .brow .ba { grid-column: 5; }
+html.desk .bankpage .search { max-width: 520px; }

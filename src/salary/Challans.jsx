@@ -10,6 +10,7 @@ import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js
 import { fileErrorText } from '../lib/files.js';
 import { NOT_ALLOWED } from '../lib/access.js';
 import { Sheet, Menu, MenuItem, PhotoViewer, run, errorText } from '../app/ui.jsx';
+import { inDesk } from '../app/desk.js';
 import { invoiceMark } from '../lib/invoices.js';
 import { ToBill, InvoiceForm, InvoiceSheet, PartyPricesSheet } from './Invoices.jsx';
 
@@ -96,7 +97,7 @@ function afterSave(ctx, done, okText) {
 
 // ---- A new challan, or changing one ----
 
-function ChallanForm({ ctx, challan, onClose }) {
+function ChallanForm({ ctx, challan, onClose, inline }) {
   const { data, today, toast, name } = ctx;
   const list = data.challans;
   const editing = !!challan;
@@ -149,7 +150,7 @@ function ChallanForm({ ctx, challan, onClose }) {
 
   const label = editing ? 'Save' : dup ? 'Save anyway' : photo.blob ? 'Save challan' : 'Save without photo';
   return (
-    <Sheet title={editing ? 'Change challan ' + challan.no : 'New challan'} onClose={onClose}>
+    <Sheet title={editing ? 'Change challan ' + challan.no : 'New challan'} onClose={inline && !editing ? null : onClose} inline={inline}>
       <label class="f">Challan no.
         <input value={no} inputMode={/^\d*$/.test(no) ? 'numeric' : 'text'} onInput={(e) => setNo(e.target.value)} />
       </label>
@@ -323,6 +324,9 @@ export function ChallanView({ ctx }) {
   const waiting = useWaiting();
   const m = useMemo(() => monthChallans(data.challans, month), [data.challans, month]);
   const billing = ctx.billing && !ctx.billingRefused;
+  // Web app: the challan form stays open on the left, this month's challans on the right.
+  const side = inDesk && canAdd && !ctx.challansRefused;
+  const [fresh, setFresh] = useState(0);
 
   useEffect(() => {
     if (waiting.length && (ctx.drive || files.trial)) flushChallanPhotos(ctx);
@@ -333,7 +337,13 @@ export function ChallanView({ ctx }) {
   }
 
   return (
-    <div class="page">
+    <div class={'page' + (side ? ' dwide dsplit' : '')}>
+      {side && (
+        <div class="dleft">
+          <ChallanForm key={(form && form.challan ? form.challan.id : 'new') + fresh} ctx={ctx} inline challan={(form && form.challan) || null} onClose={() => { setForm(null); setFresh((n) => n + 1); }} />
+        </div>
+      )}
+      <div class={side ? 'dright' : undefined}>
       <div class="menubar">
         <div class="menu-date" style="flex:1">Delivery challans</div>
         {(waiting.length > 0 || billing) && (
@@ -347,7 +357,7 @@ export function ChallanView({ ctx }) {
       {ctx.challansRefused && (
         <div class="warn">Firebase refused the challans: its safety rules are older than the app. The master taps Update safety rules in P&L › Setup.</div>
       )}
-      {canAdd && !ctx.challansRefused && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New challan</button>}
+      {canAdd && !ctx.challansRefused && !side && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New challan</button>}
 
       {waiting.length > 0 && (
         <div class="card small">⏳ {waiting.length === 1 ? '1 challan photo is' : waiting.length + ' challan photos are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
@@ -415,7 +425,8 @@ export function ChallanView({ ctx }) {
         </div>
       )}
 
-      {form && <ChallanForm ctx={ctx} challan={form.challan || null} onClose={() => setForm(null)} />}
+      </div>
+      {form && !side && <ChallanForm ctx={ctx} challan={form.challan || null} onClose={() => setForm(null)} />}
       {detail && (
         <ChallanDetail
           ctx={ctx}

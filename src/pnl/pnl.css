@@ -197,3 +197,12 @@ table.btable tfoot td:first-child { text-align: left; }
 .gsttick { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 700; font-size: 13px; flex: none; cursor: pointer; }
 .gsttick input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); }
 .gsttick.on { border-color: var(--primary); color: var(--primary); }
+
+/* Web app on a wide screen: the chart across the whole width, then the result, the costs (in two
+   columns), per meter and the days in one row. */
+@media (min-width: 1300px) {
+  html.desk .monthpage .mlayout { grid-template-columns: 1fr 1.5fr 1fr 1.3fr; grid-template-areas: "chart chart chart chart" "sum costs pm days"; }
+  html.desk .monthpage .mcosts { display: grid; grid-template-columns: 1fr 1fr; column-gap: 22px; align-content: start; }
+  html.desk .monthpage .mcosts h2, html.desk .monthpage .mcosts .ptotal { grid-column: 1 / -1; }
+  html.desk .monthpage .mdays { max-height: max(300px, calc(100vh - 470px)); }
+}

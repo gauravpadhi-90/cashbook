@@ -9,6 +9,7 @@ import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
 import { NOT_ALLOWED } from '../lib/access.js';
 import { Menu, MenuItem, run } from '../app/ui.jsx';
+import { inDesk } from '../app/desk.js';
 
 const r100 = (p) => Math.round(p) / 100;
 
@@ -19,6 +20,8 @@ export function PayView({ ctx }) {
   const [noCut, setNoCut] = useState({});
   const [armed, setArmed] = useState('');
   const [open, setOpen] = useState('');
+  // The web app's wide screen: the workers listed on the left, the one picked shown on the right.
+  const [pick, setPick] = useState('');
   const [openId, setOpenId] = useState('');
   const menus = { openId, setOpenId };
   const mnames = {};
@@ -105,7 +108,7 @@ export function PayView({ ctx }) {
   }
 
   return (
-    <div class="page">
+    <div class="page paypage dwide">
       <div class="menubar">
         <button class="menu-btn" onClick={() => setPeriod(shiftPeriod(period, -1))} aria-label="Previous 15 days">‹</button>
         <div class="menu-date">{periodLabel(period)}</div>
@@ -124,7 +127,29 @@ export function PayView({ ctx }) {
 
       {!rows.length && <div class="card empty">No workers yet. Add them in More › Workers.</div>}
 
-      {rows.map((r) => {
+      <div class={inDesk && rows.length ? 'dsplit paysplit' : undefined}>
+      {inDesk && rows.length > 0 && (
+        <div class="dleft card paylist">
+          {rows.map((r) => {
+            const net = r.paid ? r.paid.net : Math.max(0, r.calc.gross - cutFor(r));
+            const on = r.w.id === (pick || rows[0].w.id);
+            return (
+              <button key={r.w.id} class={'plrow' + (on ? ' on' : '') + (r.paid ? ' paid' : '')} onClick={() => { setPick(r.w.id); setArmed(''); }}>
+                <span class="grow">
+                  <b>{r.w.name}</b>
+                  <small>{KINDS[r.w.kind]}</small>
+                </span>
+                <span class="plamt">
+                  {rupees(net)}
+                  <small>{r.paid ? '✓ Paid' : net > 0 ? 'To pay' : ''}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div class={inDesk && rows.length ? 'dright' : undefined}>
+      {(inDesk ? rows.filter((r) => r.w.id === (pick || (rows[0] && rows[0].w.id))) : rows).map((r) => {
         const { w, calc, paid } = r;
         const cut = cutFor(r);
         const net = Math.max(0, calc.gross - cut);
@@ -215,6 +240,8 @@ export function PayView({ ctx }) {
           </div>
         );
       })}
+      </div>
+      </div>
       <p class="small muted">Cash pays go into the jacquard cashbook as a Wages (or Salary) entry.</p>
     </div>
   );

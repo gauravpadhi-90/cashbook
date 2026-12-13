@@ -246,7 +246,7 @@ export function MonthView({ ctx }) {
   }
 
   return (
-    <div class="page">
+    <div class="page monthpage dwide">
       <div class="menubar">
         <button class="menu-btn" disabled={month <= firstMonth} onClick={() => choose(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
         <Menu id="month" openId={openId} setOpenId={setOpenId} label={monthLabel(month)} ariaLabel="Month">

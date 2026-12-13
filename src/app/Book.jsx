@@ -5,6 +5,7 @@ import { EntryRow, Menu, MenuItem } from './ui.jsx';
 import { EntryForm } from './EntryForm.jsx';
 import { Search } from './Search.jsx';
 import { BookList } from './BookList.jsx';
+import { inDesk } from './desk.js';
 
 export function Book({ ctx }) {
   const { data, today } = ctx;
@@ -14,6 +15,9 @@ export function Book({ ctx }) {
   const [searching, setSearching] = useState(false);
   const [view, setView] = useState('day');
   const [openId, setOpenId] = useState('');
+  // The web app's wide screen: the entry form stays open on the left (a new one after each save).
+  const [fresh, setFresh] = useState(0);
+  const side = inDesk && view === 'day';
 
   const list = useMemo(() => sortEntries(entries.filter((e) => e.date === date)), [entries, date]);
   const flow = dayFlow(entries, date);
@@ -46,7 +50,7 @@ export function Book({ ctx }) {
           }}
         />
       )}
-      {form && (
+      {form && !side && (
         <EntryForm
           key={form.entry ? form.entry.id : 'new'}
           ctx={ctx}
@@ -67,8 +71,22 @@ export function Book({ ctx }) {
     );
   }
 
+  const formSide = side ? (
+    <div class="dleft">
+      {form && form.entry ? (
+        <EntryForm key={form.entry.id} ctx={ctx} entry={form.entry} date={form.entry.date} inline onClose={() => setForm(null)} />
+      ) : ctx.can('add') ? (
+        <EntryForm key={'new' + fresh + date} ctx={ctx} date={date} inline onClose={() => setFresh(fresh + 1)} />
+      ) : (
+        <div class="card muted">This login can see the book but can't add entries.</div>
+      )}
+    </div>
+  ) : null;
+
   return (
-    <div class="page">
+    <div class={'page' + (side ? ' dwide dsplit' : '')}>
+      {formSide}
+      <div class={side ? 'dright' : undefined}>
       <div class="menubar">
         {viewMenu}
         <button class="menu-btn" disabled={atStart} onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">‹</button>
@@ -109,6 +127,7 @@ export function Book({ ctx }) {
         {list.length === 0 && <div class="empty">No entries on this day.</div>}
         {list.map((e) => <EntryRow key={e.id} e={e} onOpen={(x) => setForm({ entry: x })} />)}
         {recorded && recorded.noExpense && <div class="small muted" style="padding-top:8px">No cash expense that day (confirmed).</div>}
+      </div>
       </div>
 
       {sheets}

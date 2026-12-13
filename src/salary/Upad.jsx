@@ -47,7 +47,7 @@ export function UpadView({ ctx }) {
     .slice(0, 60);
 
   return (
-    <div class="page">
+    <div class="page upadpage dwide">
       {ctx.can('sal_pay', 'add') && (
       <div class="card">
         <h2>Give upad</h2>

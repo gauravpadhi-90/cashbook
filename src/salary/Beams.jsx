@@ -14,6 +14,7 @@ import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
 import { NOT_ALLOWED } from '../lib/access.js';
 import { Sheet, Menu, MenuItem, MenuSep, PhotoViewer, run, errorText } from '../app/ui.jsx';
+import { inDesk } from '../app/desk.js';
 
 // The Beams tab (Production and Salary apps): each machine's beams and where they stand, Beam
 // finished reports to check, passings with their beam card photos, and each month's list.
@@ -212,7 +213,9 @@ export function ReportPopup({ ctx }) {
 
 // report: a worker's Beam passed report being checked. Its loom, day and worker are filled in, and
 // its photo is kept on the passing (no beam card photo needed).
-function PassingForm({ ctx, machineId, report, onClose }) {
+function PassingForm({ ctx, machineId, report, onClose, inline }) {
+  // In the web app the form sits on the page (inline) and only a checked report shows a ×.
+  const sheetClose = inline && !report ? null : onClose;
   const { data, today, toast, name } = ctx;
   const machines = sortByName(data.machineList.filter((m) => m.active !== false && hasBeams(m)));
   const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && w.active !== false));
@@ -271,14 +274,14 @@ function PassingForm({ ctx, machineId, report, onClose }) {
 
   if (!machines.length) {
     return (
-      <Sheet title="New pessing" onClose={onClose}>
+      <Sheet title="New pessing" onClose={sheetClose} inline={inline}>
         <p>No machine has its beams set yet. Set each machine's beams in the Salary app › More › Machines.</p>
       </Sheet>
     );
   }
 
   return (
-    <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : 'New pessing'} onClose={onClose}>
+    <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : 'New pessing'} onClose={sheetClose} inline={inline}>
       {report && (
         <div class="card small" style="display:flex;gap:10px;align-items:center">
           {reportPhoto ? <img class="rphoto" src={reportPhoto} alt="Beam cart" /> : <div class="rphoto" />}
@@ -596,8 +599,12 @@ export function BeamsView({ ctx }) {
   const [finish, setFinish] = useState(null);
   const [notify, setNotify] = useState(false);
   const [openId, setOpenId] = useState('');
+  const [fresh, setFresh] = useState(0);
   const menus = { openId, setOpenId };
   const waiting = useWaiting();
+  // Web app: the pessing form stays open on the left, the looms and the month list on the right.
+  const side = inDesk && canAdd;
+  const formKey = (form ? (form.machineId || '') + (form.report ? form.report.id : '') : 'new') + fresh;
 
   const machines = sortByName(data.machineList.filter((m) => m.active !== false));
   const withBeams = machines.filter(hasBeams);
@@ -624,7 +631,13 @@ export function BeamsView({ ctx }) {
   }
 
   return (
-    <div class="page">
+    <div class={'page' + (side ? ' dwide dsplit beamsdesk' : '')}>
+      {side && (
+        <div class="dleft">
+          <PassingForm key={formKey} ctx={ctx} inline machineId={form && form.machineId} report={form && form.report} onClose={() => { setForm(null); setFresh((n) => n + 1); }} />
+        </div>
+      )}
+      <div class={side ? 'dright' : undefined}>
       <div class="menubar">
         <div class="menu-date" style="flex:1">Beams</div>
         <Menu id="more" {...menus} icon="⋯" align="right" ariaLabel="More">
@@ -638,7 +651,7 @@ export function BeamsView({ ctx }) {
       {ctx.beamsRefused && (
         <div class="warn">Firebase refused the beams: the new safety rules are not pasted yet. The master copies them in P&L › Setup › Logins (Copy the new rules) and publishes them in Firebase.</div>
       )}
-      {canAdd && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New pessing</button>}
+      {canAdd && !side && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New pessing</button>}
 
       {waiting.length > 0 && (
         <div class="card small">⏳ {waiting.length} beam card photo{waiting.length === 1 ? ' is' : 's are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
@@ -710,7 +723,8 @@ export function BeamsView({ ctx }) {
         ))}
       </div>
 
-      {form && <PassingForm ctx={ctx} machineId={form.machineId} report={form.report} onClose={() => setForm(null)} />}
+      </div>
+      {form && !side && <PassingForm ctx={ctx} machineId={form.machineId} report={form.report} onClose={() => setForm(null)} />}
       {detail && <BeamDetail ctx={ctx} beamId={detail} waiting={waiting} onClose={() => setDetail('')} />}
       {finish && <FinishForm ctx={ctx} machine={finish} onClose={() => setFinish(null)} />}
       {notify && <NotifySheet ctx={ctx} onClose={() => setNotify(false)} />}

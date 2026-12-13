@@ -181,7 +181,7 @@ export function Bank({ ctx }) {
   }
   const any = visible.some((g) => accountsOf(gd(g)).length);
   return (
-    <div class="page">
+    <div class="page bankhome dwide">
       <div class="menubar">
         <span class="menu-title">🏦 Bank</span>
         <span class="grow" />
@@ -305,7 +305,7 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
   const open = sheet && sheet.type === 'row' ? views.find((x) => x.r.id === sheet.id) : null;
 
   return (
-    <div class="page">
+    <div class="page bankpage dwide">
       <div class="menubar">
         <button class="menu-btn" onClick={onBack} aria-label="Back to accounts">‹</button>
         <span class="menu-title grow ellip">{account.name}</span>

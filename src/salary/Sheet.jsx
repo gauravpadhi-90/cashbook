@@ -11,6 +11,7 @@ import { shareOrDownload } from '../lib/share.js';
 import { Menu, MenuItem, MenuSep, Sheet, errorText } from '../app/ui.jsx';
 import { changeKind, NOT_ALLOWED } from '../lib/access.js';
 import { boxValue } from '../lib/salary.js';
+import { inDesk } from '../app/desk.js';
 
 // The salary sheet, laid out like the folding register: one page per machine, dates down the side
 // (1–15, total, 16 to the month's end, total), the machine's workers across the top.
@@ -355,6 +356,49 @@ export function SheetView({ ctx, mode }) {
     const i = cols.findIndex((c) => c.key === sel.key);
     if (v && i >= 0 && i < cols.length - 1) openCell(sel.date, cols[i + 1].key);
   }
+
+  // On the web app (a computer) the keyboard works like the number pad: numbers, + and . type,
+  // Backspace deletes, Enter or ↓ goes down, Tab or → goes right (on to the next loom), ↑ and ←
+  // go back, Esc closes the box; on the staff page P, H and A mark.
+  function back(dir) {
+    if (!sel || !commit()) return;
+    if (dir === 'up') {
+      const i = editable.indexOf(sel.date);
+      if (i > 0) openCell(editable[i - 1], sel.key);
+      return;
+    }
+    const i = cols.findIndex((c) => c.key === sel.key);
+    if (i > 0) openCell(sel.date, cols[i - 1].key);
+  }
+  const keyRef = useRef(null);
+  keyRef.current = (e) => {
+    if (!sel || !selCol || e.ctrlKey || e.metaKey || e.altKey || sheet) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    const k = e.key;
+    let used = true;
+    if (k === 'Enter' || k === 'ArrowDown') move('down');
+    else if ((k === 'Tab' && !e.shiftKey) || k === 'ArrowRight') move('right');
+    else if (k === 'Tab' || k === 'ArrowLeft') back('left');
+    else if (k === 'ArrowUp') back('up');
+    else if (k === 'Escape') done();
+    else if (selCol.kind === 'att') {
+      const v = k.toUpperCase();
+      if (v === 'P' || v === 'H' || v === 'A') mark(v);
+      else if (k === 'Backspace' || k === 'Delete') mark(null);
+      else used = false;
+    } else if (/^[0-9]$/.test(k) || k === '.' || k === '+') press(k);
+    else if (k === 'Backspace') press('back');
+    else if (k === 'Delete') press('clear');
+    else used = false;
+    if (used) e.preventDefault();
+  };
+  useEffect(() => {
+    if (!inDesk) return undefined;
+    const h = (e) => keyRef.current && keyRef.current(e);
+    addEventListener('keydown', h);
+    return () => removeEventListener('keydown', h);
+  }, []);
 
   // ---- columns and designs ----
   const pm = mid + '|' + month;
@@ -950,6 +994,17 @@ export function SheetView({ ctx, mode }) {
             <div class="menu-note">{meterOnly ? 'Type the reading every morning at the same time.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.'}</div>
           </Menu>
         </div>
+        {inDesk && (
+          <div class="dpages">
+            {!meterOnly &&
+              pages.map((pg) => (
+                <button key={pg} class={pg === page ? 'on' : ''} onClick={() => goPage(pg)}>
+                  {pg === 'staff' ? '👥 Staff' : pg === 'prod' ? '📊 All' : pageName(pg)}
+                </button>
+              ))}
+            <span class="dkeys">⌨️ Click a box and type{selCol && selCol.kind === 'att' ? ' P, H or A' : ''} · Enter ↓ · Tab → {meterOnly ? '' : '(goes on to the next loom) '}· Esc closes</span>
+          </div>
+        )}
         <div class="sheetscroll" ref={scroller}>
           {body}
         </div>

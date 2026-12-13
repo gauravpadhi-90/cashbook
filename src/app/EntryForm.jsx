@@ -8,7 +8,7 @@ import { shortDate, stampIST } from '../lib/dates.js';
 import { compressPhoto } from '../lib/photo.js';
 import { Sheet, PhotoViewer, run, errorText } from './ui.jsx';
 
-export function EntryForm({ ctx, entry, date, onClose }) {
+export function EntryForm({ ctx, entry, date, onClose, inline }) {
   const { unit, data, today, toast, name } = ctx;
   const { entries, settings } = data;
   const editing = !!entry;
@@ -145,7 +145,18 @@ export function EntryForm({ ctx, entry, date, onClose }) {
   }
 
   return (
-    <Sheet title={readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry'} onClose={onClose}>
+    <Sheet
+      title={readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry'}
+      onClose={inline && !editing ? null : onClose}
+      inline={inline}
+      onKeyDown={(e) => {
+        // On the web app's wide screen, Enter in a box saves (a new entry stays open for the next one).
+        if (e.key === 'Enter' && !readOnly && !photo.loading && e.target.tagName === 'INPUT' && e.target.type !== 'file') {
+          e.preventDefault();
+          save(!editing);
+        }
+      }}
+    >
       {!editing && (
         <div class="seg">
           <button class={kind === 'in' ? 'on in' : ''} onClick={() => setKind('in')}>Cash in</button>
