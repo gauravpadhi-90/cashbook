@@ -195,7 +195,7 @@ test('invoice store: one bill on many challans, change, add, take off, delete; t
   ]);
 });
 
-test('the P&L by bills: the challans of the month on a bill, by bill, before GST; last month\'s work on a bill made now does not count', async () => {
+test('the P&L by bills: every challan of the month at the party prices, billed or not; last month\'s work on a bill made now does not count', async () => {
   const { billsFor } = await import('../src/lib/invoices.js');
   const prices = { gst: 5, parties: { sunrise: { name: 'Sunrise', designs: { d1: [{ from: '2026-01-01', price: 100 }] } } } };
   const invoices = [
@@ -207,8 +207,9 @@ test('the P&L by bills: the challans of the month on a bill, by bill, before GST
     { id: 'c1', no: 1, date: '2026-12-01', party: 'Sunrise', sarees: 10, lines: [{ design: 'd1', name: 'Q1', sarees: 10 }], invoice: { id: 'i1' } },
     { id: 'c2', no: 2, date: '2026-12-02', party: 'Sunrise', sarees: 5, lines: [{ design: 'd1', name: 'Q1', sarees: 5 }], invoice: { id: 'i2' } },
     { id: 'c3', no: 3, date: '2026-12-03', party: 'Sunrise', sarees: 4, lines: [{ design: 'd9', name: 'Q9', sarees: 4 }], invoice: { id: 'i4' } },
-    // November's work on a bill made in December: not December's sales.
+    // November's work on a bill made in December: not December's.
     { id: 'c4', no: 4, date: '2026-11-29', party: 'Sunrise', sarees: 70, lines: [{ design: 'd1', name: 'Q1', sarees: 70 }], invoice: { id: 'i1' } },
+    // Not billed yet: still December's.
     { id: 'c5', no: 5, date: '2026-12-04', party: 'Sunrise', sarees: 9, lines: [{ design: 'd1', name: 'Q1', sarees: 9 }] },
   ];
   const r = billsFor(invoices, challans, prices, '2026-12-01', '2026-12-31');
@@ -217,11 +218,13 @@ test('the P&L by bills: the challans of the month on a bill, by bill, before GST
   assert.equal(tc2.base, 100000);
   assert.equal(tc2.gst, 5000);
   assert.equal(tc2.part, true);
-  assert.equal(r.byDate['2026-12-01'], 100000);
-  assert.equal(r.byDate['2026-12-02'], 50000);
-  assert.equal(r.totals.base, 150000);
-  assert.equal(r.totals.sarees, 19);
+  assert.equal(r.notBilled.length, 1);
+  assert.equal(r.notBilled[0].base, 90000);
+  assert.equal(r.byDate['2026-12-04'], 90000);
+  assert.equal(r.totals.base, 240000);
+  assert.equal(r.totals.notBilled, 90000);
+  assert.equal(r.totals.sarees, 28);
+  assert.equal(r.totals.challans, 4);
   assert.equal(r.totals.missing, 1);
-  assert.equal(r.totals.count, 3);
   assert.equal(billsFor(invoices, challans, prices, '2026-11-01', '2026-11-30').totals.base, 700000);
 });

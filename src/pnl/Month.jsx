@@ -86,7 +86,7 @@ function PnlChart({ rows, month, picked, onPick, today, wide, billed }) {
       class="pchart"
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={(billed ? 'Amount billed each day' : 'Profit or loss of each day') + (best ? ', best ' + short(best.result) + ' on day ' + dayNo(best.date) : '') + (worst ? ', worst ' + short(worst.result) + ' on day ' + dayNo(worst.date) : '')}
+      aria-label={(billed ? 'Challans of each day at the party prices' : 'Profit or loss of each day') + (best ? ', best ' + short(best.result) + ' on day ' + dayNo(best.date) : '') + (worst ? ', worst ' + short(worst.result) + ' on day ' + dayNo(worst.date) : '')}
     >
       {ticks.map((t) => (
         <g key={t}>
@@ -105,7 +105,7 @@ function PnlChart({ rows, month, picked, onPick, today, wide, billed }) {
       {worst && label(worst)}
       {rows.map((r) => (
         <rect key={'hit' + r.date} class="phit" x={slotX(r.date)} y={top} width={band} height={plotH + bottom} onClick={() => onPick(r.date)}>
-          <title>{shortDate(r.date) + ': ' + (billed ? 'billed' : plWord(r.result).toLowerCase()) + ' ' + rs(Math.abs(r.result))}</title>
+          <title>{shortDate(r.date) + ': ' + (billed ? 'challans' : plWord(r.result).toLowerCase()) + ' ' + rs(Math.abs(r.result))}</title>
         </rect>
       ))}
     </svg>
@@ -123,7 +123,7 @@ export function MonthView({ ctx }) {
   const [openId, setOpenId] = useState('');
   const [picked, setPicked] = useState('');
   const [part, setPart] = useState('days');
-  // Earning by weaving (meters woven × the design's price) or by bills (this month's challans that are on a bill,
+  // Earning by weaving (meters woven × the design's price) or by bills (every challan of this month at the party prices, billed or not,
   // before GST); the costs are the same both ways.
   const [kind, setKindState] = useState(storedKind);
   const byBills = kind === 'bills';
@@ -213,10 +213,11 @@ export function MonthView({ ctx }) {
           money: [4, 5, 6],
           rows: [
             ['Date', 'Bill no.', 'Party', 'Sarees', 'Before GST', 'GST', 'Total'],
-            ...bl.bills.map((x) => [ddmmyyyy(x.date), x.no, x.party, x.sarees, x.base / 100, x.gst / 100, x.total / 100]),
+            ...[...bl.bills, ...bl.notBilled].map((x) => [x.date ? ddmmyyyy(x.date) : '', x.billed ? x.no : 'Not billed', x.party, x.sarees, x.base / 100, x.gst / 100, x.total / 100]),
             [b('Total'), '', '', b(bl.totals.sarees), b(bl.totals.base / 100), b(bl.totals.gst / 100), b(bl.totals.total / 100)],
             [],
             ['Costs', '', '', '', r.totals.cost / 100],
+            ['Challans of ' + monthLabel(month) + ', billed or not, at the party prices'],
             [b('P&L by bills'), '', '', '', b(bt.result / 100)],
           ],
         });
@@ -384,9 +385,9 @@ export function MonthView({ ctx }) {
   );
 }
 
-// The P&L by bills: this month's challans that are on a bill, whenever the bill was made (before
-// GST, as GST isn't income), less the same costs
-// as by weaving. The chart shows the billed work of each day (by challan date); the list has every bill.
+// The P&L by bills: every challan of this month at the party prices, billed or not, whenever its
+// bill was made (before GST, as GST isn't income), less the same costs
+// as by weaving. The chart shows each day's challans; the list has every bill and what isn't billed yet.
 export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, pickedBill, setPicked, hasLoans }) {
   const { today } = ctx;
   const thisMonth = monthKey(today);
@@ -407,7 +408,7 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
       {t.missing > 0 && (
         <div class="card warnbox">
           <p style="margin:0">
-            ⚠ {t.missing === 1 ? '1 challan' : t.missing + ' challans'} on these bills {t.missing === 1 ? 'has' : 'have'} no quality or party price, so the billed amount is too low. Add the price in Salary › Challan › ⋯ › Party prices.
+            ⚠ {t.missing === 1 ? '1 challan' : t.missing + ' challans'} this month {t.missing === 1 ? 'has' : 'have'} no quality or party price, so the sales are too low. Add the price in Salary › Challan › ⋯ › Party prices.
           </p>
         </div>
       )}
@@ -419,10 +420,10 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
           </div>
           <div class="plbig">{rs(bt.result)}</div>
           <div class="plsub">
-            Billed <b>{rs(bt.billed)}</b> · Costs <b>{rs(r.totals.cost)}</b>
+            Sales <b>{rs(bt.billed)}</b> · Costs <b>{rs(r.totals.cost)}</b>
           </div>
           <div class="small muted">
-            {t.count === 1 ? '1 bill' : t.count + ' bills'} · {t.sarees} sarees · before GST{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
+            {t.challans === 1 ? '1 challan' : t.challans + ' challans'} · {t.sarees} sarees · before GST{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
           </div>
           {hasLoans && (
             <div class="three">
@@ -444,15 +445,15 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
           <div class="phead">
             {pickedBill ? (
               <span class="grow">
-                {dayShort(pickedBill.date)}: billed <b>{rs(pickedBill.result)}</b>
+                {dayShort(pickedBill.date)}: challans <b>{rs(pickedBill.result)}</b>
               </span>
             ) : (
-              <span class="grow muted">{bars.length ? 'Billed work of each day (challan date), before GST. Tap a bar.' : 'No challans of ' + monthLabel(month) + ' on a bill' + (month === thisMonth ? ' yet.' : '.')}</span>
+              <span class="grow muted">{bars.length ? 'Each day\'s challans at the party prices, before GST. Tap a bar.' : 'No challans in ' + monthLabel(month) + (month === thisMonth ? ' yet.' : '.')}</span>
             )}
           </div>
           <PnlChart rows={bars} month={month} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} billed />
           <div class="pkey">
-            <span><i style={{ background: PROFIT }} />Billed</span>
+            <span><i style={{ background: PROFIT }} />Challans</span>
           </div>
         </div>
 
@@ -472,9 +473,9 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
 
         {t.sarees > 0 && (
           <div class="card mpm">
-            <h2>Per saree billed</h2>
-            <p class="small muted" style="margin-top:0">The month's money ÷ {t.sarees} sarees billed.</p>
-            <div class="pl"><span>Billed a saree</span><b>{per(bt.billed)}</b></div>
+            <h2>Per saree</h2>
+            <p class="small muted" style="margin-top:0">The month's money ÷ {t.sarees} sarees on challans.</p>
+            <div class="pl"><span>Sales a saree</span><b>{per(bt.billed)}</b></div>
             <div class="pl"><span>Cost a saree</span><b>{per(r.totals.cost)}</b></div>
             <div class="pl ptotal">
               <span>{bt.result < 0 ? 'Loss a saree' : 'Profit a saree'}</span>
@@ -484,7 +485,7 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
         )}
 
         <div class="card ledger-card mdays">
-          {bl.bills.length ? (
+          {bl.bills.length || bl.notBilled.length ? (
             <>
               <table class="ptable btable">
                 <thead>
@@ -497,16 +498,13 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
                   </tr>
                 </thead>
                 <tbody>
-                  {bl.bills
-                    .slice()
-                    .reverse()
-                    .map((x) => (
+                  {[...bl.notBilled, ...bl.bills.slice().reverse()].map((x) => (
                       <tr key={x.id}>
                         <td>{x.date ? shortDate(x.date) : ''}</td>
-                        <td>{x.no}{x.part ? ' *' : ''}</td>
+                        <td>{x.billed ? x.no + (x.part ? ' *' : '') : <span class="muted">Not billed</span>}</td>
                         <td class="bparty">{x.party}</td>
                         <td>{x.sarees}</td>
-                        <td>{x.missing || !x.challans ? '⚠ ' : ''}{rs(x.base)}</td>
+                        <td>{x.missing ? '⚠ ' : ''}{rs(x.base)}</td>
                       </tr>
                     ))}
                 </tbody>
@@ -518,10 +516,10 @@ export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, picke
                   </tr>
                 </tfoot>
               </table>
-              <p class="small muted" style="margin:8px 4px 0">Newest first. Only this month's challans count, before GST (GST {rs(t.gst)}).{bl.bills.some((x) => x.part) ? ' * The bill also holds challans of another month; only this month\'s part is here.' : ''}</p>
+              <p class="small muted" style="margin:8px 4px 0">Every challan of {monthLabel(month)}, billed or not, at the party prices, before GST (GST {rs(t.gst)}). Bills newest first.{bl.bills.some((x) => x.part) ? ' * The bill also holds challans of another month; only this month\'s part is here.' : ''}</p>
             </>
           ) : (
-            <p class="muted" style="margin:4px">No challans of {monthLabel(month)} on a bill{month === thisMonth ? ' yet' : ''}.</p>
+            <p class="muted" style="margin:4px">No challans in {monthLabel(month)}{month === thisMonth ? ' yet' : ''}.</p>
           )}
         </div>
       </div>

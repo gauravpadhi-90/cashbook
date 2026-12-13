@@ -193,44 +193,53 @@ export function invoiceMark(invoice, challans, prices) {
 
 // ---- The P&L by bills (P&L app › P&L by month › Bills) ----
 
-// What was billed for the work of `from` to `to`: every challan dated in those days that is on a bill,
-// by its bill (a bill made later, or one that also holds challans of another month, counts only
-// its challans of these days). Each bill: its challans' sarees and amounts (before GST, GST,
-// total, in paise), how many have no quality or price, and part (it also holds challans of other
-// days). byDate: the amount billed by challan date (before GST). GST isn't income, so the P&L counts
-// the amount before GST.
+// What this month's work bills for: every challan dated from `from` to `to`, billed or not, at the
+// party prices, whenever its bill was made (last month's challans on a bill made this month stay in
+// last month). Rows: one for each bill (only its challans of these days; part when it also holds
+// challans of other days) and, for challans not on a bill yet, one for each party (no: ''). Each
+// row: sarees, amounts (before GST, GST, total, in paise), how many challans have no quality or price.
+// byDate: the amount by challan date, before GST. GST isn't income, so the P&L counts before GST.
 export function billsFor(invoices, challans, prices, from, to) {
   const invById = {};
   for (const i of invoices || []) if (i) invById[i.id] = i;
   const groups = new Map();
   const all = new Map();
   for (const c of challans || []) {
-    if (!(c && c.invoice && c.invoice.id)) continue;
-    all.set(c.invoice.id, (all.get(c.invoice.id) || 0) + 1);
+    if (!c) continue;
+    const billed = !!(c.invoice && c.invoice.id);
+    if (billed) all.set(c.invoice.id, (all.get(c.invoice.id) || 0) + 1);
     if (!(c.date >= from && c.date <= to)) continue;
-    const list = groups.get(c.invoice.id) || [];
+    const key = billed ? 'b:' + c.invoice.id : 'p:' + partyKey(c.party);
+    const list = groups.get(key) || [];
     list.push(c);
-    groups.set(c.invoice.id, list);
+    groups.set(key, list);
   }
   const byDate = {};
-  const bills = [...groups.entries()]
-    .map(([id, cs]) => {
-      const inv = invById[id] || { id, ...cs[0].invoice, party: cs[0].party };
-      const s = invoiceSums(cs, prices);
-      for (const c of cs) {
-        const p = challanPaise(c, prices);
-        if (p) byDate[c.date] = (byDate[c.date] || 0) + p;
-      }
-      return { id, no: inv.no, date: inv.date, party: inv.party || cs[0].party, challans: cs.length, part: all.get(id) > cs.length, sarees: s.sarees, base: s.base, gst: s.gst, total: s.total, missing: s.missing.length };
-    })
+  const rows = [...groups.entries()].map(([key, cs]) => {
+    const s = invoiceSums(cs, prices);
+    for (const c of cs) {
+      const p = challanPaise(c, prices);
+      if (p) byDate[c.date] = (byDate[c.date] || 0) + p;
+    }
+    const sums = { challans: cs.length, sarees: s.sarees, base: s.base, gst: s.gst, total: s.total, missing: s.missing.length };
+    if (key.startsWith('p:')) return { id: key, no: '', date: '', party: cleanParty(cs[0].party), billed: false, part: false, ...sums };
+    const id = key.slice(2);
+    const inv = invById[id] || { ...cs[0].invoice, party: cs[0].party };
+    return { id, no: inv.no, date: inv.date, party: inv.party || cs[0].party, billed: true, part: all.get(id) > cs.length, ...sums };
+  });
+  const bills = rows
+    .filter((r) => r.billed)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.no).localeCompare(String(b.no), 'en', { numeric: true })));
-  const totals = { count: bills.length, sarees: 0, base: 0, gst: 0, total: 0, missing: 0, empty: 0 };
-  for (const b of bills) {
-    totals.sarees += b.sarees;
-    totals.base += b.base;
-    totals.gst += b.gst;
-    totals.total += b.total;
-    totals.missing += b.missing;
+  const notBilled = rows.filter((r) => !r.billed).sort((a, b) => a.party.localeCompare(b.party, 'en', { sensitivity: 'base' }));
+  const totals = { count: bills.length, challans: 0, sarees: 0, base: 0, gst: 0, total: 0, missing: 0, notBilled: 0 };
+  for (const r of rows) {
+    totals.challans += r.challans;
+    totals.sarees += r.sarees;
+    totals.base += r.base;
+    totals.gst += r.gst;
+    totals.total += r.total;
+    totals.missing += r.missing;
+    if (!r.billed) totals.notBilled += r.base;
   }
-  return { bills, byDate, totals };
+  return { bills, notBilled, byDate, totals };
 }

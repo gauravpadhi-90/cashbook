@@ -1,5 +1,5 @@
 // Keeps the app opening when the phone has no signal. Data itself is cached by Firebase.
-const CACHE = 'cashbook-shell-v1';
+const CACHE = 'cashbook-shell-v2';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -14,9 +14,12 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  // Network first (so updates arrive), the saved copy when offline.
+  // Network first (so updates arrive), the saved copy when offline. A page (also one inside the web
+  // app) is always asked from the website again, never taken from the browser's own short-term
+  // copy, so a reload brings the newest version at once.
+  const page = req.mode === 'navigate';
   e.respondWith(
-    fetch(req)
+    (page ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req))
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(req, copy));
