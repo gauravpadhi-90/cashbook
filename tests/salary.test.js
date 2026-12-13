@@ -5,7 +5,7 @@ import {
   lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
   cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
-  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals, officeGroups,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, officeGroups,
  payRows, beamPayRows } from '../src/lib/salary.js';
 import { after } from 'node:test';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -450,6 +450,16 @@ test('office views: every card put together by machine, group and day', () => {
   assert.deepEqual(gg.rows[0], { date: '2026-12-01', per: { M1: 45, M2: 20 }, total: 65 });
   assert.deepEqual(gg.totals, { M1: 63, M2: 35 });
   assert.equal(gg.grand, 98);
+
+  // Every group side by side: a machine in two groups counts once in the day's total
+  const two = [{ name: 'A', machines: ['M1', 'M2'] }, { name: 'B', machines: ['M2', 'M3'] }, { name: '' }];
+  const ag = groupsGrid(od, two, '2026-12-01', '2026-12-15', '2026-12-03');
+  assert.deepEqual(ag.cols, ['A', 'B']);
+  assert.deepEqual(ag.rows[0], { date: '2026-12-01', per: { A: 65, B: 20 }, total: 65 });
+  assert.deepEqual(ag.rows[2], { date: '2026-12-03', per: {}, total: 0 });
+  assert.deepEqual(ag.totals, { A: 98, B: 35 });
+  assert.equal(ag.grand, 98);
+  assert.equal(groupsGrid(od, [], '2026-12-01', '2026-12-15', '2026-12-03').grand, 0);
 
   const month = officeRange('2026-12');
   const dt = dailyTotals(od, month.from, month.to, '2026-12-20');

@@ -623,6 +623,25 @@ export function groupGrid(od, machines, from, to, today) {
   return { cols: [...machines], rows, ...addUp(rows) };
 }
 
+// Every machine group side by side: dates down, each group's meters across.
+// The total counts each machine once, even if it sits in two groups.
+export function groupsGrid(od, groups, from, to, today) {
+  const list = (groups || []).filter((g) => g && g.name);
+  const all = [...new Set(list.flatMap((g) => g.machines || []))];
+  const sumOf = (day, m) => r2(Object.values((day || {})[m] || {}).reduce((a, b) => a + b, 0));
+  const rows = datesIn(from, to < today ? to : today).map((date) => {
+    const day = (od || {})[date] || {};
+    const per = {};
+    for (const g of list) {
+      const v = r2((g.machines || []).reduce((a, m) => a + sumOf(day, m), 0));
+      if (v) per[g.name] = v;
+    }
+    return { date, per, total: r2(all.reduce((a, m) => a + sumOf(day, m), 0)) };
+  });
+  const out = addUp(rows);
+  return { cols: list.map((g) => g.name), rows, totals: out.totals, grand: out.grand };
+}
+
 // All machines added up for each day, for the daily chart.
 export function dailyTotals(od, from, to, today) {
   const rows = datesIn(from, to < today ? to : today).map((date) => {

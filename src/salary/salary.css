@@ -127,6 +127,9 @@ table.jgrid { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 table.jgrid th { padding: 8px 6px; background: var(--bg); color: var(--primary); font-size: 13px; font-weight: 800; border-bottom: 2px solid var(--primary); text-align: center; white-space: nowrap; }
 table.jgrid td { padding: 9px 6px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
 table.jgrid .dcol { width: 44px; text-align: left; color: var(--muted); font-weight: 700; }
+/* The date column stays put while a wide table (every machine) scrolls sideways. */
+table.jgrid .dcol { position: sticky; left: 0; z-index: 1; background: var(--card); }
+table.jgrid th.dcol { background: var(--bg); }
 table.jgrid td.rtot { font-weight: 800; }
 table.jgrid tr.today td { background: var(--soft); }
 table.jgrid tr.tot td { background: var(--soft); font-weight: 800; color: var(--ink); border-top: 2px solid var(--ink); border-bottom: 0; }

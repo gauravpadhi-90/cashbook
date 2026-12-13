@@ -3,7 +3,7 @@ import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
 import {
   cardIds, masterId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
-  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, dailyTotals,
+  officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals,
 } from '../lib/salary.js';
 import { todayIST, ddmm, shortDate } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
@@ -524,7 +524,14 @@ function DailyChart({ rows, max, picked, onPick, today }) {
 
 // ---- The office: every card put together ----
 
-const VIEWS = { workers: 'Workers', machines: 'Machines', groups: 'Machine groups', daily: 'Daily total' };
+const VIEWS = {
+  workers: 'Workers',
+  machines: 'Machines',
+  allMachines: 'All machines',
+  groups: 'Machine groups',
+  allGroups: 'All groups',
+  daily: 'Daily total',
+};
 
 function Office({ list, onLock }) {
   const today = todayIST();
@@ -611,6 +618,28 @@ function Office({ list, onLock }) {
           )}
         </div>
       </>
+    );
+  } else if (view === 'allMachines') {
+    const g = groupGrid(od, machines, from, to, today);
+    body = (
+      <div class="card jcard">
+        {machines.length ? (
+          <Grid cols={g.cols} head={(n) => n} rows={g.rows} totals={g.totals} grand={g.grand} today={today} />
+        ) : (
+          <div class="empty">Nothing entered yet.</div>
+        )}
+      </div>
+    );
+  } else if (view === 'allGroups') {
+    const g = groupsGrid(od, groups, from, to, today);
+    body = (
+      <div class="card jcard">
+        {groups.length ? (
+          <Grid cols={g.cols} head={(n) => n} rows={g.rows} totals={g.totals} grand={g.grand} today={today} />
+        ) : (
+          <div class="empty">No machine groups yet. Make them in the salary app: More › Machines and their designs › Machine groups.</div>
+        )}
+      </div>
     );
   } else if (view === 'groups') {
     if (!grp) {
