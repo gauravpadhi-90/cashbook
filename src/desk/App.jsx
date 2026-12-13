@@ -1,17 +1,23 @@
-// Tashi Creation on a big screen (/desk/): a menu on the left with every part of the business, a
-// Home page, wide reports with Print and Excel, and every phone screen opened inside the page.
+// Tashi Creation on a big screen (/desk/), made for a 1920×1080 screen: a folding menu on the left
+// (it shrinks to icons), a top bar with search (Ctrl+K: any page, worker or loom), a control-room
+// Home, wide reports with Print and Excel, side panels for one loom or worker, and every phone
+// screen not rebuilt yet opened inside the page.
 // Same sign-in, same data and the same ticks as the phone apps (P&L › Setup › Logins): a login sees
 // only the parts it may see. The phone screens are the phone apps themselves, shown with ?desk=1
 // (src/app/desk.js), so nothing is built twice and every change there shows here too.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { sal } from '../salary/store.js';
-import { store } from '../store/index.js';
+import { store, backend } from '../store/index.js';
+import { makeBankStore } from '../store/bankActions.js';
 import { Loading, useToday, storedName } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { useAccess } from '../app/useAccess.js';
-import { prettyDay } from '../lib/dates.js';
+import { dayShort } from '../lib/dates.js';
+import { searchEntries } from '../lib/deskHome.js';
 import { openReports } from '../lib/beams.js';
-import { HomeView } from './Home.jsx';
+import { HomeView, hello } from './Home.jsx';
+import { SidePanel } from './Panel.jsx';
+import { SearchBox } from './Search.jsx';
 import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Reports.jsx';
 import { usePnlInput, storedView } from '../pnl/data.js';
 
@@ -19,6 +25,8 @@ const BASE = import.meta.env.BASE_URL;
 const STUCK_MS = 10000;
 // Menu headings the person left open, kept on this computer.
 const OPEN_KEY = 'desk-open-groups';
+// The menu shrunk to icons only, kept on this computer.
+const RAIL_KEY = 'desk-rail';
 function storedOpen() {
   try {
     return JSON.parse(localStorage.getItem(OPEN_KEY)) || {};
@@ -26,6 +34,14 @@ function storedOpen() {
     return {};
   }
 }
+function keep(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (e) {
+    /* private browsing: kept for this visit */
+  }
+}
+const bankStore = makeBankStore(backend);
 const seesCash = (a) => a.can('cash_jacquard') || a.can('cash_viscose');
 const seesBank = (a) => a.master || a.can('bank_jacquard') || a.can('bank_viscose');
 
@@ -114,6 +130,24 @@ function useCol(name, on) {
   return st;
 }
 
+// The business bank accounts' latest statement balances (Home's bank number); never personal.
+function useBank(access) {
+  const [st, setSt] = useState({});
+  const groups = access.ready ? ['jacquard', 'viscose'].filter((g) => access.can('bank_' + g)) : [];
+  useEffect(() => {
+    const offs = groups.map((g) => bankStore.watchGroup(g, (s) => setSt((x) => ({ ...x, [g]: s }))));
+    return () => offs.forEach((f) => f());
+  }, [groups.join()]);
+  return useMemo(() => groups.filter((g) => st[g] && st[g].data && !st[g].error).map((g) => ({ group: g, accounts: st[g].data.accounts || {} })), [st, groups.join()]);
+}
+
+// The party prices (what a challan not billed yet is worth), for a login that makes bills.
+function usePrices(on) {
+  const [st, setSt] = useState({ ready: !on, data: null });
+  useEffect(() => (on ? sal.watchDoc(['billing', 'prices'], setSt) : setSt({ ready: true, data: null })), [on]);
+  return st;
+}
+
 function useBook(unit, on) {
   const [st, setSt] = useState({ ready: !on, settings: null, entries: [], days: {} });
   useEffect(() => (on ? store.watchBook(unit, setSt) : setSt({ ready: true, settings: null, entries: [], days: {} })), [on]);
@@ -171,6 +205,22 @@ function Main({ user }) {
   const today = useToday();
   // The P&L, for Home's money tiles: read only for a login ticked for P&L & loans.
   const pnl = usePnlInput(access.ready && access.can('pnl'), today, storedView());
+  const bank = useBank(access);
+  const prices = usePrices(access.ready && access.can('sal_bill'));
+  // The menu as icons only (more room for the page), and the side panel for a loom or a worker.
+  const [rail, setRail] = useState(() => {
+    try {
+      return localStorage.getItem(RAIL_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  });
+  const flipRail = () =>
+    setRail((r) => {
+      keep(RAIL_KEY, r ? '0' : '1');
+      return !r;
+    });
+  const [panel, setPanel] = useState(null);
   const [current, setCurrent] = useState(() => (typeof location !== 'undefined' && location.hash.slice(1)) || 'home');
   // Phone apps opened so far stay open (hidden), so moving between them is instant and nothing is
   // read twice from the database.
@@ -183,11 +233,7 @@ function Main({ user }) {
   const flipGroup = (g) =>
     setOpenGroups((o) => {
       const next = { ...o, [g]: !o[g] };
-      try {
-        localStorage.setItem(OPEN_KEY, JSON.stringify(next));
-      } catch (e) {
-        /* private browsing: kept for this visit */
-      }
+      keep(OPEN_KEY, JSON.stringify(next));
       return next;
     });
 
@@ -204,6 +250,7 @@ function Main({ user }) {
     if (!it) return;
     setCurrent(id);
     setMenuOpen(false);
+    setPanel(null);
     history.replaceState(null, '', '#' + id);
     if (it.page) {
       const page = pageOf(it, access);
@@ -272,10 +319,14 @@ function Main({ user }) {
   }
 
   const name = sal.mode === 'local' ? 'Trial' : storedName() || user.email || '';
-  const ctx = { access, data, today, go, pnl, can: (id) => items.some((x) => x.id === id) };
+  const first = name.includes('@') ? '' : name.split(' ')[0];
+  const ctx = { access, data, today, go, pnl, bank, prices, openPanel: setPanel, can: (id) => items.some((x) => x.id === id) };
   const shownPage = item.page ? pageOf(item, access) : '';
-  const groupOpen = (g) => !g.group || !!openGroups[g.group] || g.items.some((it) => it.id === item.id);
+  const groupOpen = (g) => rail || !g.group || !!openGroups[g.group] || g.items.some((it) => it.id === item.id);
   const toCheck = openReports(data.beamReports).length;
+  const groupOf = Object.fromEntries(visible.flatMap((g) => g.items.map((it) => [it.id, g.group])));
+  const entries = searchEntries({ items, groups: groupOf, workerList: data.workerList, machineList: data.machineList, seesSheet: ctx.can('sheet') });
+  const pick = (r) => (r.kind === 'page' ? go(r.id) : setPanel({ kind: r.kind, id: r.id }));
 
   let body = null;
   if (item.view === 'home') body = <HomeView ctx={ctx} />;
@@ -285,48 +336,66 @@ function Main({ user }) {
   else if (item.view === 'unbilled') body = <UnbilledReport ctx={ctx} />;
 
   return (
-    <div class={'desk-app' + (menuOpen ? ' menu-open' : '')}>
+    <div class={'desk-app' + (menuOpen ? ' menu-open' : '') + (rail ? ' rail' : '')}>
       <aside class="side">
         <div class="brand">
           <img src={BASE + 'icon-192.png'} alt="" />
-          <div>
+          <div class="brand-txt">
             <b>Tashi Creation</b>
-            <small>{prettyDay(today)}</small>
+            <small>Office</small>
           </div>
         </div>
         <nav>
           {visible.map((g) => (
             <div class="sgroup" key={g.group || 'main'}>
-              {g.group && (
+              {g.group && !rail && (
                 <button class={'sglabel' + (g.items.some((it) => it.id === item.id) ? ' here' : '')} onClick={() => flipGroup(g.group)} aria-expanded={groupOpen(g) ? 'true' : 'false'}>
                   <span class="grow">{g.group}</span>
                   <span class="scaret">{groupOpen(g) ? '▾' : '▸'}</span>
                 </button>
               )}
-              {groupOpen(g) && g.items.map((it) => (
-                <button key={it.id} class={'sitem' + (it.id === item.id ? ' on' : '')} onClick={() => go(it.id)}>
-                  <span class="sic">{it.icon}</span>
-                  <span class="grow">{it.label}</span>
-                  {it.id === 'beams' && toCheck > 0 && <span class="sbadge">{toCheck}</span>}
-                </button>
-              ))}
+              {g.group && rail && <hr class="srule" />}
+              {groupOpen(g) &&
+                g.items.map((it) => (
+                  <button key={it.id} class={'sitem' + (it.id === item.id ? ' on' : '')} onClick={() => go(it.id)} title={rail ? it.label : undefined}>
+                    <span class="sic">{it.icon}</span>
+                    <span class="slabel grow">{it.label}</span>
+                    {it.id === 'beams' && toCheck > 0 && <span class="sbadge">{toCheck}</span>}
+                  </button>
+                ))}
             </div>
           ))}
         </nav>
-        <div class="sfoot">
-          <span class="small">{name}</span>
-          <button class="linkbtn" onClick={() => sal.signOut()}>Sign out</button>
-        </div>
+        <button class="sfold" onClick={flipRail} title={rail ? 'Show the menu' : 'Shrink the menu to icons'}>
+          <span class="sic">{rail ? '»' : '«'}</span>
+          <span class="slabel">Shrink menu</span>
+        </button>
       </aside>
       <div class="scrimside" onClick={() => setMenuOpen(false)} />
       <main class="deskmain">
-        <div class="deskbar">
+        <header class="topbar">
           <button class="menubtn" onClick={() => setMenuOpen(true)} aria-label="Menu">☰</button>
-          <h1>
-            <span class="sic">{item.icon}</span> {item.label}
-          </h1>
-        </div>
-        {body && <div class="deskpage">{body}</div>}
+          <div class="tb-title">
+            {item.view === 'home' ? (
+              <h1>{hello() + (first ? ', ' + first : '')}</h1>
+            ) : (
+              <h1>
+                {groupOf[item.id] && <span class="crumb">{groupOf[item.id]} ›</span>}
+                <span class="sic">{item.icon}</span> {item.label}
+              </h1>
+            )}
+          </div>
+          <SearchBox entries={entries} onPick={pick} />
+          <div class="tb-right">
+            <span class="tb-date">📅 {dayShort(today)}</span>
+            <span class="tb-user" title={user.email || ''}>
+              <span class="avatar">{(first || name || '?').slice(0, 1).toUpperCase()}</span>
+              <span class="tb-name">{name}</span>
+            </span>
+            <button class="tb-out" onClick={() => sal.signOut()}>Sign out</button>
+          </div>
+        </header>
+        {body && <div class={'deskpage' + (item.view === 'home' ? ' home' : '')}>{body}</div>}
         {stuck && (
           <div class="deskstuck">
             <div class="card">
@@ -348,6 +417,7 @@ function Main({ user }) {
           />
         ))}
       </main>
+      {panel && <SidePanel key={panel.kind + panel.id} panel={panel} ctx={ctx} onClose={() => setPanel(null)} />}
     </div>
   );
 }
