@@ -27,7 +27,8 @@ function niceStep(range) {
 // Each day's profit or loss as a bar from the zero line. Tap a bar to read it; the table below
 // has every number.
 // In the web app the chart is a short strip across the screen (wide), so the rest fits beside it.
-function PnlChart({ rows, picked, onPick, today, wide }) {
+// The x axis always runs from day 1 to the month's last day; days still to come stay empty.
+function PnlChart({ rows, month, picked, onPick, today, wide }) {
   const W = wide ? 900 : 340;
   const H = wide ? 130 : 170;
   const left = 46;
@@ -45,11 +46,14 @@ function PnlChart({ rows, picked, onPick, today, wide }) {
   const y = (v) => top + ((yMax - v) / (yMax - yMin || 1)) * plotH;
   const ticks = [];
   for (let t = yMin; t <= yMax + 1e-9; t += step) ticks.push(t);
-  const band = plotW / Math.max(1, rows.length);
+  const slots = Number(lastDayOfMonth(month).slice(8)) || 31;
+  const band = plotW / slots;
   const barW = Math.max(3, Math.min(24, band - 2));
-  const many = rows.length > 16;
   const dayNo = (d) => Number(d.slice(8));
-  const showDay = (i, d) => !many || d === 1 || d % 5 === 0 || i === rows.length - 1;
+  const slotX = (d) => left + (dayNo(d) - 1) * band;
+  const todayNo = monthKey(today) === month ? dayNo(today) : 0;
+  const showDay = (n) => n === 1 || n % 5 === 0 || n === slots || n === todayNo;
+  const axisDays = Array.from({ length: slots }, (_, i) => i + 1).filter(showDay);
   const best = rows.reduce((a, r) => (r.result > 0 && (!a || r.result > a.result) ? r : a), null);
   const worst = rows.reduce((a, r) => (r.result < 0 && (!a || r.result < a.result) ? r : a), null);
   const tick = (v) => (v === 0 ? '0' : short(v * 100).replace('₹', ''));
@@ -64,8 +68,7 @@ function PnlChart({ rows, picked, onPick, today, wide }) {
     return `M${x},${y0}V${y1 - r}Q${x},${y1} ${x + r},${y1}H${x + barW - r}Q${x + barW},${y1} ${x + barW},${y1 - r}V${y0}Z`;
   };
   const label = (r) => {
-    const i = rows.indexOf(r);
-    const x = left + i * band + band / 2;
+    const x = slotX(r.date) + band / 2;
     const v = r.result / 100;
     const yy = v >= 0 ? y(v) - 5 : y(v) + 13;
     return <text x={Math.min(W - right - 14, Math.max(left + 14, x))} y={yy} class="pval" text-anchor="middle">{short(r.result)}</text>;
@@ -83,22 +86,17 @@ function PnlChart({ rows, picked, onPick, today, wide }) {
           <text x={left - 6} y={y(t) + 4} class="ptick" text-anchor="end">{tick(t)}</text>
         </g>
       ))}
-      {rows.map((r, i) => {
-        const x = left + i * band + (band - barW) / 2;
-        const d = bar(x, r.result / 100);
-        return (
-          <g key={r.date}>
-            {d && <path d={d} fill={r.result < 0 ? LOSS : PROFIT} opacity={picked && picked !== r.date ? 0.45 : 1} />}
-            {showDay(i, dayNo(r.date)) && (
-              <text x={x + barW / 2} y={H - 6} class={'ptick' + (r.date === today ? ' ptoday' : '')} text-anchor="middle">{dayNo(r.date)}</text>
-            )}
-          </g>
-        );
+      {rows.map((r) => {
+        const d = bar(slotX(r.date) + (band - barW) / 2, r.result / 100);
+        return d && <path key={r.date} d={d} fill={r.result < 0 ? LOSS : PROFIT} opacity={picked && picked !== r.date ? 0.45 : 1} />;
       })}
+      {axisDays.map((n) => (
+        <text key={'d' + n} x={left + (n - 0.5) * band} y={H - 6} class={'ptick' + (n === todayNo ? ' ptoday' : '')} text-anchor="middle">{n}</text>
+      ))}
       {best && label(best)}
       {worst && label(worst)}
-      {rows.map((r, i) => (
-        <rect key={'hit' + r.date} class="phit" x={left + i * band} y={top} width={band} height={plotH + bottom} onClick={() => onPick(r.date)}>
+      {rows.map((r) => (
+        <rect key={'hit' + r.date} class="phit" x={slotX(r.date)} y={top} width={band} height={plotH + bottom} onClick={() => onPick(r.date)}>
           <title>{shortDate(r.date) + ': ' + plWord(r.result).toLowerCase() + ' ' + rs(Math.abs(r.result))}</title>
         </rect>
       ))}
@@ -257,7 +255,7 @@ export function MonthView({ ctx }) {
                 <span class="grow muted">Each day's profit or loss. Tap a bar.</span>
               )}
             </div>
-            <PnlChart rows={r.days} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} />
+            <PnlChart rows={r.days} month={monthKey(r.from)} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} />
             <div class="pkey">
               <span><i style={{ background: PROFIT }} />Profit</span>
               <span><i style={{ background: LOSS }} />Loss</span>
