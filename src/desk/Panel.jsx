@@ -1,6 +1,7 @@
 // The web app's side panel: opens over the right of the screen for one loom or one worker (from a
 // loom on Home, or from the search), with its last 14 days, so a question gets answered without
-// leaving the page. Meters only, never money.
+// leaving the page. Meters only, never money. The sales pages open their own panels here too
+// (a challan, a bill, a party, a month): those bring a title and what to draw.
 import { useEffect, useMemo } from 'preact/hooks';
 import { addDays, dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
 import { fmtInt } from '../lib/beams.js';
@@ -132,8 +133,9 @@ export function SidePanel({ panel, ctx, onClose }) {
     return () => removeEventListener('keydown', key);
   }, []);
   const { data } = ctx;
-  const title =
-    panel.kind === 'loom'
+  const title = panel.title
+    ? panel.title
+    : panel.kind === 'loom'
       ? '🧵 ' + ((data.machineList.find((m) => m.id === panel.id) || {}).name || 'Loom')
       : '👤 ' + ((data.workerList.find((w) => w.id === panel.id) || {}).name || 'Worker');
   return (
@@ -144,7 +146,7 @@ export function SidePanel({ panel, ctx, onClose }) {
           <h2>{title}</h2>
           <button class="sp-x" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <div class="sp-body">{panel.kind === 'loom' ? <LoomPanel id={panel.id} ctx={ctx} /> : <WorkerPanel id={panel.id} ctx={ctx} />}</div>
+        <div class="sp-body">{panel.render ? panel.render(ctx) : panel.kind === 'loom' ? <LoomPanel id={panel.id} ctx={ctx} /> : <WorkerPanel id={panel.id} ctx={ctx} />}</div>
       </aside>
     </>
   );

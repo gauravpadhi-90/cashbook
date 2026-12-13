@@ -133,11 +133,29 @@ export function searchList(entries, query, limit = 8) {
 
 // The entries search looks through: the menu's pages, then workers and looms when this login sees
 // the daily sheet.
-export function searchEntries({ items, groups = {}, workerList, machineList, seesSheet }) {
+// sales (optional): { challans, invoices, bills } — challans by number (and party), bills by number
+// and each party, for a login that sees the sales pages (bills and parties need the Invoices tick).
+export function searchEntries({ items, groups = {}, workerList, machineList, seesSheet, sales }) {
   const out = items.map((it) => ({ kind: 'page', id: it.id, label: it.label, sub: groups[it.id] || '', icon: it.icon }));
   if (seesSheet) {
     for (const w of sortByName((workerList || []).filter((x) => x.active !== false))) out.push({ kind: 'worker', id: w.id, label: w.name || 'Worker', sub: 'Worker', icon: '👤' });
     for (const m of sortByName((machineList || []).filter((x) => x.active !== false))) out.push({ kind: 'loom', id: m.id, label: m.name, sub: 'Loom', icon: '🧵' });
+  }
+  if (sales) {
+    const parties = new Map();
+    for (const c of sales.challans || []) {
+      if (!c || c.deleted) continue;
+      out.push({ kind: 'challan', id: c.id, label: 'Challan ' + (c.no || ''), name: c.no || '', sub: (c.party || '') + ' · ' + (c.date || ''), icon: '🚚' });
+      if (sales.bills && c.party) parties.set(String(c.party).trim().toLowerCase(), String(c.party).trim());
+    }
+    if (sales.bills) {
+      for (const i of sales.invoices || []) {
+        if (!i) continue;
+        out.push({ kind: 'bill', id: i.id, label: 'Bill ' + (i.no || ''), name: i.no || '', sub: (i.party || '') + ' · ' + (i.date || ''), icon: '🧾' });
+        if (i.party) parties.set(String(i.party).trim().toLowerCase(), String(i.party).trim());
+      }
+      for (const [k, name] of [...parties].sort((a, b) => a[0].localeCompare(b[0]))) out.push({ kind: 'party', id: k, label: name, name, sub: 'Party', icon: '🤝' });
+    }
   }
   return out;
 }

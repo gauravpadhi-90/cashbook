@@ -1,7 +1,8 @@
 // Tashi Creation on a big screen (/desk/), made for a 1920×1080 screen: a folding menu on the left
-// (it shrinks to icons), a top bar with search (Ctrl+K: any page, worker or loom), a control-room
-// Home, wide reports with Print and Excel, side panels for one loom or worker, and every phone
-// screen not rebuilt yet opened inside the page.
+// (it shrinks to icons), a top bar with search (Ctrl+K: any page, worker, loom, challan, bill or
+// party), a control-room Home, wide sales pages and reports with filters, Print and Excel, side
+// panels for one loom, worker, challan, bill, party or month, and every phone screen not rebuilt
+// yet opened inside the page.
 // Same sign-in, same data and the same ticks as the phone apps (P&L › Setup › Logins): a login sees
 // only the parts it may see. The phone screens are the phone apps themselves, shown with ?desk=1
 // (src/app/desk.js), so nothing is built twice and every change there shows here too.
@@ -19,6 +20,7 @@ import { HomeView, hello } from './Home.jsx';
 import { SidePanel } from './Panel.jsx';
 import { SearchBox } from './Search.jsx';
 import { WeekReport, WorkersReport, BeamsReport, UnbilledReport } from './Reports.jsx';
+import { ChallanList, BillsPage, PartiesPage, PnlYear, salesPanel } from './Sales.jsx';
 import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -56,7 +58,16 @@ export const MENU = [
       { id: 'sheet', icon: '📒', label: 'Daily sheet', page: 'production', tab: 'sheet', need: (a) => a.can('sal_sheet') },
       { id: 'meter', icon: '⚡', label: 'Meter reading', page: 'production', tab: 'meter', need: (a) => a.can('sal_sheet') },
       { id: 'beams', icon: '🧵', label: 'Beams', page: 'production', tab: 'beams', need: (a) => a.can('sal_beam') },
-      { id: 'challan', icon: '🚚', label: 'Challans', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
+      { id: 'challan', icon: '🚚', label: 'Challan entry', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
+    ],
+  },
+  {
+    group: 'Sales',
+    items: [
+      { id: 'clist', icon: '📋', label: 'Challan list', view: 'clist', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
+      { id: 'bills', icon: '🧾', label: 'Bills', view: 'bills', need: (a) => a.can('sal_bill') },
+      { id: 'parties', icon: '🤝', label: 'Parties', view: 'parties', need: (a) => a.can('sal_bill') },
+      { id: 'r-unbilled', icon: '⏳', label: 'Challans not billed', view: 'unbilled', need: (a) => a.can('sal_bill') },
     ],
   },
   {
@@ -66,7 +77,6 @@ export const MENU = [
       { id: 'r-week', icon: '📈', label: 'Weekly production', view: 'week', need: (a) => a.can('sal_sheet') },
       { id: 'r-workers', icon: '🏅', label: 'Worker scorecard', view: 'workers', need: (a) => a.can('sal_sheet') },
       { id: 'r-beams', icon: '⏳', label: 'Beam beran soon', view: 'beamsoon', need: (a) => a.can('sal_beam') },
-      { id: 'r-unbilled', icon: '🧾', label: 'Challans not billed', view: 'unbilled', need: (a) => a.can('sal_bill') },
     ],
   },
   {
@@ -89,6 +99,7 @@ export const MENU = [
   {
     group: 'Business',
     items: [
+      { id: 'pyear', icon: '📈', label: 'P&L month by month', view: 'pyear', need: (a) => a.can('pnl') },
       { id: 'pmonth', icon: '📊', label: 'P&L by month', page: 'pnl', tab: 'month', need: (a) => a.can('pnl') },
       { id: 'loans', icon: '🏦', label: 'Loans', page: 'pnl', tab: 'loans', need: (a) => a.can('pnl') },
       { id: 'links', icon: '🔗', label: 'Links', page: 'pnl', tab: 'links', need: (a) => a.can('pnl') },
@@ -170,6 +181,7 @@ function useDeskData(access) {
   const beamQualities = useCol('beamQualities', on);
   const beamReports = useCol('beamReports', on && seesBeams);
   const challans = useCol('challans', on && seesChallans);
+  const invoices = useCol('invoices', on && billing);
   const designs = useCol('designs', on && seesPay);
   const [config, setConfig] = useState({ ready: !on, data: null });
   useEffect(() => (on ? sal.watchDoc([], setConfig) : undefined), [on]);
@@ -182,7 +194,7 @@ function useDeskData(access) {
     const designNames = seesPay
       ? Object.fromEntries(designs.items.map((d) => [d.id, { name: d.name }]))
       : (config.data && config.data.designNames) || {};
-    const cols = [workers, machines, days, beams, beamQualities, beamReports, challans, designs];
+    const cols = [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs];
     return {
       ready: cols.every((c) => c.ready) && config.ready,
       error: cols.concat([config]).map((c) => c.error).find(Boolean) || '',
@@ -193,10 +205,11 @@ function useDeskData(access) {
       beamQualities: byId(beamQualities.items),
       beamReports: beamReports.items,
       challans: challans.items,
+      invoices: invoices.items,
       designNames,
       cash: { jacquard: cashJ, viscose: cashV },
     };
-  }, [workers, machines, days, beams, beamQualities, beamReports, challans, designs, config, cashJ, cashV, seesPay]);
+  }, [workers, machines, days, beams, beamQualities, beamReports, challans, invoices, designs, config, cashJ, cashV, seesPay]);
 }
 
 function Main({ user }) {
@@ -325,8 +338,13 @@ function Main({ user }) {
   const groupOpen = (g) => rail || !g.group || !!openGroups[g.group] || g.items.some((it) => it.id === item.id);
   const toCheck = openReports(data.beamReports).length;
   const groupOf = Object.fromEntries(visible.flatMap((g) => g.items.map((it) => [it.id, g.group])));
-  const entries = searchEntries({ items, groups: groupOf, workerList: data.workerList, machineList: data.machineList, seesSheet: ctx.can('sheet') });
-  const pick = (r) => (r.kind === 'page' ? go(r.id) : setPanel({ kind: r.kind, id: r.id }));
+  const sales = ctx.can('clist') ? { challans: data.challans, invoices: data.invoices, bills: ctx.can('bills') } : null;
+  const entries = searchEntries({ items, groups: groupOf, workerList: data.workerList, machineList: data.machineList, seesSheet: ctx.can('sheet'), sales });
+  const pick = (r) => {
+    if (r.kind === 'page') go(r.id);
+    else if (r.kind === 'loom' || r.kind === 'worker') setPanel({ kind: r.kind, id: r.id });
+    else setPanel(salesPanel(r.kind, r.id, r.kind === 'party' ? r.label : r.name));
+  };
 
   let body = null;
   if (item.view === 'home') body = <HomeView ctx={ctx} />;
@@ -334,6 +352,10 @@ function Main({ user }) {
   else if (item.view === 'workers') body = <WorkersReport ctx={ctx} />;
   else if (item.view === 'beamsoon') body = <BeamsReport ctx={ctx} />;
   else if (item.view === 'unbilled') body = <UnbilledReport ctx={ctx} />;
+  else if (item.view === 'clist') body = <ChallanList ctx={ctx} />;
+  else if (item.view === 'bills') body = <BillsPage ctx={ctx} />;
+  else if (item.view === 'parties') body = <PartiesPage ctx={ctx} />;
+  else if (item.view === 'pyear') body = <PnlYear ctx={ctx} />;
 
   return (
     <div class={'desk-app' + (menuOpen ? ' menu-open' : '') + (rail ? ' rail' : '')}>

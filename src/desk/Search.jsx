@@ -54,7 +54,7 @@ export function SearchBox({ entries, onPick }) {
       <input
         ref={input}
         value={q}
-        placeholder="Search a page, worker or loom"
+        placeholder="Search a page, worker, loom, challan or party"
         aria-label="Search"
         onInput={(e) => {
           setQ(e.currentTarget.value);

@@ -259,6 +259,56 @@ table.dtable td.zero { color: var(--muted); }
 .hbar i { display: block; height: 100%; background: var(--primary); border-radius: 5px; }
 .printonly { display: none; }
 
+/* ---- Wide sales pages (Challan list, Bills, Parties, P&L month by month) ---- */
+.pagebar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.pagebar .btn.small { margin: 0; }
+.ppick { display: flex; align-items: center; gap: 4px; }
+.ppick select, .fpick, .ffind { height: 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 0 10px; font: inherit; font-size: 14px; color: var(--ink); }
+.ppick select { font-weight: 700; min-width: 150px; }
+.fpick { max-width: 240px; }
+.ffind { width: 260px; }
+.ffind:focus, .fpick:focus, .ppick select:focus { outline: 2px solid var(--primary); outline-offset: 0; background: #fff; }
+.pagebar .seg { background: var(--bg); }
+.chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.chip { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 12px; padding: 8px 12px; min-width: 0; }
+.chip small { display: block; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.good { border-top-color: var(--good); }
+.chip.warn { border-top-color: var(--warn); }
+.chip.bad { border-top-color: var(--bad); }
+.chip.bad b { color: var(--bad); }
+.wtable { max-height: calc(100vh - 330px); min-height: 200px; overflow: auto; margin: -4px -6px; }
+table.dtable th.sortable { cursor: pointer; user-select: none; }
+table.dtable th.sortable:hover { color: var(--ink); }
+table.dtable th.sorted { background: var(--soft); }
+.sarrow { font-size: 10px; }
+table.dtable tr.click { cursor: pointer; }
+table.dtable tr.late td { background: #fff6f7; }
+table.dtable tfoot td { position: sticky; bottom: 0; background: #fff; }
+table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; white-space: normal; }
+.tag { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 800; white-space: nowrap; background: var(--soft); color: var(--primary); }
+.tag.ok { background: #dff3e6; color: var(--good); }
+.tag.warn { background: #fff0d1; color: #9a6200; }
+.tag.bad { background: #fde8ea; color: var(--bad); }
+.tag.muted { background: #eee; color: var(--muted); }
+.qcell { display: inline-block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.sgrid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.sgrid .wtable { max-height: calc(100vh - 360px); }
+.hrow { display: grid; grid-template-columns: minmax(0, 130px) minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; }
+.hr-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-bar { height: 12px; background: var(--soft); border-radius: 6px; overflow: hidden; }
+.hr-bar i { display: block; height: 100%; background: var(--primary); border-radius: 6px; }
+.hr-v { font-variant-numeric: tabular-nums; }
+.pyc { display: flex; align-items: stretch; gap: 6px; height: 220px; padding-top: 6px; overflow-x: auto; }
+.pyc-col { flex: 1 0 44px; display: grid; grid-template-rows: 1fr 1fr auto auto; text-align: center; font-size: 11px; color: var(--muted); }
+.pyc-up { display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--ink); }
+.pyc-down { display: flex; align-items: flex-start; justify-content: center; }
+.pyc i { display: block; width: 70%; max-width: 40px; min-height: 2px; }
+.pyc i.pos { background: var(--good); border-radius: 5px 5px 0 0; }
+.pyc i.neg { background: var(--bad); border-radius: 0 0 5px 5px; }
+.pyc-col.part i { opacity: .5; }
+.pyc-v { color: var(--ink); font-weight: 700; }
+
 /* A smaller screen: the control room stacks; a narrow window (a tablet held upright) gets the menu
    from the ☰ button. */
 @media (max-width: 1500px) {
@@ -283,6 +333,8 @@ table.dtable td.zero { color: var(--muted); }
   .cr { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'k' 'l' 'a' 'm' 'w'; }
   .lboard { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dgrid { grid-template-columns: 1fr; }
+  .sgrid { grid-template-columns: 1fr; }
+  .ffind { width: 100%; }
   .pkeys { display: none; }
 }
 
@@ -297,4 +349,8 @@ table.dtable td.zero { color: var(--muted); }
   .dgrid { display: block; }
   .dgrid > .card { margin-bottom: 12px; }
   table.dtable th { position: static; }
+  .wtable { max-height: none; overflow: visible; margin: 0; }
+  table.dtable tfoot td { position: static; }
+  .chip { break-inside: avoid; }
+  .sgrid { display: block; }
 }

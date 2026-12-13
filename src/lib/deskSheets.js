@@ -1,4 +1,4 @@
-// Excel sheets for the web app's reports (meters and counts only, no money).
+// Excel sheets for the web app's reports and its sales pages (money in rupees, from paise).
 import { dayShort, shortDate } from './dates.js';
 import { STOP_WORDS } from './today.js';
 
@@ -73,4 +73,42 @@ export function unbilledSheets(u, title) {
       rows: [[B('Party'), B('Challans'), B('Sarees'), B('Oldest'), B('Days waiting')], ...u.parties.map((p) => [p.party, p.challans, p.sarees, shortDate(p.oldest), p.waited])],
     },
   ];
+}
+
+// ---- Sales pages (money columns in rupees) ----
+const R = (p) => (p == null ? '' : p / 100);
+
+export function challanSheets(rows, title, money) {
+  const head = ['Date', 'Challan', 'Party', 'Sarees', 'Qualities', ...(money ? ['Amount'] : []), 'Bill no.', 'Bill date', 'Days waiting'].map(B);
+  const body = rows.map((r) => [shortDate(r.date), r.no, r.party, r.sarees, r.qualities, ...(money ? [r.missing ? 'No price' : R(r.amount)] : []), r.billNo, r.billDate ? shortDate(r.billDate) : '', r.billed ? '' : r.waited]);
+  const sarees = rows.reduce((s, r) => s + r.sarees, 0);
+  const amount = rows.reduce((s, r) => s + (r.amount || 0), 0);
+  const total = [B('Total'), B(rows.length + ' challans'), '', B(sarees), '', ...(money ? [B(R(amount))] : []), '', '', ''];
+  return [{ name: 'Challans', widths: [11, 10, 26, 9, 40, ...(money ? [14] : []), 12, 11, 12], money: money ? [5] : [], rows: [[B(title)], [], head, ...body, total] }];
+}
+
+export function billSheets(rows, title) {
+  const head = ['Date', 'Bill no.', 'Party', 'Challans', 'Sarees', 'Before GST', 'GST', 'Total', 'Vyapar total', 'Check'].map(B);
+  const word = { match: 'Matches', differs: 'Differs', 'no-price': 'Price missing', '': 'Not typed' };
+  const body = rows.map((r) => [shortDate(r.date), r.no, r.party, r.challanNos, r.sarees, R(r.base), R(r.gst), R(r.total), r.vyapar == null ? '' : r.vyapar, word[r.check] + (r.check === 'differs' ? ' by ' + Math.round(r.diff / 100) : '')]);
+  const t = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+  const total = [B('Total'), B(rows.length + ' bills'), '', '', B(t('sarees')), B(R(t('base'))), B(R(t('gst'))), B(R(t('total'))), '', ''];
+  return [{ name: 'Bills', widths: [11, 11, 26, 22, 9, 14, 12, 14, 14, 16], money: [5, 6, 7, 8], rows: [[B(title)], [], head, ...body, total] }];
+}
+
+export function partySheets(rows, title, money) {
+  const head = ['Party', 'Challans', 'Sarees', ...(money ? ['Worth', 'Billed', 'Not billed'] : []), 'Waiting now', 'Oldest waiting (days)', 'Bills', 'Last bill'].map(B);
+  const body = rows.map((r) => [r.party, r.challans, r.sarees, ...(money ? [R(r.amount), R(r.billedAmount), R(r.notBilledAmount)] : []), r.waiting, r.oldest == null ? '' : r.oldest, r.bills, r.lastBill ? shortDate(r.lastBill) : '']);
+  return [{ name: 'Parties', widths: [28, 10, 9, ...(money ? [14, 14, 14] : []), 12, 12, 8, 11], money: money ? [3, 4, 5] : [], rows: [[B(title)], [], head, ...body] }];
+}
+
+// months: pnlMonths() rows; withBills: the "challans at party prices" columns too.
+export function pnlYearSheets(months, title, withBills, monthName) {
+  const head = ['Month', 'Days', 'Meters', 'Earning', 'Costs', 'Profit', 'Profit a meter', ...(withBills ? ['Challans at party prices', 'Profit by bills'] : [])].map(B);
+  const body = months.map((m) => [monthName(m.month) + (m.part ? ' (so far)' : ''), m.days, m.totals.meters, R(m.totals.earning), R(m.totals.cost), R(m.totals.result), m.perMeter ? R(m.perMeter.result) : '', ...(withBills ? [m.billed ? R(m.billed.base) : '', m.billed ? R(m.billed.result) : ''] : [])]);
+  const t = (f) => months.reduce((s, m) => s + (f(m) || 0), 0);
+  const meters = t((m) => m.totals.meters);
+  const profit = t((m) => m.totals.result);
+  const total = [B('Total'), B(t((m) => m.days)), B(meters), B(R(t((m) => m.totals.earning))), B(R(t((m) => m.totals.cost))), B(R(profit)), B(meters ? R(Math.round(profit / meters)) : ''), ...(withBills ? [B(R(t((m) => m.billed && m.billed.base))), B(R(t((m) => m.billed && m.billed.result)))] : [])];
+  return [{ name: 'P&L by month', widths: [18, 7, 11, 14, 14, 14, 13, ...(withBills ? [18, 15] : [])], money: [3, 4, 5, 6, 7, 8], rows: [[B(title)], [], head, ...body, total] }];
 }
