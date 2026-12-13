@@ -190,3 +190,31 @@ export function invoiceMark(invoice, challans, prices) {
   if (chk.state === 'match') return '✓';
   return chk.state ? '⚠' : '';
 }
+
+// ---- The P&L by bills (P&L app › P&L by month › Bills) ----
+
+// The bills dated from `from` to `to`, each with its challans' sarees and amounts (before GST, GST,
+// total, in paise) and how many of its challans have no quality or no price; the amount billed on
+// each date (before GST); and the totals. GST isn't income, so the P&L counts the amount before GST.
+export function billsFor(invoices, challans, prices, from, to) {
+  const bills = (invoices || [])
+    .filter((i) => i && i.date >= from && i.date <= to)
+    .map((inv) => {
+      const cs = challansOf(inv.id, challans);
+      const s = invoiceSums(cs, prices);
+      return { id: inv.id, no: inv.no, date: inv.date, party: inv.party, challans: cs.length, sarees: s.sarees, base: s.base, gst: s.gst, total: s.total, missing: s.missing.length };
+    })
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.no).localeCompare(String(b.no), 'en', { numeric: true })));
+  const byDate = {};
+  const totals = { count: bills.length, sarees: 0, base: 0, gst: 0, total: 0, missing: 0, empty: 0 };
+  for (const b of bills) {
+    byDate[b.date] = (byDate[b.date] || 0) + b.base;
+    totals.sarees += b.sarees;
+    totals.base += b.base;
+    totals.gst += b.gst;
+    totals.total += b.total;
+    totals.missing += b.missing;
+    if (!b.challans) totals.empty += 1;
+  }
+  return { bills, byDate, totals };
+}

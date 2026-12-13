@@ -9,6 +9,9 @@ import { rs, short, plWord } from './fmt.js';
 import { LoanSwitch, viewWords } from './LoanSwitch.jsx';
 import { MachinesPanel } from './Machines.jsx';
 import { inDesk } from '../app/desk.js';
+import { useBills, storedKind, KIND_KEY } from './data.js';
+import { billsFor } from '../lib/invoices.js';
+
 
 // Profit bars blue, loss bars red: a diverging pair that colour-blind readers can still tell
 // apart (green and red can't be), and each bar also sits on its own side of the zero line.
@@ -28,7 +31,7 @@ function niceStep(range) {
 // has every number.
 // In the web app the chart is a short strip across the screen (wide), so the rest fits beside it.
 // The x axis always runs from day 1 to the month's last day; days still to come stay empty.
-function PnlChart({ rows, month, picked, onPick, today, wide }) {
+function PnlChart({ rows, month, picked, onPick, today, wide, billed }) {
   const W = wide ? 900 : 340;
   const H = wide ? 130 : 170;
   const left = 46;
@@ -83,7 +86,7 @@ function PnlChart({ rows, month, picked, onPick, today, wide }) {
       class="pchart"
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={'Profit or loss of each day' + (best ? ', best ' + short(best.result) + ' on day ' + dayNo(best.date) : '') + (worst ? ', worst ' + short(worst.result) + ' on day ' + dayNo(worst.date) : '')}
+      aria-label={(billed ? 'Amount billed each day' : 'Profit or loss of each day') + (best ? ', best ' + short(best.result) + ' on day ' + dayNo(best.date) : '') + (worst ? ', worst ' + short(worst.result) + ' on day ' + dayNo(worst.date) : '')}
     >
       {ticks.map((t) => (
         <g key={t}>
@@ -102,7 +105,7 @@ function PnlChart({ rows, month, picked, onPick, today, wide }) {
       {worst && label(worst)}
       {rows.map((r) => (
         <rect key={'hit' + r.date} class="phit" x={slotX(r.date)} y={top} width={band} height={plotH + bottom} onClick={() => onPick(r.date)}>
-          <title>{shortDate(r.date) + ': ' + plWord(r.result).toLowerCase() + ' ' + rs(Math.abs(r.result))}</title>
+          <title>{shortDate(r.date) + ': ' + (billed ? 'billed' : plWord(r.result).toLowerCase()) + ' ' + rs(Math.abs(r.result))}</title>
         </rect>
       ))}
     </svg>
@@ -120,6 +123,20 @@ export function MonthView({ ctx }) {
   const [openId, setOpenId] = useState('');
   const [picked, setPicked] = useState('');
   const [part, setPart] = useState('days');
+  // Earning by weaving (meters woven × the design's price) or by bills (the bills dated this month,
+  // before GST); the costs are the same both ways.
+  const [kind, setKindState] = useState(storedKind);
+  const byBills = kind === 'bills';
+  const setKind = (k) => {
+    setKindState(k);
+    setPicked('');
+    try {
+      localStorage.setItem(KIND_KEY, k);
+    } catch (e) {
+      /* private mode: just this visit */
+    }
+  };
+  const billData = useBills(byBills);
   const hasLoans = ctx.pd.loans.length > 0;
   const r = pnlFor(input, month + '-01', lastDayOfMonth(month));
   // What each meter woven earned, cost and left this month.
@@ -131,6 +148,15 @@ export function MonthView({ ctx }) {
   }
   const firstMonth = monthKey(start);
   const pickedRow = r.days.find((d) => d.date === picked) || null;
+  const bl = byBills && billData.ready && !billData.error ? billsFor(billData.invoices, billData.challans, billData.prices, r.from, r.to) : null;
+  // The P&L by bills: billed (before GST) less the same costs, each loan view too.
+  const bt = bl && {
+    billed: bl.totals.base,
+    result: bl.totals.base - r.totals.cost,
+    results: Object.fromEntries(['none', 'interest', 'all'].map((k) => [k, bl.totals.base - (r.totals.earning - r.totals.results[k])])),
+  };
+  const billBars = bl ? Object.keys(bl.byDate).sort().filter((date) => bl.byDate[date] > 0).map((date) => ({ date, result: bl.byDate[date] })) : [];
+  const pickedBill = billBars.find((x) => x.date === picked) || null;
   const choose = (mk) => {
     setMonth(mk);
     setPicked('');
@@ -180,7 +206,22 @@ export function MonthView({ ctx }) {
           ],
         },
       ];
-      shareOrDownload(buildXlsx(sheets), 'P&L ' + monthLabel(month) + '.xlsx', XLSX_MIME);
+      if (bl) {
+        sheets.push({
+          name: 'Bills',
+          widths: [12, 12, 26, 9, 14, 12, 14],
+          money: [4, 5, 6],
+          rows: [
+            ['Date', 'Bill no.', 'Party', 'Sarees', 'Before GST', 'GST', 'Total'],
+            ...bl.bills.map((x) => [ddmmyyyy(x.date), x.no, x.party, x.sarees, x.base / 100, x.gst / 100, x.total / 100]),
+            [b('Total'), '', '', b(bl.totals.sarees), b(bl.totals.base / 100), b(bl.totals.gst / 100), b(bl.totals.total / 100)],
+            [],
+            ['Costs', '', '', '', r.totals.cost / 100],
+            [b('P&L by bills'), '', '', '', b(bt.result / 100)],
+          ],
+        });
+      }
+      shareOrDownload(buildXlsx(sheets), 'P&L ' + monthLabel(month) + (byBills ? ' by bills' : '') + '.xlsx', XLSX_MIME);
     } catch (e) {
       toast('Could not make the Excel file.');
     }
@@ -199,24 +240,32 @@ export function MonthView({ ctx }) {
           ))}
         </Menu>
         <button class="menu-btn" disabled={month >= thisMonth} onClick={() => choose(shiftMonth(month, 1))} aria-label="Next month">›</button>
+        <div class="kindsw" role="group" aria-label="Earning worked out from">
+          <button class={byBills ? '' : 'on'} aria-pressed={!byBills} onClick={() => setKind('woven')}>Woven</button>
+          <button class={byBills ? 'on' : ''} aria-pressed={byBills} onClick={() => setKind('bills')}>Bills</button>
+        </div>
         <span class="grow" />
         <Menu id="more" openId={openId} setOpenId={setOpenId} icon="⋯" align="right" ariaLabel="More">
           <MenuItem onSelect={download}>⬇️ Download Excel ({monthLabel(month)})</MenuItem>
         </Menu>
       </div>
 
-      <div class="seg">
-        <button class={part === 'days' ? 'on md' : ''} onClick={() => setPart('days')}>Days</button>
-        <button class={part === 'machines' ? 'on md' : ''} onClick={() => setPart('machines')}>Machines</button>
-      </div>
+      {byBills && <BillsPart ctx={ctx} month={month} r={r} billData={billData} bl={bl} bt={bt} bars={billBars} picked={picked} pickedBill={pickedBill} setPicked={setPicked} hasLoans={hasLoans} />}
 
-      {part === 'machines' && <MachinesPanel key={month} ctx={ctx} month={month} />}
+      {!byBills && (
+        <div class="seg">
+          <button class={part === 'days' ? 'on md' : ''} onClick={() => setPart('days')}>Days</button>
+          <button class={part === 'machines' ? 'on md' : ''} onClick={() => setPart('machines')}>Machines</button>
+        </div>
+      )}
 
-      {part === 'days' && <LoanSwitch ctx={ctx} />}
+      {!byBills && part === 'machines' && <MachinesPanel key={month} ctx={ctx} month={month} />}
 
-      {part === 'days' && !r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
+      {!byBills && part === 'days' && <LoanSwitch ctx={ctx} />}
 
-      {part === 'days' && r.days.length > 0 && (
+      {!byBills && part === 'days' && !r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
+
+      {!byBills && part === 'days' && r.days.length > 0 && (
         <>
           <div class="mlayout">
           <div class={'card plcard msum ' + (r.totals.result < 0 ? 'loss' : 'profit')}>
@@ -332,5 +381,152 @@ export function MonthView({ ctx }) {
         </>
       )}
     </div>
+  );
+}
+
+// The P&L by bills: the bills dated this month (before GST, as GST isn't income) less the same costs
+// as by weaving. The chart shows what was billed on each day; the list has every bill.
+export function BillsPart({ ctx, month, r, billData, bl, bt, bars, picked, pickedBill, setPicked, hasLoans }) {
+  const { today } = ctx;
+  const thisMonth = monthKey(today);
+  if (!billData.ready) return <div class="card empty">Reading the bills…</div>;
+  if (billData.error)
+    return (
+      <div class="card warnbox">
+        <b>This login can't read the bills.</b>
+        <p class="small" style="margin:6px 0 0">Open the P&L with the master login, or give this login the Invoices tick in Logins.</p>
+      </div>
+    );
+  if (!r.days.length) return <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(ctx.start)}.</div>;
+  const t = bl.totals;
+  const per = (v) => rsp(Math.round(v / t.sarees));
+  return (
+    <>
+      <LoanSwitch ctx={ctx} />
+      {(t.missing > 0 || t.empty > 0) && (
+        <div class="card warnbox">
+          {t.missing > 0 && (
+            <p style="margin:0">
+              ⚠ {t.missing === 1 ? '1 challan' : t.missing + ' challans'} on these bills {t.missing === 1 ? 'has' : 'have'} no quality or party price, so the billed amount is too low. Add the price in Salary › Challan › ⋯ › Party prices.
+            </p>
+          )}
+          {t.empty > 0 && <p style={t.missing > 0 ? 'margin:6px 0 0' : 'margin:0'}>⚠ {t.empty === 1 ? '1 bill has' : t.empty + ' bills have'} no challans on it, so it counts as ₹0.</p>}
+        </div>
+      )}
+      <div class="mlayout">
+        <div class={'card plcard msum ' + (bt.result < 0 ? 'loss' : 'profit')}>
+          <div class="plk">
+            {plWord(bt.result)} in {monthLabel(month)}
+            {month === thisMonth ? ' so far' : ''} · by bills
+          </div>
+          <div class="plbig">{rs(bt.result)}</div>
+          <div class="plsub">
+            Billed <b>{rs(bt.billed)}</b> · Costs <b>{rs(r.totals.cost)}</b>
+          </div>
+          <div class="small muted">
+            {t.count === 1 ? '1 bill' : t.count + ' bills'} · {t.sarees} sarees · before GST{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
+          </div>
+          {hasLoans && (
+            <div class="three">
+              {[
+                ['none', 'Without loans'],
+                ['interest', 'After interest'],
+                ['all', 'After interest + principal'],
+              ].map(([k, label]) => (
+                <button key={k} class={'tw' + (ctx.loanView === k ? ' on' : '')} onClick={() => ctx.setLoanView(k)}>
+                  <span>{label}</span>
+                  <b class={bt.results[k] < 0 ? 'out' : 'in'}>{rs(bt.results[k])}</b>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div class="card pchartcard mchart">
+          <div class="phead">
+            {pickedBill ? (
+              <span class="grow">
+                {dayShort(pickedBill.date)}: billed <b>{rs(pickedBill.result)}</b>
+              </span>
+            ) : (
+              <span class="grow muted">{bars.length ? 'Billed on each day, before GST. Tap a bar.' : 'No bills dated in ' + monthLabel(month) + (month === thisMonth ? ' yet.' : '.')}</span>
+            )}
+          </div>
+          <PnlChart rows={bars} month={month} picked={picked} onPick={(d) => setPicked(d === picked ? '' : d)} today={today} wide={inDesk} billed />
+          <div class="pkey">
+            <span><i style={{ background: PROFIT }} />Billed</span>
+          </div>
+        </div>
+
+        <div class="card mcosts">
+          <h2>Costs by heading</h2>
+          {r.order.map((h) => (
+            <div class="pl" key={h}>
+              <span>{h}</span>
+              <b>{rs(r.totals.groups[h])}</b>
+            </div>
+          ))}
+          <div class="pl ptotal">
+            <span>Total costs</span>
+            <b>{rs(r.totals.cost)}</b>
+          </div>
+        </div>
+
+        {t.sarees > 0 && (
+          <div class="card mpm">
+            <h2>Per saree billed</h2>
+            <p class="small muted" style="margin-top:0">The month's money ÷ {t.sarees} sarees billed.</p>
+            <div class="pl"><span>Billed a saree</span><b>{per(bt.billed)}</b></div>
+            <div class="pl"><span>Cost a saree</span><b>{per(r.totals.cost)}</b></div>
+            <div class="pl ptotal">
+              <span>{bt.result < 0 ? 'Loss a saree' : 'Profit a saree'}</span>
+              <b class={bt.result < 0 ? 'out' : 'in'}>{per(Math.abs(bt.result))}</b>
+            </div>
+          </div>
+        )}
+
+        <div class="card ledger-card mdays">
+          {bl.bills.length ? (
+            <>
+              <table class="ptable btable">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Bill no.</th>
+                    <th>Party</th>
+                    <th>Sarees</th>
+                    <th>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bl.bills
+                    .slice()
+                    .reverse()
+                    .map((x) => (
+                      <tr key={x.id}>
+                        <td>{Number(x.date.slice(8))}</td>
+                        <td>{x.no}</td>
+                        <td class="bparty">{x.party}</td>
+                        <td>{x.sarees}</td>
+                        <td>{x.missing || !x.challans ? '⚠ ' : ''}{rs(x.base)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={3}>Total</td>
+                    <td>{t.sarees}</td>
+                    <td>{rs(t.base)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <p class="small muted" style="margin:8px 4px 0">Newest first. Amounts before GST. GST on these bills: {rs(t.gst)}.</p>
+            </>
+          ) : (
+            <p class="muted" style="margin:4px">No bills dated in {monthLabel(month)}{month === thisMonth ? ' yet' : ''}.</p>
+          )}
+        </div>
+      </div>
+    </>
   );
 }

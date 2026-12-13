@@ -182,3 +182,29 @@ export function usePnlInput(on, today, loanView) {
   const err = cols.find((c) => c.error) || (book.error ? { error: book.error } : null);
   return { data, pd, book, input, start, ready, err };
 }
+
+// The bills, their challans and the party prices, for the P&L by bills; read only when on (the
+// Bills side is open). A login without the Invoices tick can't read them: error is then set.
+export function useBills(on) {
+  const invoices = useCol('invoices', on);
+  const challans = useCol('challans', on);
+  const [prices, setPrices] = useState({ ready: !on, data: null });
+  useEffect(() => (on ? sal.watchDoc(['billing', 'prices'], setPrices) : undefined), [on]);
+  return {
+    ready: invoices.ready && challans.ready && prices.ready,
+    error: invoices.error || challans.error || prices.error || '',
+    invoices: invoices.items,
+    challans: challans.items,
+    prices: prices.data || {},
+  };
+}
+
+// P&L by month: by weaving (meters woven × the design's price) or by bills, remembered on this device.
+export const KIND_KEY = 'pnl-month-kind';
+export function storedKind() {
+  try {
+    return localStorage.getItem(KIND_KEY) === 'bills' ? 'bills' : 'woven';
+  } catch (e) {
+    return 'woven';
+  }
+}
