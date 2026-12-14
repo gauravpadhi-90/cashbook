@@ -355,8 +355,9 @@ function MachineBeams({ ctx, machine }) {
           <label class="f" key={t.slot}>{t.name}{q ? ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : ''}
             <select value={qid} disabled={!canEdit} onChange={(e) => setList(list.map((x, j) => (j === t.slot - 1 ? e.target.value : x)))}>
               <option value="">None</option>
-              {choices.map((x) => <option key={x.id} value={x.id}>{x.name} · {fmtInt(patternEnds(x.pattern))} ends{x.type ? '' : ' (choose its beam)'}</option>)}
+              {choices.map((x) => <option key={x.id} value={x.id}>{x.name} · {fmtInt(patternEnds(x.pattern))} ends{patternText(x.pattern) ? ' · ' + patternText(x.pattern) : ''}{x.type ? '' : ' (choose its beam)'}</option>)}
             </select>
+            {q && patternText(q.pattern) && <span class="small muted" style="display:block;margin-top:4px;font-weight:normal">Pattern: {patternText(q.pattern)}</span>}
           </label>
         );
       })}
