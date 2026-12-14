@@ -91,12 +91,16 @@ jobs:
             echo "Telegram is not set up yet: skipped."
             exit 0
           fi
-          # A pasted secret can carry spaces, a line break, quotes or a leading "bot": take them off.
-          TOKEN=$(printf '%s' "$TELEGRAM_BOT_TOKEN" | tr -d '[:space:]<>"'"'")
-          TOKEN=${TOKEN#bot}
+          # The token is found even inside a pasted BotFather message or a getUpdates address.
+          TOKEN=$(printf '%s' "$TELEGRAM_BOT_TOKEN" | grep -Eo '[0-9]{5,}:[A-Za-z0-9_-]{20,}' | head -1)
           CHAT=$(printf '%s' "$TELEGRAM_CHAT_ID" | tr -d '[:space:]<>"'"'")
+          case "$CHAT" in @*) ;; *) CHAT=$(printf '%s' "$CHAT" | grep -Eo -- '-?[0-9]{5,}' | head -1) ;; esac
           if ! printf '%s' "$TOKEN" | grep -Eq '^[0-9]+:[A-Za-z0-9_-]+$'; then
-            echo "::error::TELEGRAM_BOT_TOKEN does not look like a bot token (numbers, a colon, then letters). Paste only the token BotFather gave."
+            if printf '%s' "$TELEGRAM_CHAT_ID" | grep -Eq '[0-9]{5,}:[A-Za-z0-9_-]{20,}'; then
+              echo "::error::The two Telegram secrets look swapped: the token is in TELEGRAM_CHAT_ID."
+            else
+              echo "::error::TELEGRAM_BOT_TOKEN does not look like a bot token (numbers, a colon, then letters). It has ${#TELEGRAM_BOT_TOKEN} characters. Paste only the token BotFather gave."
+            fi
             exit 1
           fi
           if ! printf '%s' "$CHAT" | grep -Eq '^(-?[0-9]+|@[A-Za-z0-9_]+)$'; then
