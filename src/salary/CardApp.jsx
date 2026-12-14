@@ -15,6 +15,7 @@ import { shrinkPhoto } from '../lib/photo.js';
 import { LANGS, storedLang, storeLang, words } from '../lib/i18n.js';
 import { JobHome, rememberBeam } from './JobHome.jsx';
 import { setPreview } from '../lib/previewGate.js';
+import { MachineBoard } from './MachineBoard.jsx';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -477,7 +478,7 @@ function AsWorker({ worker, canSend, onBack }) {
   };
   const ids = { cardId: worker.cardId, payId: worker.payId };
   return (
-    <div>
+    <div class="asview">
       <div class={'asworker ' + (send ? 'live' : 'look')} role="status">
         <div class="row" style="gap:8px;align-items:center">
           <button class="btn small alt" onClick={onBack}>‹ {t('jcBack')}</button>
@@ -783,7 +784,12 @@ function Office({ list, onLock }) {
   if (asWorker) return <AsWorker worker={asWorker} canSend onBack={() => setAsWorker(null)} />;
   let body;
   if (view === 'home') {
-    body = <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />;
+    body = (
+      <>
+        <MachineBoard />
+        <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />
+      </>
+    );
   } else if (view === 'workers') {
     if (worker) {
       const c = cards[worker.cardId];

@@ -1,3 +1,4 @@
+import { MachineBoard } from './MachineBoard.jsx';
 import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
@@ -212,7 +213,7 @@ export function VoiceRec({ t, voice, onVoice }) {
 }
 
 // The photo or voice of a breakdown or a fault, fetched through the script when tapped.
-function MediaBtns({ t, drive, card, of, item }) {
+export function MediaBtns({ t, drive, card, of, item }) {
   const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
   async function open(what) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
@@ -558,6 +559,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       {me.ready && me.error && me.error !== 'no-card' && (
         <p class="small muted">⚠️ {t('notSent')} <button class="linkbtn" onClick={me.retry}>↻</button></p>
       )}
+
+      {canRepairs && <MachineBoard t={t} card={ids.cardId} />}
 
       {canRepairs && (
         <section class="jcsec" id="repairs">

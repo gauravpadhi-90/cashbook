@@ -15,6 +15,7 @@ import { loanFigures, dueSoon, isClosed } from '../lib/loans.js';
 import { invoiceSums } from '../lib/invoices.js';
 import { loomBoard, monthMeters, monthPace, staleDays } from '../lib/deskHome.js';
 import { rs, short, plWord } from '../pnl/fmt.js';
+import { MachineBoard } from '../salary/MachineBoard.jsx';
 
 export const LEVEL = {
   due: { word: 'Any time now', tone: 'bad' },
@@ -317,6 +318,11 @@ export function HomeView({ ctx }) {
   return (
     <div class={'cr' + (seesSheet ? '' : ' nosheet')}>
       {kpis.length > 0 && <div class="cr-kpis">{kpis}</div>}
+      {access.sees('sal_') && (
+        <div class="panel cr-board">
+          <MachineBoard />
+        </div>
+      )}
 
       <aside class="panel cr-alerts">
         <div class="phead">

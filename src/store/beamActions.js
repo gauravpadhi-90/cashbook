@@ -179,8 +179,10 @@ export function makeBeamStore(backend) {
     },
 
     // The machine list the job cards read for Beam finished, and where to send its notification.
-    syncMachinesList(listId, machines, drive) {
-      return backend.commit([{ path: S('cards', listId), mode: 'set', data: { machinesList: true, machines, drive: drive || '' } }]);
+    // board: { groups, all } for the machine status board (names and machine ids only).
+    syncMachinesList(listId, machines, drive, board) {
+      const extra = board ? { groups: board.groups || [], all: board.all || [] } : {};
+      return backend.commit([{ path: S('cards', listId), mode: 'set', data: { machinesList: true, machines, drive: drive || '', ...extra } }]);
     },
   };
 }

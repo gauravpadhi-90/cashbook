@@ -386,9 +386,13 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
   position: sticky;
   top: 0;
   z-index: 60;
-  padding: 8px 12px;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; /* below the phone's clock and battery */
   border-bottom: 2px solid;
 }
+.asworker .btn.small { min-height: 40px; }
+/* Under the strip the worker's header needs no room for the clock any more. */
+.asview .sb-shim { display: none; }
+.asview .top { padding-top: 10px; }
 .asworker.look {
   background: #fff4c2;
   border-color: #c99a00;
@@ -399,3 +403,17 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
   border-color: #b3261e;
   color: #5c0f0a;
 }
+
+/* The machine status board: groups on the left, their looms on the right, coloured by status. */
+.mblegend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 8px; font-weight: 700; }
+.mbtable { width: 100%; border-collapse: collapse; }
+.mbtable th { text-align: left; vertical-align: middle; padding: 6px 10px 6px 0; width: 1%; white-space: nowrap; font-size: 15px; border-top: 1px solid var(--line); }
+.mbtable td { padding: 6px 0; border-top: 1px solid var(--line); }
+.mbtable tr:first-child th, .mbtable tr:first-child td { border-top: 0; }
+.mbcells { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+.mbm { border: 2px solid; border-radius: 12px; padding: 8px 2px; display: flex; flex-direction: column; align-items: center; gap: 1px; color: #fff; cursor: pointer; }
+.mbm b { font-size: 18px; line-height: 1.1; }
+.mbm span { font-size: 12px; }
+.mbm.good { background: #1e7a3c; border-color: #155c2c; }
+.mbm.warn { background: #f2b705; border-color: #b88a00; color: #2e2300; }
+.mbm.bad { background: #c62828; border-color: #8e1b1b; }

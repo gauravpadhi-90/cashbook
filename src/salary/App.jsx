@@ -5,6 +5,7 @@ import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
 import { officeGroups, machinesListId, viewerDocs } from '../lib/salary.js';
 import { publicMachines, openReports } from '../lib/beams.js';
+import { boardGroups, boardMachines } from '../lib/machineBoard.js';
 import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
 import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
@@ -206,12 +207,15 @@ function Main({ user, production }) {
     if (!mayList || !listId || !pubList.ready || pubList.error || !machines.ready || !drive.ready) return;
     const want = publicMachines(machines.items);
     const have = pubList.data || {};
+    // The machine status board: every working loom and the machine groups.
+    const board = { groups: boardGroups(config.machineGroups, machines.items), all: boardMachines(machines.items) };
     // Firebase may hand the list back with its fields in another order, so compare the values only.
     const same = (list) => JSON.stringify((list || []).map((m) => [m.id, m.name, m.slots || null, m.beams]));
-    if (same(have.machines) !== same(want) || (have.drive || '') !== driveUrl) {
-      beamStore.syncMachinesList(listId, want, driveUrl).catch(() => {});
+    const sameBoard = (b) => JSON.stringify([(b.groups || []).map((g) => [g.name, g.ids]), (b.all || []).map((m) => [m.id, m.name])]);
+    if (same(have.machines) !== same(want) || (have.drive || '') !== driveUrl || sameBoard(have) !== sameBoard(board)) {
+      beamStore.syncMachinesList(listId, want, driveUrl, board).catch(() => {});
     }
-  }, [mayList, listId, pubList, machines, drive]);
+  }, [mayList, listId, pubList, machines, drive, config]);
 
   // A phone that turned notifications on keeps its address up to date with the Drive script.
   useEffect(() => {
