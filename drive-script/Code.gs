@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 10;
+var VERSION = 11;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -320,12 +320,45 @@ function notify(req) {
   if (!rep || rep.state !== 'new') throw new Error('not-found');
   if (!(rep.at > Date.now() - 30 * 60 * 1000)) throw new Error('too-late');
   cache.put('n:' + id, '1', 21600);
+  try {
+    markBiram(rep, id);
+  } catch (e) {
+    // the board waits for the next report
+  }
   if (rep.kind === 'pass') {
     return send(phones(), 'Beam pessing?', (rep.machineName || 'A machine') + ', sent by ' + (rep.worker || 'a worker') + ' with a photo. Tap to check.', 'beam-' + id);
   }
   var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
   var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
   return send(phones(), 'Beam beran?', body, 'beam-' + id);
+}
+
+// Beam beran puts the loom on the board in purple until its Beam pessing comes.
+function markBiram(rep, id) {
+  if (!rep.machineId) return;
+  var b = readBoard();
+  if (rep.kind === 'pass') {
+    if (!b.biram[rep.machineId]) return;
+    delete b.biram[rep.machineId];
+  } else {
+    b.biram[rep.machineId] = { report: id, at: rep.at || Date.now(), worker: cleanName(rep.worker || ''), slots: rep.slots || [] };
+  }
+  writeBoard(b, people());
+}
+
+// Beam beran the office marked wrong, or older than 7 days, comes off the board.
+function cleanBiram(b) {
+  var changed = false;
+  var now = Date.now();
+  for (var mid in b.biram) {
+    var x = b.biram[mid];
+    var rep = x && x.report ? ownRead('salary/jacquard/beamReports/' + x.report) : null;
+    if (!x || !(x.at > now - 7 * 24 * HOUR) || !rep || rep.state === 'no') {
+      delete b.biram[mid];
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // A worker's job card (no login) sends the photo of a Beam passed report: the beam cart at its loom.
@@ -944,9 +977,25 @@ function ensureRingTimer() {
   if (!has) ScriptApp.newTrigger(RING_FN).timeBased().everyMinutes(15).create();
 }
 
+// Saree faults are private: the full list is kept where only office logins can read it, and each
+// worker (and the supervisor who sent it) gets his own copy in a record only his job card can find.
+var FAULTS_PRIV = 'salary/jacquard/repairs/faults';
+
+function faultsPath(card) {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-faults:' + card);
+}
+
 function readBoard() {
   var b = ownRead(boardPath()) || {};
-  return { open: b.open || [], faults: b.faults || [], checks: b.checks || {} };
+  var pf = ownRead(FAULTS_PRIV);
+  return {
+    open: b.open || [],
+    faults: pf ? pf.faults || [] : b.faults || [],
+    checks: b.checks || {},
+    biram: b.biram || {},
+    faultSig: pf ? pf.sig || '' : '',
+    faultPeople: pf ? pf.people || [] : [],
+  };
 }
 
 function writeBoard(b, ps) {
@@ -955,9 +1004,30 @@ function writeBoard(b, ps) {
     at: Date.now(),
     types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
     open: b.open,
-    faults: b.faults,
+    faults: [],
     checks: b.checks,
+    biram: b.biram || {},
   });
+  var sig = JSON.stringify(b.faults);
+  if (sig === b.faultSig) return;
+  var who = {};
+  b.faults.forEach(function (f) {
+    who[f.workerId] = true;
+    who[f.byId] = true;
+  });
+  (b.faultPeople || []).forEach(function (id) { who[id] = true; });
+  var people = [];
+  Object.keys(who).forEach(function (id) {
+    var p = ps.byId[id];
+    if (!p) return;
+    var mine = b.faults.filter(function (f) { return f.workerId === id; });
+    var sent = b.faults.filter(function (f) { return f.byId === id; });
+    ownWrite(faultsPath(p.card), { faultsDoc: true, at: Date.now(), mine: mine, sent: sent });
+    if (mine.length || sent.length) people.push(id);
+  });
+  ownWrite(FAULTS_PRIV, { faults: b.faults, sig: sig, people: people, at: Date.now() });
+  b.faultSig = sig;
+  b.faultPeople = people;
 }
 
 // The voice message or photo sent with a report, kept in Google Drive for that record.
@@ -1340,7 +1410,11 @@ function ringDue() {
     return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
   });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
-  if (!due.length && !calls.length && !late.length) return { rang: 0 };
+  var biramChanged = Object.keys(b.biram).length && new Date(now).getMinutes() < 15 ? cleanBiram(b) : false;
+  if (!due.length && !calls.length && !late.length) {
+    if (biramChanged) writeBoard(b, people());
+    return { rang: 0 };
+  }
   var ps = people();
   var rang = 0;
   var passed = {};

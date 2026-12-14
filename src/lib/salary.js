@@ -687,6 +687,11 @@ export function boardId() {
   return sha256hex('cashbook-board');
 }
 
+// A worker's own saree faults (and the ones a supervisor sent), kept by the Google script.
+export function faultsId(cardId) {
+  return sha256hex('cashbook-faults:' + cardId);
+}
+
 // The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where
 // only that PIN finds it, like a worker's card.
 export async function masterId(pin) {

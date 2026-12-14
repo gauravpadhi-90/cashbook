@@ -74,3 +74,18 @@ test('phones ring only 8:30 AM to 8:30 PM India time', () => {
   assert.equal(f.nextMorning(ist(23, 0)), ist(8, 30) + 86400000);
   assert.equal(f.nextMorning(ist(2, 0)), ist(8, 30));
 });
+
+test('beam beran shows purple; a worker sees only his groups', async () => {
+  const { machineStatus, rowsFor } = await import('../src/lib/machineBoard.js');
+  assert.equal(machineStatus([], 'a', { a: { at: 1 } }).state, 'biram');
+  assert.equal(machineStatus([{ machineId: 'a', state: 'open', urgent: true }], 'a', { a: { at: 1 } }).state, 'stopped');
+  assert.equal(machineStatus([{ machineId: 'a', state: 'open', urgent: false }], 'a', {}).state, 'waiting');
+  const rows = [
+    { name: 'G1', machines: [{ id: '1', name: 'L1' }, { id: '2', name: 'L2' }] },
+    { name: 'G2', machines: [{ id: '3', name: 'L3' }] },
+    { name: '', machines: [{ id: '4', name: 'L4' }, { id: '5', name: 'L5' }] },
+  ];
+  const out = rowsFor(rows, new Set(['L2', 'L5']));
+  assert.deepEqual(out.map((r) => [r.name, r.machines.map((m) => m.name)]), [['G1', ['L1', 'L2']], ['', ['L5']]]);
+  assert.equal(rowsFor(rows, null), rows);
+});

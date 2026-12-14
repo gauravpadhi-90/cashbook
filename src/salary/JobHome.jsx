@@ -3,7 +3,7 @@ import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { Sheet } from '../app/ui.jsx';
-import { boardId } from '../lib/salary.js';
+import { boardId, faultsId } from '../lib/salary.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
 import { todayIST } from '../lib/dates.js';
@@ -65,7 +65,18 @@ export function useBoard() {
   }, []);
   const b = useWatch(id ? S('cards', id) : null);
   const d = b.data || {};
-  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [] };
+  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {} };
+}
+
+// This card's own saree faults (sent to him, or sent by him as supervisor).
+function useMyFaults(card) {
+  const [id, setId] = useState('');
+  useEffect(() => {
+    if (card) faultsId(card).then(setId);
+  }, [card]);
+  const f = useWatch(id ? S('cards', id) : null);
+  const d = f.data || {};
+  return { mine: d.mine || [], sent: d.sent || [] };
 }
 
 // Who this card is to the repairs: his name and id, the repair kinds he does, supervisor or not.
@@ -129,10 +140,20 @@ export function PhotoPick({ t, photo, onPhoto }) {
   return (
     <>
       {photo && <img class="cartphoto" src={photo.url} alt="" />}
-      <label class={'btn' + (photo ? ' alt' : '')} style="display:block;text-align:center">
-        📷 {photo ? t('retake') : t('jcPhoto')}
-        <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(e.target.files && e.target.files[0])} />
-      </label>
+      <div class="mediarow">
+        <label class={'btn' + (photo ? ' alt' : '')}>
+          📷 {photo ? t('retake') : t('jcPhoto')}
+          <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => { pick(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+        </label>
+        {photo ? (
+          <button class="btn bad" onClick={() => onPhoto(null)}>🗑️ {t('jcDeletePhoto')}</button>
+        ) : (
+          <label class="btn alt">
+            🖼️ {t('jcGallery')}
+            <input type="file" accept="image/*" style="display:none" onChange={(e) => { pick(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+          </label>
+        )}
+      </div>
     </>
   );
 }
@@ -206,7 +227,10 @@ export function VoiceRec({ t, voice, onVoice }) {
   return (
     <>
       {voice && <audio class="voice" controls src={voice.url} />}
-      <button class={'btn' + (voice ? ' alt' : '')} onClick={start}>🎤 {voice ? t('jcVoiceAgain') : t('jcVoice')}</button>
+      <div class="mediarow">
+        <button class={'btn' + (voice ? ' alt' : '')} onClick={start}>🎤 {voice ? t('jcVoiceAgain') : t('jcVoice')}</button>
+        {voice && <button class="btn bad" onClick={() => onVoice(null)}>🗑️ {t('jcDeleteVoice')}</button>}
+      </div>
       {err && <p class="small out">{err}</p>}
     </>
   );
@@ -594,8 +618,12 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
     }
   }
   const toConfirm = board.open.filter((b) => b.state === 'repaired' && myId && b.reporterId === myId);
-  const myFaults = board.faults.filter((f) => f.workerId === myId && (f.state === 'calling' || f.state === 'missed'));
-  const sentFaults = me.supervisor ? board.faults.filter((f) => f.byId === myId && f.at > Date.now() - 12 * 3600000) : [];
+  // Saree faults: his own record (older scripts kept them on the board).
+  const own = useMyFaults(ids.cardId);
+  const mineF = own.mine.concat(board.faults.filter((f) => f.workerId === myId && !own.mine.some((x) => x.id === f.id)));
+  const sentF = own.sent.concat(board.faults.filter((f) => f.byId === myId && !own.sent.some((x) => x.id === f.id)));
+  const myFaults = mineF.filter((f) => f.state === 'calling' || f.state === 'missed');
+  const sentFaults = me.supervisor ? sentF.filter((f) => f.at > Date.now() - 12 * 3600000) : [];
   const today = todayIST();
   const check = (myId && board.checks[myId] && board.checks[myId].date === today && board.checks[myId]) || {};
 
@@ -660,7 +688,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <p class="small muted">⚠️ {t('notSent')} <button class="linkbtn" onClick={me.retry}>↻</button></p>
       )}
 
-      {canRepairs && <MachineBoard t={t} card={ids.cardId} />}
+      {canRepairs ? <MachineBoard t={t} card={ids.cardId} /> : me.worker && names.size > 0 && <MachineBoard t={t} names={names} />}
 
       {canRepairs && (
         <section class="jcsec" id="repairs">

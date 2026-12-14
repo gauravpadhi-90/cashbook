@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { backend } from '../store/index.js';
 import { machinesListId } from '../lib/salary.js';
-import { machineStatus, boardRows, pendingFor } from '../lib/machineBoard.js';
+import { machineStatus, boardRows, pendingFor, rowsFor } from '../lib/machineBoard.js';
 import { words } from '../lib/i18n.js';
 import { Sheet } from '../app/ui.jsx';
 import { useBoard, MediaBtns } from './JobHome.jsx';
@@ -15,6 +15,7 @@ const LOOK = {
   running: ['good', '🟢', 'jcRunning'],
   waiting: ['warn', '🟡', 'jcWaitingRepair'],
   stopped: ['bad', '🔴', 'jcStopped'],
+  biram: ['beam', '🟣', 'beamFinished'],
 };
 
 function clock(at) {
@@ -46,18 +47,18 @@ function useNow() {
 
 // t: the job card's words (English when not given). card: the job card's id, to open photos and
 // voice messages (only where a card is open).
-export function MachineBoard({ t, card }) {
+export function MachineBoard({ t, card, names }) {
   const w = t || words('en');
   const list = useMachineList();
   const board = useBoard();
   const now = useNow();
   const [pick, setPick] = useState(null);
   if (!list.ready || !board.ready) return <section class="jcsec mboard"><h3>🏭 {w('jcBoard')}</h3><p class="muted small">…</p></section>;
-  const rows = boardRows(list.groups, list.all, w('jcOtherLooms'));
-  const count = { running: 0, waiting: 0, stopped: 0 };
+  const rows = rowsFor(boardRows(list.groups, list.all, w('jcOtherLooms')), names);
+  const count = { running: 0, waiting: 0, stopped: 0, biram: 0 };
   const st = {};
   for (const r of rows) for (const m of r.machines) {
-    st[m.id] = machineStatus(board.open, m.id);
+    st[m.id] = machineStatus(board.open, m.id, board.biram);
     count[st[m.id].state]++;
   }
   const picked = pick && st[pick.id];
@@ -68,6 +69,7 @@ export function MachineBoard({ t, card }) {
         <span>🟢 {w('jcRunning')} {count.running}</span>
         <span>🟡 {w('jcWaitingRepair')} {count.waiting}</span>
         <span>🔴 {w('jcStopped')} {count.stopped}</span>
+        <span>🟣 {w('beamFinished')} {count.biram}</span>
       </div>
       {!rows.length && <p class="muted small">{w('jcNoLooms')}</p>}
       <table class="mbtable">
@@ -95,7 +97,14 @@ export function MachineBoard({ t, card }) {
       </table>
       {picked && (
         <Sheet title={'🧵 ' + pick.name + ' · ' + LOOK[picked.state][1] + ' ' + w(LOOK[picked.state][2])} onClose={() => setPick(null)}>
-          {!picked.list.length && <p>✅ {w('jcNoRepair')}</p>}
+          {picked.beam && (
+            <div class="repair beamwait">
+              <b>🟣 {w('beamFinished')}</b>
+              <div class="small"><b>{w('jcPendingFor', { t: pendingFor(picked.beam.at, now) })}</b> · {w('jcSince', { t: clock(picked.beam.at) })}</div>
+              {picked.beam.worker && <div class="small">{w('jcSentBy', { name: picked.beam.worker })}</div>}
+            </div>
+          )}
+          {!picked.list.length && !picked.beam && <p>✅ {w('jcNoRepair')}</p>}
           {picked.list.map((b) => (
             <div class={'repair' + (b.state === 'open' && b.urgent ? ' urgent' : '')} key={b.id}>
               <div class="row">

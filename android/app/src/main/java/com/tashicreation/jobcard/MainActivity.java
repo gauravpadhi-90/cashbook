@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> back, FileChooserParams p) {
                 if (filesBack != null) filesBack.onReceiveValue(null);
                 filesBack = back;
-                pickPhoto();
+                pickPhoto(p != null && p.isCaptureEnabled());
                 return true;
             }
 
@@ -247,7 +247,8 @@ public class MainActivity extends Activity {
     }
 
     // A photo from the camera, or one already on the phone.
-    private void pickPhoto() {
+    // camera: the page's Take a photo button opens the camera straight away; otherwise a chooser.
+    private void pickPhoto(boolean camera0) {
         Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         try {
             File dir = new File(getCacheDir(), "photos");
@@ -258,6 +259,14 @@ public class MainActivity extends Activity {
             camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception e) {
             photoUri = null;
+        }
+        if (camera0 && photoUri != null) {
+            try {
+                startActivityForResult(camera, FILES);
+                return;
+            } catch (Exception e) {
+                // no camera app: fall back to the chooser
+            }
         }
         Intent gallery = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         Intent chooser = Intent.createChooser(gallery, "Photo");

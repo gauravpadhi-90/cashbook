@@ -7,12 +7,26 @@ export function openOn(open, machineId) {
   return (open || []).filter((b) => b && b.machineId === machineId && b.state !== 'closed');
 }
 
-// 'stopped' | 'waiting' | 'running'; repaired = fixed, the worker still to check it.
-export function machineStatus(open, machineId) {
+// 'stopped' | 'biram' | 'waiting' | 'running'; repaired = fixed, the worker still to check it.
+// biram: Beam beran sent and its Beam pessing not yet (purple). biram map: { machineId: { at, worker } }.
+export function machineStatus(open, machineId, biram) {
   const list = openOn(open, machineId);
   const notFixed = list.filter((b) => b.state === 'open');
-  const state = notFixed.some((b) => b.urgent) ? 'stopped' : notFixed.length ? 'waiting' : 'running';
-  return { state, list, repaired: list.some((b) => b.state === 'repaired') };
+  const beam = (biram && biram[machineId]) || null;
+  const state = notFixed.some((b) => b.urgent) ? 'stopped' : beam ? 'biram' : notFixed.length ? 'waiting' : 'running';
+  return { state, list, repaired: list.some((b) => b.state === 'repaired'), beam };
+}
+
+// A worker sees only the groups of the looms he works on (a loom in no group: only that loom).
+export function rowsFor(rows, names) {
+  if (!names) return rows;
+  const out = [];
+  for (const r of rows) {
+    const his = r.machines.filter((m) => names.has(m.name));
+    if (!his.length) continue;
+    out.push(r.name ? r : { ...r, machines: his });
+  }
+  return out;
 }
 
 const byNum = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true });

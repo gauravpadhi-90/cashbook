@@ -637,6 +637,8 @@ test('evening check: problems only, to the master phones, at the hour the master
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const cardOf = (pin) => sha('cashbook-card:' + pin);
 const BOARD = 'salary/jacquard/cards/' + sha('cashbook-board');
+const PRIV = 'salary/jacquard/repairs/faults';
+const FAULTS_OF = (pin) => 'salary/jacquard/cards/' + sha('cashbook-faults:' + cardOf(pin));
 
 function factory() {
   const w = world();
@@ -647,6 +649,8 @@ function factory() {
   }
   w.docs['salary/jacquard/repairs/setup'] = { types: [{ id: 'loom', name: 'Loom fitter', people: ['w2'] }, { id: 'elec', name: 'Electric', people: ['w4'] }], supervisors: ['w3'] };
   w.docs['salary/jacquard/machines/m3'] = { name: 'M3', active: true };
+  // Ringing hours have their own test: here phones may always ring.
+  w.ctx.quietNow = () => false;
   const phone = (pin, tag) => w.post({ action: 'phoneOn', card: cardOf(pin), fcm: tag.padEnd(30, 'x') });
   return { w, phone, card: cardOf };
 }
@@ -743,7 +747,13 @@ test('saree faults: only a supervisor sends; the worker rings until he taps Comi
   assert.equal(w.post({ action: 'media', card: cardOf('2222'), of: 'fault', id: f.id, what: 'photo' }).error, 'not-allowed');
   assert.equal(w.post({ action: 'media', card: cardOf('1111'), of: 'fault', id: f.id, what: 'photo' }).ok, true);
   // Not answered for 15 minutes: it rings again.
-  w.docs[BOARD].faults[0].nextRing = Date.now() - 1;
+  // The fault list is private now: not on the public board; the worker and the supervisor get their own copy.
+  assert.deepEqual(w.docs[BOARD].faults, []);
+  assert.equal(w.docs[FAULTS_OF('1111')].mine[0].id, f.id);
+  assert.equal(w.docs[FAULTS_OF('3333')].sent[0].id, f.id);
+  assert.equal(w.docs[FAULTS_OF('2222')], undefined);
+  w.docs[PRIV].faults[0].nextRing = Date.now() - 1;
+  w.docs[PRIV].sig = 'x';
   w.sent.length = 0;
   assert.equal(w.ctx.ringDue().rang, 1);
   // Someone else can't answer for him; he taps Coming: the ring stops and the supervisor hears.
@@ -751,7 +761,8 @@ test('saree faults: only a supervisor sends; the worker rings until he taps Comi
   w.sent.length = 0;
   assert.equal(w.post({ action: 'faultComing', card: cardOf('1111'), id: f.id }).state, 'coming');
   assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort(), ['r1:stop', 's3:note']);
-  assert.equal(w.docs[BOARD].faults[0].state, 'coming');
+  assert.equal(w.docs[PRIV].faults[0].state, 'coming');
+  assert.equal(w.docs[FAULTS_OF('1111')].mine[0].state, 'coming');
 });
 
 test('shift checks: each loom OK or problem, kept by day and worker', () => {
@@ -772,4 +783,14 @@ test('a breakdown photo or voice opens in the office apps by the safety rules', 
   const id = w.docs[path].audio.id;
   // NOBODY can't read the record, so gets nothing.
   assert.equal(w.post({ action: 'get', token: NOBODY, kind: 'breakdownAudio', path, id }).error, 'not-allowed');
+});
+
+test('Beam beran puts the loom on the board in purple until Beam pessing', () => {
+  const { w } = factory();
+  w.docs['salary/jacquard/beamReports/rep1aaaaaaaa'] = { machineId: 'm3', machineName: 'M3', slots: [1], worker: 'Ramesh', state: 'new', at: Date.now() };
+  w.post({ action: 'notify', report: 'rep1aaaaaaaa' });
+  assert.equal(w.docs[BOARD].biram.m3.worker, 'Ramesh');
+  w.docs['salary/jacquard/beamReports/rep2aaaaaaaa'] = { kind: 'pass', machineId: 'm3', machineName: 'M3', slots: [], worker: 'Ramesh', state: 'new', at: Date.now() };
+  w.post({ action: 'notify', report: 'rep2aaaaaaaa' });
+  assert.equal(w.docs[BOARD].biram.m3, undefined);
 });
