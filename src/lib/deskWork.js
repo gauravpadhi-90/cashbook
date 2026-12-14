@@ -136,6 +136,8 @@ export function beamTable({ beams, days, today, workerList, machineList, state =
         woven: Math.round(st.meters || 0),
         pct: length ? Math.min(100, Math.round(((st.meters || 0) * 100) / length)) : null,
         passer: names[b.passerId] || b.passerName || '',
+        pasrami: b.how === 'pasrami',
+        remark: b.remark || '',
         running,
         beranOn: st.state === 'finished' ? st.on : '',
         days: Math.max(0, Math.round((Date.parse(st.state === 'finished' ? st.on : today) - Date.parse(b.date)) / 86400000)),

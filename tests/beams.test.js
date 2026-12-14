@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   patternEnds, patternText, cleanPattern, cleanColours, machineBeams, currentBeams, metersOn, beamStatus, beamCharge,
-  endsInUse, ratesFor, withRate, passingPay, passingOn, openReports, monthPassings, publicMachines, checkPassing, beamRows,
+  endsInUse, ratesFor, withRate, pasramiRates, withPasramiRate, pasramiCharge, chargeOf, passingPay, passingOn, openReports, monthPassings, publicMachines, checkPassing, beamRows,
   beamName, slotsText, hasBeams, machinesUsing, qualitiesFor, publicSlots,
 } from '../src/lib/beams.js';
 import { workerPay, KINDS } from '../src/lib/salary.js';
@@ -105,7 +105,7 @@ test('passing charges by ends and date, the monthly pay and the P&L day', () => 
   // The P&L counts the charge on the passing date, and on that loom.
   const input = { startDate: '2026-12-01', today: '2026-12-09', days, machines: { m3: M3, m4: { id: 'm4', name: 'M4', beams: ['x'] } }, designs: {}, workers: [], workerPay: {}, beams, beamRates: rates };
   const d = pnlDay(input, '2026-12-02');
-  const g = d.groups.find((x) => x.label === 'Beam pessing');
+  const g = d.groups.find((x) => x.label === 'Beam pessing and pasrami');
   assert.equal(g.total, 155000);
   assert.equal(g.items[0].name, 'M3 · Gada beam');
   const d3 = pnlDay(input, '2026-12-03');
@@ -141,10 +141,34 @@ test('reports, month lists, the job card machine list, the form check, Excel', (
   assert.match(checkPassing({ ...base, date: '2026-12-10', items: [item()] }).error, /future/);
 
   const rows = beamRows([{ ...beams[1], qualityName: 'Kota zari', pattern: KZ.pattern, colour: 'Red', beamNo: '245', meters: 1200 }], { days, today: '2026-12-09', workers: { w1: { name: 'Suresh Patel' } }, rates: withRate([], 7600, '2026-12-01', 1200), withPay: true });
-  assert.equal(rows[0].length, 13);
-  assert.deepEqual(rows[1].slice(0, 3), ['2026-12-02', 'M3', 'Gada beam']);
-  assert.equal(rows[1][9], 'Suresh Patel');
-  assert.equal(rows[1][12], 1200);
+  assert.equal(rows[0].length, 15);
+  assert.deepEqual(rows[1].slice(0, 4), ['2026-12-02', 'M3', 'Gada beam', 'Pessing']);
+  assert.equal(rows[1][10], 'Suresh Patel');
+  assert.equal(rows[1][14], 1200);
+});
+
+test('Beam pasrami: its own lump sum per beam from a date, with a remark', () => {
+  let rates = withRate([], 7600, '2026-12-01', 1200);
+  rates = withPasramiRate(rates, '2026-11-01', 2000);
+  rates = withPasramiRate(rates, '2026-12-05', 2500);
+  rates = withPasramiRate(rates, '2026-12-05', 2600); // same date: replaced
+  rates = withRate(rates, 7600, '2026-12-01', 1300); // pessing changes keep the pasrami rates
+  assert.equal(pasramiRates(rates).length, 2);
+  assert.equal(ratesFor(rates, 7600).length, 1);
+  assert.equal(beamCharge(rates, 7600, '2026-12-06'), 130000);
+  assert.equal(pasramiCharge(rates, '2026-12-04'), 200000);
+  assert.equal(pasramiCharge(rates, '2026-12-06'), 260000);
+  assert.equal(pasramiCharge(rates, '2026-10-01'), null);
+  const pas = { id: 'p', machineId: 'm3', slot: 1, ends: 7600, date: '2026-12-06', passerId: 'w1', how: 'pasrami', remark: 'Loom empty after repair' };
+  assert.equal(chargeOf(rates, pas), 260000);
+  assert.equal(chargeOf(rates, { ...pas, how: undefined }), 130000);
+  const pay = passingPay([pas, { ...pas, id: 'q', how: undefined }], rates, 'w1', '2026-12');
+  assert.equal(pay.amount, 260000 + 130000);
+  assert.equal(passingPay([pas], withRate([], 7600, '2026-12-01', 1200), 'w1', '2026-12').missing.length, 1);
+  const rows = beamRows([{ ...pas, machineName: 'M3', qualityName: 'Kota zari', meters: 1200 }], { days, today: '2026-12-09', workers: {}, rates, withPay: true });
+  assert.equal(rows[1][3], 'Pasrami');
+  assert.equal(rows[1][11], 'Loom empty after repair');
+  assert.equal(rows[1][14], 2600);
 });
 
 test('beam store: passing, photo, finished from a report, not finished, job card report', async () => {

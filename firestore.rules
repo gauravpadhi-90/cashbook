@@ -225,7 +225,9 @@ service cloud.firestore {
     // A passing: one record per beam, saved by the login itself, at the server's time.
     function validBeam(d) {
       return d.keys().hasOnly(['machineId', 'machineName', 'slot', 'qualityId', 'qualityName', 'ends', 'pattern',
-          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo'])
+          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo', 'how', 'remark'])
+        && (!('how' in d) || d.how in ['pessing', 'pasrami'])
+        && (!('remark' in d) || (d.remark is string && d.remark.size() <= 200))
         && d.machineId is string && d.slot is int && d.slot >= 1 && d.slot <= 9
         && d.ends is int && d.meters is number && d.date is string && d.date.size() == 10
         && d.email == myEmail() && d.at == request.time
@@ -383,8 +385,13 @@ service cloud.firestore {
       // it; changing anything else, or marking it finished, needs Edit.
       match /beams/{id} {
         allow read: if salSee() || pnlSee();
-        allow create: if can('sal_beam', 'add') && validBeam(request.resource.data);
-        allow update: if can('sal_beam', 'edit')
+        // Beam pasrami (how, remark) is for a login with the Salary pay tick only.
+        allow create: if can('sal_beam', 'add') && validBeam(request.resource.data)
+          && (request.resource.data.get('how', 'pessing') != 'pasrami' || can('sal_pay', 'add'));
+        allow update: if (can('sal_beam', 'edit')
+            && (!changed().hasAny(['how', 'remark']) || (can('sal_pay', 'edit')
+              && request.resource.data.get('how', 'pessing') in ['pessing', 'pasrami']
+              && request.resource.data.get('remark', '') is string && request.resource.data.get('remark', '').size() <= 200)))
           || (can('sal_beam', 'add') && resource.data.email == myEmail() && onlyChanged(['photo']));
         allow delete: if can('sal_beam', 'delete');
       }

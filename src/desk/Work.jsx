@@ -280,7 +280,7 @@ export function BeamPage({ ctx }) {
           <span class={'lvl ' + STATE_TAG.replaced[0]}>{STATE_TAG.replaced[1]}</span>
         ),
     },
-    { key: 'passer', label: 'Pessing by', sort: (r) => r.passer, cell: (r) => r.passer || '—' },
+    { key: 'passer', label: 'Pessing by', sort: (r) => r.passer, cell: (r) => (r.pasrami ? <span title={r.remark}>{r.passer || '—'} · <b>Pasrami</b></span> : r.passer || '—') },
   ];
   return (
     <>

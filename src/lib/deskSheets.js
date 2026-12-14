@@ -166,8 +166,8 @@ export function beamSheets(rows, title) {
       rows: [
         [B(title)],
         [],
-        [B('Pessing date'), B('Loom'), B('Beam'), B('Quality'), B('Ends'), B('Beam no.'), B('Beam meters'), B('Woven'), B('Used %'), B('Beran on'), B('Meters left'), B('Pessing by')],
-        ...rows.map((r) => [shortDate(r.date), r.loom, r.slot, r.quality, r.ends || '', r.beamNo, r.length || '', r.woven, r.pct == null ? '' : r.pct, r.beranOn ? shortDate(r.beranOn) : '', r.left == null ? '' : r.left, r.passer]),
+        [B('Pessing date'), B('Loom'), B('Beam'), B('Quality'), B('Ends'), B('Beam no.'), B('Beam meters'), B('Woven'), B('Used %'), B('Beran on'), B('Meters left'), B('Pessing by'), B('Pessing or pasrami'), B('Remark')],
+        ...rows.map((r) => [shortDate(r.date), r.loom, r.slot, r.quality, r.ends || '', r.beamNo, r.length || '', r.woven, r.pct == null ? '' : r.pct, r.beranOn ? shortDate(r.beranOn) : '', r.left == null ? '' : r.left, r.passer, r.pasrami ? 'Pasrami' : 'Pessing', r.remark || '']),
       ],
     },
   ];

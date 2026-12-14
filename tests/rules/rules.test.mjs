@@ -272,6 +272,18 @@ test('beams: the Beams tick passes and checks; the passer adds only his photo; o
   await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b2'), beam('other@test.app')));
   await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b3'), beam(PASS, { ends: 7600.5 })));
   await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b4'), beam(PASS, { extra: 1 })));
+  // Beam pasrami: only a login with the Salary pay tick (not Production).
+  await assertFails(setDoc(doc(p, 'salary/jacquard/beams/b5'), beam(PASS, { how: 'pasrami', remark: 'Loom empty' })));
+  await assertSucceeds(setDoc(doc(p, 'salary/jacquard/beams/b8'), beam(PASS, { how: 'pessing' })));
+  const PAYB = 'paybeam@test.app';
+  await give(PAYB, { sal_beam: ['see', 'add', 'edit'], sal_pay: ['see', 'add', 'edit'] });
+  const pb = as(PAYB);
+  await assertSucceeds(setDoc(doc(pb, 'salary/jacquard/beams/b5'), beam(PAYB, { how: 'pasrami', remark: 'Loom empty' })));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/beams/b6'), beam(PAYB, { how: 'other' })));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/beams/b7'), beam(PAYB, { how: 'pasrami', remark: 'x'.repeat(201) })));
+  await assertSucceeds(updateDoc(doc(pb, 'salary/jacquard/beams/b8'), { how: 'pasrami', remark: 'Old beam taken off' }));
+  await assertFails(updateDoc(doc(as(SUP), 'salary/jacquard/beams/b8'), { how: 'pessing', remark: '' }));
+  await assertSucceeds(updateDoc(doc(as(SUP), 'salary/jacquard/beams/b8'), { meters: 1000 }));
   await assertSucceeds(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { photo: { state: 'sending', email: PASS, at: serverTimestamp() } }));
   await assertFails(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { meters: 1 }));
   await assertFails(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { finished: { date: '2026-12-10' } }));

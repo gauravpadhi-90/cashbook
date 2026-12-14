@@ -41,7 +41,8 @@ export function makeBeamStore(backend) {
     // Returns the new ids at once (photos wait under them) and done, when Firebase has it.
     // report: a worker's Beam passed report this passing answers. Its photo becomes each beam's
     // photo, and the report is marked checked (Yes) in the same save.
-    savePassing({ machine, date, passer, items, email, by, report }) {
+    savePassing({ machine, date, passer, items, email, by, report, how, remark }) {
+      const pasrami = how === 'pasrami';
       const ids = [];
       const writes = [];
       for (const i of items) {
@@ -64,6 +65,7 @@ export function makeBeamStore(backend) {
             date,
             passerId: passer ? passer.id : '',
             passerName: passer ? passer.name : '',
+            ...(pasrami ? { how: 'pasrami', remark: String(remark || '').trim().slice(0, 200) } : {}),
             email,
             by,
             at: NOW,
@@ -76,7 +78,7 @@ export function makeBeamStore(backend) {
       if (report) {
         writes.push({ path: S('beamReports', report.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: ids.map((x) => x.id) } });
       }
-      writes.push(log({ action: 'beam-pass', name: machine.name, beams: slotsText(items.map((i) => i.slot)), date, by }));
+      writes.push(log({ action: pasrami ? 'beam-pasrami' : 'beam-pass', name: machine.name, beams: slotsText(items.map((i) => i.slot)), date, by }));
       return { ids, done: backend.commit(writes) };
     },
 

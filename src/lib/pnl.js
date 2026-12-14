@@ -248,12 +248,14 @@ function oneDay(input, prep, date, pw) {
   if (passing.items.length) {
     groups.push({
       key: 'passing',
-      label: 'Beam pessing',
-      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot), amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
+      label: 'Beam pessing and pasrami',
+      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot) + (beam.how === 'pasrami' ? ' · pasrami' : ''), amount, note: (beam.how === 'pasrami' ? 'Pasrami lump sum' + (beam.remark ? ': ' + beam.remark : '') : fmtInt(beam.ends) + ' ends') + (beam.passerName ? ' · ' + beam.passerName : '') })),
     });
   }
   if (passing.missing.length) {
-    warnings.push({ level: 'warn', text: 'No pessing charge for ' + [...new Set(passing.missing.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Pessing charges): that pessing is missing.' });
+    const pes = passing.missing.filter((b) => b.how !== 'pasrami');
+    if (pes.length) warnings.push({ level: 'warn', text: 'No pessing charge for ' + [...new Set(pes.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Pessing and pasrami charges): that pessing is missing.' });
+    if (pes.length < passing.missing.length) warnings.push({ level: 'warn', text: 'No Beam pasrami lump sum in the Salary app (More › Pessing and pasrami charges): that pasrami is missing.' });
   }
 
   // Staff from the Salary app, and the expense list, under their headings.
@@ -435,7 +437,7 @@ export function pnlFor(input, from, to) {
   totals.result = totals.earning - totals.cost;
   const rank = (label) => {
     if (label === 'Meter wages') return -2;
-    if (label === 'Beam pessing') return -1;
+    if (label === 'Beam pessing and pasrami') return -1;
     const i = prep.headings.indexOf(label);
     if (i >= 0) return i;
     return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102, 'Loan interest': 103, 'Loan principal': 104 }[label] || 50;

@@ -9,6 +9,9 @@
 //   date, passing worker, card photo, and when it finished.
 // - A worker's job card sends a Beam finished report; it counts only once someone checks it.
 // - The passing worker is paid per beam, monthly: the charge for each beam's ends, from a date.
+// - Most beams are joined to the old beam on the loom (Beam pessing). When there is no beam on the
+//   loom to join to, it is Beam pasrami (how: 'pasrami'), done rarely, paid one lump sum per beam
+//   (its own rate from a date, kind: 'pasrami' in the same rates list) and with a remark.
 import { meterValue, sortByName } from './salary.js';
 import { monthKey } from './dates.js';
 import { toPaise } from './ledger.js';
@@ -134,14 +137,51 @@ export function beamStatus(beam, days, today) {
   return { state: 'running', meters: metersOn(days, beam.machineId, beam.date, today) };
 }
 
+// How a beam was put on the loom: joined to the old beam (pessing) or started fresh (pasrami).
+export const HOWS = [
+  { id: 'pessing', name: 'Beam pessing' },
+  { id: 'pasrami', name: 'Beam pasrami' },
+];
+export const isPasrami = (b) => !!b && b.how === 'pasrami';
+export const howName = (b) => (isPasrami(b) ? 'Beam pasrami' : 'Beam pessing');
+
+const isPasramiRate = (r) => !!r && r.kind === 'pasrami';
+
 // Charge for one beam, in paise: the charge for its ends that applies on its date. rates: [{ ends, from, amount }]
 export function beamCharge(rates, ends, date) {
   let best = null;
   for (const r of rates || []) {
+    if (isPasramiRate(r)) continue;
     if (Math.round(Number(r.ends)) !== Math.round(Number(ends)) || !r.from || r.from > date) continue;
     if (!best || r.from > best.from) best = r;
   }
   return best ? toPaise(best.amount) : null;
+}
+
+// The Beam pasrami lump sum (per beam) on a date, in paise, or null.
+export function pasramiCharge(rates, date) {
+  let best = null;
+  for (const r of rates || []) {
+    if (!isPasramiRate(r) || !r.from || r.from > date) continue;
+    if (!best || r.from > best.from) best = r;
+  }
+  return best ? toPaise(best.amount) : null;
+}
+
+// What one passing pays: the pasrami lump sum or the pessing charge for its ends.
+export function chargeOf(rates, b) {
+  return isPasrami(b) ? pasramiCharge(rates, b.date) : beamCharge(rates, b.ends, b.date);
+}
+
+// The Beam pasrami rates, newest first.
+export function pasramiRates(rates) {
+  return (rates || []).filter(isPasramiRate).sort((a, b) => (a.from < b.from ? 1 : -1));
+}
+
+// The rates list with the Beam pasrami lump sum set (or replaced) from a date.
+export function withPasramiRate(rates, from, amount) {
+  const rest = (rates || []).filter((r) => !(isPasramiRate(r) && r.from === from));
+  return rest.concat({ kind: 'pasrami', from, amount: Number(amount) });
 }
 
 // Every ends count the beam qualities use (for the charges list), with the qualities using it.
@@ -161,13 +201,13 @@ export function endsInUse(qualityList) {
 
 // One ends count's charges from a date, newest first.
 export function ratesFor(rates, ends) {
-  return (rates || []).filter((r) => Math.round(Number(r.ends)) === Math.round(Number(ends))).sort((a, b) => (a.from < b.from ? 1 : -1));
+  return (rates || []).filter((r) => !isPasramiRate(r) && Math.round(Number(r.ends)) === Math.round(Number(ends))).sort((a, b) => (a.from < b.from ? 1 : -1));
 }
 
 // The rates list with one charge set (or replaced) for an ends count from a date.
 export function withRate(rates, ends, from, amount) {
-  const rest = (rates || []).filter((r) => !(Math.round(Number(r.ends)) === Math.round(Number(ends)) && r.from === from));
-  return rest.concat({ ends: Math.round(Number(ends)), from, amount: Number(amount) }).sort((a, b) => a.ends - b.ends || (a.from < b.from ? -1 : 1));
+  const rest = (rates || []).filter((r) => isPasramiRate(r) || !(Math.round(Number(r.ends)) === Math.round(Number(ends)) && r.from === from));
+  return rest.concat({ ends: Math.round(Number(ends)), from, amount: Number(amount) }).sort((a, b) => (a.ends || 0) - (b.ends || 0) || (a.from < b.from ? -1 : 1));
 }
 
 // The passing worker's pay for a month (YYYY-MM): every beam he passed, at its charge.
@@ -177,7 +217,7 @@ export function passingPay(beams, rates, workerId, month) {
   let amount = 0;
   for (const b of beams || []) {
     if (b.passerId !== workerId || monthKey(b.date) !== month) continue;
-    const charge = beamCharge(rates, b.ends, b.date);
+    const charge = chargeOf(rates, b);
     if (charge === null) missing.push(b);
     else amount += charge;
     lines.push({ ...b, charge });
@@ -192,7 +232,7 @@ export function passingOn(beams, rates, date) {
   const missing = [];
   for (const b of beams || []) {
     if (b.date !== date) continue;
-    const charge = beamCharge(rates, b.ends, b.date);
+    const charge = chargeOf(rates, b);
     if (charge === null) missing.push(b);
     else items.push({ beam: b, amount: charge });
   }
@@ -253,7 +293,7 @@ export function checkPassing({ machine, date, today, items }) {
 
 // Excel rows for a month's passings. withPay: the charge column (only for logins that see pay).
 export function beamRows(list, { days, today, workers, rates, withPay }) {
-  const head = ['Date', 'Machine', 'Beam', 'Beam quality', 'Ends', 'Pattern', 'Colour', 'Beam no.', 'Meters', 'Pessing by', 'Beran on', 'Meters woven'];
+  const head = ['Date', 'Machine', 'Beam', 'Pessing or pasrami', 'Beam quality', 'Ends', 'Pattern', 'Colour', 'Beam no.', 'Meters', 'Done by', 'Remark', 'Beran on', 'Meters woven'];
   if (withPay) head.push('Charge');
   const rows = [head];
   for (const b of list) {
@@ -262,6 +302,7 @@ export function beamRows(list, { days, today, workers, rates, withPay }) {
       b.date,
       b.machineName || '',
       beamName(b.slot),
+      isPasrami(b) ? 'Pasrami' : 'Pessing',
       b.qualityName || '',
       b.ends || null,
       patternText(b.pattern),
@@ -269,11 +310,12 @@ export function beamRows(list, { days, today, workers, rates, withPay }) {
       b.beamNo || '',
       b.meters || null,
       (workers[b.passerId] && workers[b.passerId].name) || b.passerName || '',
+      b.remark || '',
       st.state === 'finished' ? st.on : '',
       st.meters || null,
     ];
     if (withPay) {
-      const c = beamCharge(rates, b.ends, b.date);
+      const c = chargeOf(rates, b);
       row.push(c === null ? '' : c / 100);
     }
     rows.push(row);

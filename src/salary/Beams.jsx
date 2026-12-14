@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { beamStore, files } from './store.js';
 import {
   machineBeams, currentBeams, beamStatus, patternText, patternEnds, fmtInt, openReports, monthPassings, slotsText,
-  checkPassing, beamRows, beamName, hasBeams,
+  checkPassing, beamRows, beamName, hasBeams, isPasrami,
 } from '../lib/beams.js';
 import { sortByName } from '../lib/salary.js';
 import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs, dayShort } from '../lib/dates.js';
@@ -237,6 +237,12 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
   };
   const [items, setItems] = useState(fresh);
   const [busy, setBusy] = useState(false);
+  // Beam pessing (joined to the old beam) or Beam pasrami (no beam on the loom to join to: rare,
+  // paid a lump sum, with a remark).
+  // Only the Salary app, with the pay tick, can record a pasrami (not Production, not the job card).
+  const pasramiOk = !ctx.production && ctx.can('sal_pay', 'add');
+  const [how, setHow] = useState('pessing');
+  const [remark, setRemark] = useState('');
   useEffect(() => setItems(fresh()), [mid]);
   const set = (slot, patch) => setItems((x) => ({ ...x, [slot]: { ...x[slot], ...patch } }));
 
@@ -254,18 +260,19 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
     const list = slots.map((s) => ({ slot: s.slot, quality: s.quality ? { id: s.qualityId, ...s.quality } : null, ...(items[s.slot] || {}) }));
     const chk = checkPassing({ machine, date, today, items: list });
     if (chk.error) return toast(chk.error);
-    if (passers.length && !passerId) return toast('Choose who did the pessing.');
+    if (passers.length && !passerId) return toast(how === 'pasrami' ? 'Choose who did the pasrami.' : 'Choose who did the pessing.');
+    if (how === 'pasrami' && !remark.trim()) return toast('Write a remark: why it was pasrami.');
     setBusy(true);
     try {
       const ticked = list.filter((i) => i.on);
-      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report });
+      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report, how, remark });
       for (const { slot, id } of ids) {
         const it = items[slot];
         if (it.blob) await queuePhoto({ beamId: id, machineName: machine.name, date, slot, beamNo: it.beamNo, blob: it.blob });
       }
       if (passerId && !report) keep(PASSER_KEY, passerId);
       onClose();
-      afterSave(ctx, done, 'Pessing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
+      afterSave(ctx, done, (how === 'pasrami' ? 'Pasrami saved: ' : 'Pessing saved: ') + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
     } catch (e) {
       setBusy(false);
       toast(errorText(e));
@@ -281,12 +288,28 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
   }
 
   return (
-    <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : 'New pessing'} onClose={sheetClose} inline={inline}>
+    <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : pasramiOk ? 'New pessing or pasrami' : 'New pessing'} onClose={sheetClose} inline={inline}>
       {report && (
         <div class="card small" style="display:flex;gap:10px;align-items:center">
           {reportPhoto ? <img class="rphoto" src={reportPhoto} alt="Beam cart" /> : <div class="rphoto" />}
           <div class="grow">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that had no pessing, then type the beam no. and meters.{report.photo ? ' This photo is kept with the pessing.' : ''}</div>
         </div>
+      )}
+      {pasramiOk && (
+        <>
+          <div class="seg jc" style="margin-bottom:10px">
+            <button class={how === 'pessing' ? 'on' : ''} onClick={() => setHow('pessing')}>Beam pessing</button>
+            <button class={how === 'pasrami' ? 'on' : ''} onClick={() => setHow('pasrami')}>Beam pasrami</button>
+          </div>
+          <p class="small muted" style="margin:-4px 0 10px">{how === 'pasrami'
+            ? 'Pasrami: no beam on the loom to join to (or the old one was taken off). Paid the pasrami lump sum per beam.'
+            : 'Pessing: the new beam is joined to the beam already on the loom.'}</p>
+        </>
+      )}
+      {how === 'pasrami' && (
+        <label class="f">Remark (why pasrami)
+          <input value={remark} maxLength={200} placeholder="e.g. loom was empty after repair" onInput={(e) => setRemark(e.target.value)} />
+        </label>
       )}
       <div class="grid2">
         <label class="f">Machine
@@ -348,7 +371,7 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
         );
       })}
       <p class="small muted">All beams are ticked: they mostly get pessing on the same day. Untick one to save it on another date.</p>
-      <button class="btn" disabled={busy} onClick={save}>Save pessing</button>
+      <button class="btn" disabled={busy} onClick={save}>{how === 'pasrami' ? 'Save pasrami' : 'Save pessing'}</button>
     </Sheet>
   );
 }
@@ -431,16 +454,17 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
     }
   }
   function startEdit() {
-    setForm({ beamNo: beam.beamNo || '', meters: String(beam.meters || ''), colour: beam.colour || '', date: beam.date, passerId: beam.passerId || '' });
+    setForm({ beamNo: beam.beamNo || '', meters: String(beam.meters || ''), colour: beam.colour || '', date: beam.date, passerId: beam.passerId || '', how: isPasrami(beam) ? 'pasrami' : 'pessing', remark: beam.remark || '' });
     setEditing(true);
   }
   function saveEdit() {
     if (!String(form.beamNo).trim()) return toast('Type the beam no.');
     if (!(Number(form.meters) > 0)) return toast('Type the meters.');
     if (!form.date || form.date > today) return toast('Choose a date that is not in the future.');
+    if (form.how === 'pasrami' && !ctx.production && ctx.can('sal_pay', 'edit') && !String(form.remark).trim()) return toast('Write a remark: why it was pasrami.');
     const p = data.workers[form.passerId];
     run(
-      beamStore.editBeam(beam, { beamNo: String(form.beamNo).trim(), meters: Number(form.meters), colour: form.colour, date: form.date, passerId: form.passerId, passerName: p ? p.name : '' }, name),
+      beamStore.editBeam(beam, { beamNo: String(form.beamNo).trim(), meters: Number(form.meters), colour: form.colour, date: form.date, passerId: form.passerId, passerName: p ? p.name : '', ...(!ctx.production && ctx.can('sal_pay', 'edit') ? { how: form.how, remark: form.how === 'pasrami' ? String(form.remark).trim().slice(0, 200) : '' } : {}) }, name),
       toast,
       'Saved.'
     );
@@ -469,7 +493,8 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>
         <div class="pl"><span>Meters</span><b>{fmtInt(beam.meters)}</b></div>
         {beam.colour && <div class="pl"><span>Colour</span><b>{beam.colour}</b></div>}
-        <div class="pl"><span>Pessing</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
+        <div class="pl"><span>{isPasrami(beam) ? 'Pasrami' : 'Pessing'}</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
+        {isPasrami(beam) && <div class="pl"><span>Remark</span><b>{beam.remark || '—'}</b></div>}
         <div class="pl"><span>{st.state === 'finished' ? 'Beran' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
         {beam.finished && beam.finished.sentBy && <div class="small muted">Reported by {beam.finished.sentBy}, checked by {beam.finished.by}</div>}
         <div class="small muted" style="margin-top:6px">Saved by {beam.by}{beam.at ? ' · ' + shortDate(dateOfMs(beam.at)) + ', ' + timeIST(beam.at) : ''}</div>
@@ -508,6 +533,11 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
               {colours.map((c) => <button key={c} class={form.colour === c ? 'on' : ''} onClick={() => setForm({ ...form, colour: c })}>{c}</button>)}
             </div>
           )}
+          {!ctx.production && ctx.can('sal_pay', 'edit') && <div class="seg jc" style="margin:8px 0">
+            <button class={form.how !== 'pasrami' ? 'on' : ''} onClick={() => setForm({ ...form, how: 'pessing' })}>Beam pessing</button>
+            <button class={form.how === 'pasrami' ? 'on' : ''} onClick={() => setForm({ ...form, how: 'pasrami' })}>Beam pasrami</button>
+          </div>}
+          {form.how === 'pasrami' && !ctx.production && ctx.can('sal_pay', 'edit') && <label class="f">Remark (why pasrami)<input value={form.remark} maxLength={200} onInput={(e) => setForm({ ...form, remark: e.target.value })} /></label>}
           <label class="f">Date<input type="date" value={form.date} max={today} onInput={(e) => setForm({ ...form, date: e.target.value })} /></label>
           {passers.length > 0 && (
             <label class="f">Passed by
@@ -524,7 +554,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         </div>
       )}
       {ctx.can('sal_beam', 'delete') && (
-        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this pessing' : 'Delete this pessing'}</button>
+        <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this ' + (isPasrami(beam) ? 'pasrami' : 'pessing') : 'Delete this ' + (isPasrami(beam) ? 'pasrami' : 'pessing')}</button>
       )}
       {view && <PhotoViewer src={view} onClose={() => setView('')} />}
     </Sheet>
@@ -715,7 +745,7 @@ export function BeamsView({ ctx }) {
         {list.map((b) => (
           <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
             <div class="grow">
-              <div class="cat">{b.machineName} · {beamName(b.slot)} · No. {b.beamNo}</div>
+              <div class="cat">{b.machineName} · {beamName(b.slot)} · No. {b.beamNo}{isPasrami(b) ? ' · Pasrami' : ''}</div>
               <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
             </div>
             <span>{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : ''}</span>

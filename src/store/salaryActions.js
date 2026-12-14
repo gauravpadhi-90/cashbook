@@ -452,6 +452,8 @@ export function describeSalaryLog(it) {
       return who + ' deleted beam quality ' + it.name;
     case 'machine-beams':
       return who + ' set the beams of ' + it.name + ': ' + it.beams;
+    case 'beam-pasrami':
+      return who + ' saved a pasrami on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
     case 'beam-pass':
       return who + ' saved a pessing on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
     case 'beam-edit':
