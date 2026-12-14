@@ -380,3 +380,22 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .btn.getapp { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-bottom: 10px; text-decoration: none; text-align: center; }
 .btn.getapp small { font-weight: 500; font-size: 12px; color: var(--muted); }
 .btn.backhome { margin: 0 0 10px; }
+
+/* Open as a worker: a strip on top that says it is a preview (yellow) or sending for him (red). */
+.asworker {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  padding: 8px 12px;
+  border-bottom: 2px solid;
+}
+.asworker.look {
+  background: #fff4c2;
+  border-color: #c99a00;
+  color: #3d2e00;
+}
+.asworker.live {
+  background: #ffe0e0;
+  border-color: #b3261e;
+  color: #5c0f0a;
+}

@@ -14,6 +14,7 @@ import { publicSlots, beamName, slotsText } from '../lib/beams.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { LANGS, storedLang, storeLang, words } from '../lib/i18n.js';
 import { JobHome, rememberBeam } from './JobHome.jsx';
+import { setPreview } from '../lib/previewGate.js';
 
 // The job card page. A worker types his 4-digit PIN and sees his own card: his 15 days as a grid
 // (dates down, his machines across, totals), production only, and his total pay once paid.
@@ -249,7 +250,7 @@ function BeamFinished({ ids, workerName, t, onClose }) {
         rememberBeam(id);
         files.notify(looms.drive, id).catch(() => {});
       })
-      .catch(() => setState(t('notSent')));
+      .catch((e) => setState(e && e.code === 'preview' ? t('jcPreviewOnly') : t('notSent')));
   }
   return (
     <Sheet title={'🧵 ' + t('beamFinished')} onClose={onClose}>
@@ -328,7 +329,7 @@ function BeamPassed({ ids, workerName, t, onClose }) {
       setState('sent');
       files.notify(looms.drive, id).catch(() => {});
     } catch (e) {
-      setState(t('notSent'));
+      setState(e && e.code === 'preview' ? t('jcPreviewOnly') : t('notSent'));
     }
   }
 
@@ -427,6 +428,47 @@ function WorkerCard({ ids, onLeave, onMissing }) {
       </div>
       {beam === 'finished' && <BeamFinished ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}
       {beam === 'passed' && <BeamPassed ids={ids} workerName={c.name} t={t} onClose={() => setBeam('')} />}
+    </div>
+  );
+}
+
+// Open as a worker: his own job card screen, as he sees it on his phone. A preview by default
+// (nothing is sent, his phone is never set to ring here). canSend: a switch to send for him.
+function AsWorker({ worker, canSend, onBack }) {
+  const [send, setSend] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const t = words(storedLang());
+  setPreview({ send, name: worker.name }); // before his card's screen runs
+  useEffect(() => () => setPreview(null), []);
+  useEffect(() => {
+    const on = () => setBlocked(true);
+    window.addEventListener('jc-preview-blocked', on);
+    return () => window.removeEventListener('jc-preview-blocked', on);
+  }, []);
+  const name = worker.name;
+  const flip = () => {
+    if (send) return setSend(false);
+    if (window.confirm(t('jcSendSure', { name }))) {
+      setBlocked(false);
+      setSend(true);
+    }
+  };
+  const ids = { cardId: worker.cardId, payId: worker.payId };
+  return (
+    <div>
+      <div class={'asworker ' + (send ? 'live' : 'look')} role="status">
+        <div class="row" style="gap:8px;align-items:center">
+          <button class="btn small alt" onClick={onBack}>‹ {t('jcBack')}</button>
+          <b class="grow">{send ? '🔴 ' + t('jcAsSend', { name }) : '👁 ' + t('jcAsLook', { name })}</b>
+        </div>
+        {canSend && (
+          <button class={'btn small' + (send ? ' alt' : ' warn')} style="margin-top:6px;width:100%" onClick={flip}>
+            {send ? t('jcSendOff') : '📤 ' + t('jcSendOn', { name })}
+          </button>
+        )}
+        {blocked && !send && <div class="small" style="margin-top:6px">⚠️ {canSend ? t('jcAsBlocked', { name }) : t('jcPreviewOnly')}</div>}
+      </div>
+      <WorkerCard key={worker.cardId} ids={ids} onLeave={onBack} />
     </div>
   );
 }
@@ -676,6 +718,7 @@ function Office({ list, onLock }) {
   const [group, setGroup] = useState('');
   const [picked, setPicked] = useState('');
   const [cards, setCards] = useState({});
+  const [asWorker, setAsWorker] = useState(null); // open as this worker (his own screen)
 
   // Every worker's card, kept live.
   const cardKey = workers.map((w) => w.cardId).join(',');
@@ -715,6 +758,7 @@ function Office({ list, onLock }) {
     setKey(mkey);
   };
 
+  if (asWorker) return <AsWorker worker={asWorker} canSend onBack={() => setAsWorker(null)} />;
   let body;
   if (view === 'home') {
     body = <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />;
@@ -725,6 +769,7 @@ function Office({ list, onLock }) {
         <>
           <button class="linkbtn" style="margin:0 0 8px" onClick={() => setWorker(null)}>‹ All workers</button>
           <h3 class="h3" style="margin:0 0 8px">{worker.name} <span class="small muted">· {KINDS[worker.kind] || ''}</span></h3>
+          <button class="btn" style="margin:0 0 10px" onClick={() => setAsWorker(worker)}>👁 Open as {worker.name}</button>
           {c ? <CardBody c={c} pay={pay.data} from={from} to={to} halves={halves} today={today} /> : <div class="card empty">Opening the job card…</div>}
         </>
       );

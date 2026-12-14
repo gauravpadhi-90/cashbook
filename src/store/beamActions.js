@@ -1,6 +1,7 @@
 // Everything beam passing can change (salary/jacquard): beam qualities, each machine's beams,
 // passings (one record per beam passed), beam finished reports from the job cards, the passing
 // charges (pay side) and the machine list the job cards read.
+import { guardSend } from '../lib/previewGate.js';
 import { NOW, DEL } from './now.js';
 import { patternEnds, slotsText, beamName } from '../lib/beams.js';
 
@@ -134,6 +135,8 @@ export function makeBeamStore(backend) {
 
     // From a worker's job card (no login): card = his card's id, worker = the name on it.
     async sendReport({ card, worker, machine, slots }) {
+      const no = guardSend();
+      if (no) throw no;
       const id = backend.newId();
       await backend.commit([
         {
@@ -147,6 +150,8 @@ export function makeBeamStore(backend) {
 
     // Beam passed, from a worker's job card (no login): only the loom; the photo follows.
     async sendPassReport({ card, worker, machine }) {
+      const no = guardSend();
+      if (no) throw no;
       const id = backend.newId();
       await backend.commit([
         {
@@ -160,6 +165,8 @@ export function makeBeamStore(backend) {
 
     // The job card writes the Drive file's id on its Beam passed report, once.
     reportPhoto(reportId, { id, size }) {
+      const no = guardSend();
+      if (no) return Promise.reject(no);
       return backend.commit([{ path: S('beamReports', reportId), mode: 'update', data: { photo: { id, size: size || 0 } } }]);
     },
 

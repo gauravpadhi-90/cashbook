@@ -1,3 +1,4 @@
+import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { Sheet } from '../app/ui.jsx';
@@ -87,7 +88,7 @@ export function useMe(drive, card) {
 // In the Android app: tell the script which phone rings for this card.
 export function useRingPhone(drive, card, me) {
   useEffect(() => {
-    if (!inApp || !drive || !card || !me.worker) return undefined;
+    if (!inApp || !drive || !card || !me.worker || previewOn()) return undefined;
     const send = (tok) => {
       if (!tok || store.get(FCM_KEY + ':' + card) === tok) return;
       files
@@ -255,7 +256,7 @@ async function mediaFields(photo, voice) {
   return out;
 }
 
-const errText = (t, e) => (e && e.code === 'offline' ? t('notSent') : t('notSent') + (e && e.code ? ' (' + e.code + ')' : ''));
+const errText = (t, e) => (e && e.code === 'preview' ? t('jcPreviewOnly') : e && e.code === 'offline' ? t('notSent') : t('notSent') + (e && e.code ? ' (' + e.code + ')' : ''));
 
 // ---- Machine problem ----
 
@@ -633,7 +634,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           <small>{t('jcGetAppNote')}</small>
         </a>
       )}
-      <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>
+      {!previewOn() && <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>}
 
       {sheet === 'problem' && (
         <ProblemSheet t={t} drive={drive} card={ids.cardId} me={me} machines={machines} startLoom={startLoom} onClose={() => setSheet('')} />

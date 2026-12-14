@@ -1,6 +1,7 @@
 // Files in the other Gmail's Google Drive, through its small Google script (src/lib/files.js).
 // The script's link is kept in settings/drive (only the master sets it).
 import { NOW } from './now.js';
+import { guardSend, previewOn } from '../lib/previewGate.js';
 import { callScript, trialScript, codeError, blobToBase64, base64ToBlob, SCRIPT_VERSION } from '../lib/files.js';
 
 export function makeFileStore(backend) {
@@ -70,16 +71,25 @@ export function makeFileStore(backend) {
     },
     // From the job card, without a login: the script checks the report itself.
     notify(url, report) {
+      if (guardSend()) return Promise.resolve({ sent: 0 });
       if (trial || !url) return Promise.resolve({ sent: 0 });
       return callScript(url, { action: 'notify', report });
     },
     // The job card's repairs, saree faults and shift checks (the script checks the card itself).
     jobcard(url, body) {
+      // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
+      if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
+      if (!body || (body.action !== 'me' && body.action !== 'media')) {
+        const no = guardSend();
+        if (no) return Promise.reject(no);
+      }
       if (!url) return Promise.reject(codeError(trial ? 'trial' : 'no-drive'));
       return callScript(url, body);
     },
     // The photo of a Beam passed report, from the job card without a login.
     async cardPhoto(url, report, blob) {
+      const no = guardSend();
+      if (no) throw no;
       const data = await blobToBase64(blob);
       const r = await call(url, { action: 'cardPhoto', report, data });
       return { id: r.id, size: r.size };
