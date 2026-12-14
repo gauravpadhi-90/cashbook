@@ -93,6 +93,8 @@ export function fileErrorText(e) {
   if (code === 'not-ready') return "The app and its website don't match yet. Close and reopen the app, or try again in a few minutes.";
   if (code === 'needs-permission') return 'This update needs a new Google permission. Paste the script and settings once more on a computer (P&L › Setup › Google Drive).';
   if (code === 'script-api-off') return 'Turn on Google Apps Script API in the other Gmail (script.google.com/home/usersettings), then try again.';
+  if (code.startsWith('script-project-off')) return "Google says the Apps Script API is off for this script's own Google Cloud project, so it can't update itself. Update it by hand this time (Copy script, paste, Deploy › New version). Google said: " + code.slice(19, 220);
+  if (code.startsWith('rules-project-off')) return "Google says the Firebase Rules API is off for this script's Google Cloud project. Google said: " + code.slice(18, 220);
   if (code === 'rules-api-off') return 'Firebase Rules API is turned off for your Firebase project in Google Cloud. Turn it on, then try again.';
   if (code === 'bad-email') return "Set the shared login's email first (P&L › Setup › Logins).";
   if (code === 'bad-url') return 'The Google Drive link is wrong. Paste it again in P&L › Setup › Google Drive.';

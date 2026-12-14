@@ -567,6 +567,7 @@ test('the trial copy pretends the same: an old script, Update script, rules and 
   // An old script's refusal still says its version, so the app can offer the update.
   await assert.rejects(callScript('u', {}, async () => ({ json: async () => ({ ok: false, error: 'unknown-action', version: 2 }) })), { code: 'unknown-action', version: 2 });
   assert.match(fileErrorText({ code: 'script-api-off' }), /Google Apps Script API/);
+  assert.match(fileErrorText({ code: 'script-project-off Apps Script API has not been used in project 123' }), /by hand.*has not been used in project 123/);
   assert.match(fileErrorText({ code: 'needs-permission' }), /new Google permission/);
   assert.match(fileErrorText({ code: 'not-master' }), /master/);
 });

@@ -422,7 +422,9 @@ function apiResult(r, api) {
   var text = r.getContentText();
   if (code >= 200 && code < 300) return text ? JSON.parse(text) : {};
   if (/has not enabled the Apps Script API/i.test(text)) throw new Error('script-api-off');
-  if (/SERVICE_DISABLED|has not been used in project|it is disabled/i.test(text)) throw new Error(api + '-api-off');
+  // The API is off for the script's own Google Cloud project (not the Gmail's setting): keep
+  // Google's words, so the app can show exactly what to turn on.
+  if (/SERVICE_DISABLED|has not been used in project|it is disabled/i.test(text)) throw new Error(api + '-project-off ' + shortError(text));
   if (code === 401 || code === 403) throw new Error(api + '-refused ' + shortError(text));
   throw new Error(api + '-' + code + ' ' + shortError(text));
 }
