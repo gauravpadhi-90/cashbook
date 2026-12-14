@@ -91,10 +91,25 @@ jobs:
             echo "Telegram is not set up yet: skipped."
             exit 0
           fi
-          curl -sS --fail-with-body "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendDocument" \
-            --form-string "chat_id=$TELEGRAM_CHAT_ID" \
+          # A pasted secret can carry spaces, a line break, quotes or a leading "bot": take them off.
+          TOKEN=$(printf '%s' "$TELEGRAM_BOT_TOKEN" | tr -d '[:space:]<>"'"'")
+          TOKEN=${TOKEN#bot}
+          CHAT=$(printf '%s' "$TELEGRAM_CHAT_ID" | tr -d '[:space:]<>"'"'")
+          if ! printf '%s' "$TOKEN" | grep -Eq '^[0-9]+:[A-Za-z0-9_-]+$'; then
+            echo "::error::TELEGRAM_BOT_TOKEN does not look like a bot token (numbers, a colon, then letters). Paste only the token BotFather gave."
+            exit 1
+          fi
+          if ! printf '%s' "$CHAT" | grep -Eq '^(-?[0-9]+|@[A-Za-z0-9_]+)$'; then
+            echo "::error::TELEGRAM_CHAT_ID should be the group's number, like -100123456789."
+            exit 1
+          fi
+          if ! RES=$(curl -sS --fail-with-body "https://api.telegram.org/bot$TOKEN/sendDocument" \
+            --form-string "chat_id=$CHAT" \
             --form-string "caption=📲 Tashi Job Card, new version 1.${{ github.run_number }}. Tap the file, then Install (Update). आपका जॉब कार्ड ऐप: फाइल दबाएँ, फिर Install. ଫାଇଲ୍ ଦବାନ୍ତୁ, ତାପରେ Install." \
-            -F "document=@tashi-jobcard.apk;filename=Tashi-Job-Card-1.${{ github.run_number }}.apk" > /dev/null
+            -F "document=@tashi-jobcard.apk;filename=Tashi-Job-Card-1.${{ github.run_number }}.apk"); then
+            echo "::error::Telegram said: $(printf '%s' "$RES" | grep -o '"description":"[^"]*"' | head -1)"
+            exit 1
+          fi
           echo "Sent to Telegram."
       - uses: actions/upload-artifact@v4
         with:
