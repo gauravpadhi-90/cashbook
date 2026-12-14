@@ -818,9 +818,6 @@ function RepairsSheet({ ctx, onClose }) {
   );
 }
 
-// The Tashi Job Card Android app that rings for repairs: the version staff have.
-const RING_APP = 'https://github.com/gauravpadhi-90/cashbook/releases/latest/download/tashi-jobcard.apk';
-
 function cardLink() {
   return new URL('card/', location.href.split('?')[0].replace(/[^/]*$/, '')).href;
 }
@@ -860,7 +857,6 @@ export function MoreView({ ctx }) {
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Pessing and pasrami charges <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('repairs')}>🔧 Repairs and supervisors <span>›</span></button>}
-          {ctx.can('sal_pay') && <a class="linkrow" href={RING_APP} target="_blank" rel="noopener">📲 Ringing app for the master and helper (Android) <span>⬇</span></a>}
           {(access.master || ctx.can('sal_bill')) && <button class="linkrow" onClick={() => setSheet('prices')}>🏷️ Party prices (challan invoices) <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}
           {(ctx.can('sal_pay') || ctx.can('pnl')) && <button class="linkrow" onClick={() => setSheet('history')}>🕘 Change history <span>›</span></button>}
