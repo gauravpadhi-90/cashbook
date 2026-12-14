@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
 import {
-  cardIds, masterId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
+  cardIds, masterId, viewerId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, monthCompare,
 } from '../lib/salary.js';
 import { todayIST, ddmm, shortDate } from '../lib/dates.js';
@@ -378,9 +378,11 @@ function BeamPassed({ ids, workerName, t, onClose }) {
   );
 }
 
-function WorkerCard({ ids, onLeave, onMissing }) {
+function WorkerCard({ ids, onLeave, onMissing, viewer }) {
   const card = useDoc(S('cards', ids.cardId));
-  const pay = useDoc(S('cardPay', ids.payId));
+  const pay = useDoc(ids.payId ? S('cardPay', ids.payId) : null);
+  const others = useDoc(viewer ? S('cards', viewer) : null); // the office lets him open other cards
+  const [as, setAs] = useState(null); // open as this worker
   const today = todayIST();
   const [period, setPeriod] = useState(periodOf(today));
   const [beam, setBeam] = useState(''); // '' | 'finished' | 'passed'
@@ -396,6 +398,8 @@ function WorkerCard({ ids, onLeave, onMissing }) {
     if (card.ready && !card.data && onMissing) onMissing(card.error);
   }, [card]);
   if (!card.ready || !card.data) return <div class="center muted" style="text-align:center">Opening the job card…</div>;
+  const may = others.data && others.data.viewer ? others.data : null;
+  if (as) return <AsWorker worker={as} canSend={!!may && may.mode === 'send'} onBack={() => setAs(null)} />;
   const c = card.data;
   const { from, to } = periodRange(period);
   return (
@@ -412,7 +416,25 @@ function WorkerCard({ ids, onLeave, onMissing }) {
           ))}
         </div>
         {view === 'home' ? (
-          <JobHome t={t} ids={ids} c={c} looms={looms} onBeam={setBeam} onMyCard={() => setView('card')} onLeave={onLeave} />
+          <>
+            {may && (may.workers || []).length > 0 && (
+              <button class="btn alt" style="margin:0 0 10px" onClick={() => setView('others')}>👀 {t('jcOthers')}</button>
+            )}
+            <JobHome t={t} ids={ids} c={c} looms={looms} onBeam={setBeam} onMyCard={() => setView('card')} onLeave={onLeave} />
+          </>
+        ) : view === 'others' && may ? (
+          <>
+            <button class="btn alt backhome" onClick={() => setView('home')}>‹ {t('jcHome')}</button>
+            <h3 class="h3" style="margin:8px 0">👀 {t('jcOthers')}</h3>
+            <div class="card">
+              {(may.workers || []).map((w) => (
+                <button class="linkrow" key={w.cardId} onClick={() => setAs(w)}>
+                  {w.name}
+                  <span>👁 ›</span>
+                </button>
+              ))}
+            </div>
+          </>
         ) : (
           <>
         <button class="btn alt backhome" onClick={() => setView('home')}>‹ {t('jcHome')}</button>
@@ -954,7 +976,7 @@ export function CardApp() {
 
   useEffect(() => {
     setIds(null);
-    if (validPin(pin)) cardIds(pin).then(setIds);
+    if (validPin(pin)) Promise.all([cardIds(pin), viewerId(pin)]).then(([x, v]) => setIds({ ...x, viewerId: v }));
   }, [pin]);
 
   useEffect(() => {
@@ -1032,6 +1054,7 @@ export function CardApp() {
     <WorkerCard
       key={ids.cardId}
       ids={ids}
+      viewer={ids.viewerId}
       onLeave={forgetPin}
       onMissing={(err) => {
         setError(err ? 'Could not open the job card. Check the internet.' : 'Wrong PIN. Try again.');

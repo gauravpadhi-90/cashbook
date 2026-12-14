@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sal, beamStore } from './store.js';
 import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, pasramiRates, withPasramiRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
-import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups } from '../lib/salary.js';
+import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups, VIEW_MODES } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { shortDate, stampIST } from '../lib/dates.js';
@@ -158,6 +158,58 @@ function MasterPinCard({ ctx }) {
   );
 }
 
+// Who may open other workers' job cards with his own PIN. Look only: a preview, nothing is sent.
+// Look and send: he can also send for that worker. They see production, never pay.
+function ViewersCard({ ctx }) {
+  const { data, toast, name } = ctx;
+  const saved = data.workerPay._viewers || null;
+  const [list, setList] = useState(() => ({ ...((saved && saved.list) || {}) }));
+  const [busy, setBusy] = useState(false);
+  const workers = sortByName(data.workerList.filter((w) => w.active !== false));
+  const same = JSON.stringify(list) === JSON.stringify((saved && saved.list) || {});
+  const pick = (id, mode) => setList((l) => {
+    const n = { ...l };
+    if (mode) n[id] = mode;
+    else delete n[id];
+    return n;
+  });
+  async function save() {
+    setBusy(true);
+    try {
+      await sal.saveViewers({ viewers: list, old: saved, workerList: data.workerList, workerPay: data.workerPay }, name);
+      toast('Saved. They see it next time they open the job card.');
+    } catch (e) {
+      toast(errorText(e));
+    }
+    setBusy(false);
+  }
+  return (
+    <div class="card">
+      <b>Who can open other job cards</b>
+      <p class="small muted" style="margin:6px 0 10px">
+        They open it with their own PIN: a button "Other workers' job cards" shows on their job card. They see production, not pay.
+        Look only: nothing they press is sent. Look and send: they can also send for that worker.
+      </p>
+      {!workers.length && <div class="empty">No workers yet.</div>}
+      {workers.map((w) => {
+        const p = data.workerPay[w.id] || {};
+        const noPin = !validPin(p.pin);
+        return (
+          <div class="row" key={w.id} style="gap:8px;margin:0 0 6px">
+            <span class="grow">{w.name}{noPin ? ' ⚠️' : ''}</span>
+            <select value={list[w.id] || ''} disabled={noPin} aria-label={'Other job cards for ' + w.name} onChange={(e) => pick(w.id, e.target.value)}>
+              <option value="">Off</option>
+              {Object.entries(VIEW_MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+        );
+      })}
+      <p class="small muted" style="margin:4px 0 8px">⚠️ means no PIN yet.</p>
+      <button class="btn small" disabled={busy || same} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+    </div>
+  );
+}
+
 function WorkersSheet({ ctx, onClose }) {
   const { data } = ctx;
   const [form, setForm] = useState(null);
@@ -165,6 +217,7 @@ function WorkersSheet({ ctx, onClose }) {
   return (
     <Sheet title="Workers" onClose={onClose}>
       {ctx.can('sal_pay') && <MasterPinCard ctx={ctx} />}
+      {ctx.can('sal_pay', 'edit') && <ViewersCard ctx={ctx} />}
       {ctx.can('sal_staff', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add worker</button>}
       <div class="card">
         {!list.length && <div class="empty">No workers yet.</div>}

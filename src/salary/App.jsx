@@ -3,7 +3,7 @@ import { sal, beamStore, files } from './store.js';
 import { Loading, Sheet, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
-import { officeGroups, machinesListId } from '../lib/salary.js';
+import { officeGroups, machinesListId, viewerDocs } from '../lib/salary.js';
 import { publicMachines, openReports } from '../lib/beams.js';
 import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
 import { SheetView } from './Sheet.jsx';
@@ -177,6 +177,20 @@ function Main({ user, production }) {
     if (!master || !master.listId) return;
     const groups = officeGroups(config.machineGroups, data.machines);
     if (master.groupsSig !== JSON.stringify(groups)) sal.syncOfficeGroups(master, groups).catch(() => {});
+  }, [owner, data]);
+
+  // Workers allowed to open other job cards: keep their lists up to date (new workers, PINs, names).
+  useEffect(() => {
+    if (!owner || !access.can('sal_pay', 'edit') || !workerPay.ready || !workers.ready) return undefined;
+    const v = data.workerPay._viewers;
+    if (!v || !v.list) return undefined;
+    let live = true;
+    viewerDocs(v.list, data.workerList, data.workerPay).then(({ sig }) => {
+      if (live && sig !== v.sig) sal.saveViewers({ viewers: v.list, old: v, workerList: data.workerList, workerPay: data.workerPay }, null).catch(() => {});
+    });
+    return () => {
+      live = false;
+    };
   }, [owner, data]);
 
   // The machine list every job card reads for Beam finished (and where to send its notification):

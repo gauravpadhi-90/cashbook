@@ -3,7 +3,7 @@
 import { NOW, DEL } from './now.js';
 import { todayIST } from '../lib/dates.js';
 import { entrySummary } from '../lib/history.js';
-import { cardDay, workersInDay, buildCardDays, cardIds, masterId, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
+import { cardDay, workersInDay, buildCardDays, cardIds, masterId, viewerDocs, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
 import { HOW, HOW_UNIT, FROM_START } from '../lib/pnl.js';
 import { LOAN_TYPES } from '../lib/loans.js';
 
@@ -257,6 +257,18 @@ export function makeSalaryStore(backend) {
       return id;
     },
 
+    // Who may open other workers' job cards (viewers: { workerId: 'look' | 'send' }). Their lists are
+    // rewritten; lists no longer needed are deleted. by: null when only bringing the lists up to date.
+    async saveViewers({ viewers, old, workerList, workerPay }, by) {
+      const { docs, sig } = await viewerDocs(viewers, workerList, workerPay);
+      const ids = Object.keys(docs);
+      const writes = ids.map((id) => ({ path: S('cards', id), mode: 'set', data: docs[id] }));
+      for (const id of (old && old.ids) || []) if (!docs[id]) writes.push({ path: S('cards', id), mode: 'delete' });
+      writes.push({ path: S('workerPay', '_viewers'), mode: 'set', data: { list: viewers || {}, ids, sig } });
+      if (by) writes.push(log({ action: 'viewers', change: ids.length + ' may open other job cards', by }));
+      await backend.commit(writes);
+    },
+
     removeMasterPin(old, by) {
       const writes = [{ path: S('workerPay', '_master'), mode: 'delete' }];
       if (old && old.listId) writes.push({ path: S('cards', old.listId), mode: 'delete' });
@@ -490,6 +502,8 @@ export function describeSalaryLog(it) {
       return who + ' set the office master PIN';
     case 'master-change':
       return who + ' changed the office master PIN';
+    case 'viewers':
+      return who + ' set who may open other job cards (' + (it.change || '') + ')';
     case 'master-remove':
       return who + ' removed the office master PIN';
     case 'machine-design-remove':

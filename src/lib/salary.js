@@ -717,6 +717,33 @@ export function cardIndex(workerList, workerPayMap) {
   }));
 }
 
+// Who may open other workers' job cards with his own PIN (the office chooses, Salary › More ›
+// Workers). Each gets a list stored like a card, at an address only his PIN works out: the working
+// workers' names and card ids (production only: no pay ids), himself left out.
+export const VIEW_MODES = { look: 'Look only', send: 'Look and send' };
+export function viewerId(pin) {
+  return sha256hex('cashbook-viewer:' + pin);
+}
+export function viewerIndex(workerList, workerPayMap, selfId) {
+  return sortByName(workerList.filter((w) => w.id !== selfId && w.active !== false && w.cardId && workerPayMap[w.id] && workerPayMap[w.id].payId)).map((w) => ({
+    name: w.name,
+    kind: w.kind,
+    cardId: w.cardId,
+  }));
+}
+// viewers: { workerId: 'look' | 'send' } -> the lists to write: { docs: { id: data }, sig }.
+export async function viewerDocs(viewers, workerList, workerPayMap) {
+  const docs = {};
+  for (const [wid, mode] of Object.entries(viewers || {})) {
+    const pin = workerPayMap[wid] && workerPayMap[wid].pin;
+    const w = workerList.find((x) => x.id === wid);
+    if (!VIEW_MODES[mode] || !w || w.active === false || !validPin(pin)) continue;
+    docs[await viewerId(pin)] = { viewer: true, mode, workers: viewerIndex(workerList, workerPayMap, wid) };
+  }
+  const sig = JSON.stringify(Object.keys(docs).sort().map((id) => [id, docs[id]]));
+  return { docs, sig };
+}
+
 export function validPin(pin) {
   return /^\d{4}$/.test(String(pin || ''));
 }
