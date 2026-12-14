@@ -65,7 +65,7 @@ export function useBoard() {
   }, []);
   const b = useWatch(id ? S('cards', id) : null);
   const d = b.data || {};
-  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {} };
+  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {}, handover: d.handover || {} };
 }
 
 // This card's own saree faults (sent to him, or sent by him as supervisor).
@@ -359,7 +359,8 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
 // ---- Shift check ----
 
 export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) {
-  const [shift, setShift] = useState(done.start && !done.end ? 'end' : 'start');
+  // Only Shift end: it is also the next worker's shift start.
+  const shift = 'end';
   const [marks, setMarks] = useState({});
   const [state, setState] = useState('');
   const all = looms.every((m) => marks[m.id]);
@@ -387,10 +388,8 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) 
         <p>{t('jcNoMyLooms')}</p>
       ) : (
         <>
-          <div class="seg jc">
-            <button class={shift === 'start' ? 'on' : ''} onClick={() => setShift('start')}>🌅 {t('jcShiftStart')}</button>
-            <button class={shift === 'end' ? 'on' : ''} onClick={() => setShift('end')}>🌙 {t('jcShiftEnd')}</button>
-          </div>
+          <h3>🌙 {t('jcShiftEnd')}</h3>
+          <p class="small muted">{t('jcEndIsStart')}</p>
           <p class="stepq">{t('jcCheckLooms')}</p>
           {looms.map((m) => (
             <div class="checkrow" key={m.id}>
@@ -751,10 +750,20 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
 
       <section class="jcsec">
         <h3>🕐 {t('jcShiftCheck')}</h3>
-        <div class="jcrow">
-          <span class="grow">🌅 {t('jcShiftStart')}</span>
-          <span class={'pill ' + (check.start ? 'good' : 'warn')}>{check.start ? '✅ ' + t('jcCheckDone', { t: clock(check.start) }) : t('jcNotDone')}</span>
-        </div>
+        <p class="small muted">🌅 {t('jcShiftStart')}: {t('jcHandedOver')}</p>
+        {myLooms.map((m) => {
+          const h = board.handover[m.id];
+          return (
+            <div class="jcrow" key={m.id}>
+              <span class="grow"><b>{m.name}</b>{h ? <span class="small muted"> · {h.worker} · {clock(h.at)}</span> : null}</span>
+              {h ? (
+                <span class={'pill ' + (h.state === 'ok' ? 'good' : 'bad')}>{h.state === 'ok' ? '✅ ' + t('jcOk') : '⚠️ ' + t('jcProblem')}</span>
+              ) : (
+                <span class="pill warn">{t('jcNoHandover')}</span>
+              )}
+            </div>
+          );
+        })}
         <div class="jcrow">
           <span class="grow">🌙 {t('jcShiftEnd')}</span>
           <span class={'pill ' + (check.end ? 'good' : 'warn')}>{check.end ? '✅ ' + t('jcCheckDone', { t: clock(check.end) }) : t('jcNotDone')}</span>

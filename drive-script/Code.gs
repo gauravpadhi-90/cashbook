@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 12;
+var VERSION = 13;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -997,6 +997,7 @@ function readBoard() {
     checks: b.checks || {},
     biram: b.biram || {},
     biramAt: b.biramAt || 0,
+    handover: b.handover || {},
     faultSig: pf ? pf.sig || '' : '',
     faultPeople: pf ? pf.people || [] : [],
   };
@@ -1012,6 +1013,7 @@ function writeBoard(b, ps) {
     checks: b.checks,
     biram: b.biram || {},
     biramAt: b.biramAt || 0,
+    handover: b.handover || {},
   });
   var sig = JSON.stringify(b.faults);
   if (sig === b.faultSig) return;
@@ -1383,6 +1385,12 @@ function shiftCheck(req) {
   var c = b.checks[w.id] && b.checks[w.id].date === date ? b.checks[w.id] : { date: date, name: w.name };
   c[shift] = now;
   b.checks[w.id] = c;
+  // A Shift end report is the next worker's shift start: the board keeps each loom's last one.
+  if (shift === 'end') {
+    b.handover = b.handover || {};
+    for (var mid in items) b.handover[mid] = { at: now, workerId: w.id, worker: w.name, state: items[mid] };
+  }
+  for (var hid in b.handover || {}) if (!(b.handover[hid].at > now - 3 * 24 * HOUR)) delete b.handover[hid];
   for (var id in b.checks) if (b.checks[id].date < addDay(date, -1)) delete b.checks[id];
   writeBoard(b, ps);
   return { saved: true };

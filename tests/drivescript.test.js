@@ -805,3 +805,12 @@ test('the hourly check finds Beam beran sent before the script knew', () => {
   w.ctx.ringDue();
   assert.deepEqual(Object.keys(w.docs[BOARD].biram), ['m3']);
 });
+
+test('a Shift end report is the next worker\'s shift start on that loom', () => {
+  const { w } = factory();
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'ok', m4: 'bad' } }).saved);
+  const h = w.docs[BOARD].handover;
+  assert.equal(h.m3.worker, 'Ramesh');
+  assert.equal(h.m3.state, 'ok');
+  assert.equal(h.m4.state, 'problem');
+});
