@@ -794,3 +794,14 @@ test('Beam beran puts the loom on the board in purple until Beam pessing', () =>
   w.post({ action: 'notify', report: 'rep2aaaaaaaa' });
   assert.equal(w.docs[BOARD].biram.m3, undefined);
 });
+
+test('the hourly check finds Beam beran sent before the script knew', () => {
+  const { w } = factory();
+  const now = Date.now();
+  w.docs['salary/jacquard/beamReports/old1aaaaaaaa'] = { machineId: 'm3', machineName: 'M3', slots: [1], worker: 'Anand', state: 'yes', at: now - 3600000 };
+  w.docs['salary/jacquard/beamReports/old2aaaaaaaa'] = { machineId: 'm4', machineName: 'M4', slots: [1], worker: 'Anand', state: 'new', at: now - 7200000 };
+  w.docs['salary/jacquard/beamReports/old3aaaaaaaa'] = { kind: 'pass', machineId: 'm4', machineName: 'M4', slots: [], worker: 'Anand', state: 'new', at: now - 3600000 };
+  w.docs['salary/jacquard/beamReports/old4aaaaaaaa'] = { machineId: 'm5', machineName: 'M5', slots: [1], worker: 'Anand', state: 'no', at: now - 3600000 };
+  w.ctx.ringDue();
+  assert.deepEqual(Object.keys(w.docs[BOARD].biram), ['m3']);
+});

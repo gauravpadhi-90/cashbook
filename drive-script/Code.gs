@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 11;
+var VERSION = 12;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -346,19 +346,22 @@ function markBiram(rep, id) {
   writeBoard(b, people());
 }
 
-// Beam beran the office marked wrong, or older than 7 days, comes off the board.
-function cleanBiram(b) {
-  var changed = false;
-  var now = Date.now();
-  for (var mid in b.biram) {
-    var x = b.biram[mid];
-    var rep = x && x.report ? ownRead('salary/jacquard/beamReports/' + x.report) : null;
-    if (!x || !(x.at > now - 7 * 24 * HOUR) || !rep || rep.state === 'no') {
-      delete b.biram[mid];
-      changed = true;
-    }
+// Every hour the board is checked against the beam reports of the last 7 days: a loom whose
+// newest report is Beam beran (not marked wrong by the office) shows purple; Beam pessing clears it.
+function rebuildBiram(b, now) {
+  var since = now - 7 * 24 * HOUR;
+  var latest = {};
+  listDocs('salary/jacquard/beamReports').forEach(function (r) {
+    if (!r.machineId || !(r.at > since) || r.state === 'no') return;
+    if (!latest[r.machineId] || r.at > latest[r.machineId].at) latest[r.machineId] = r;
+  });
+  var out = {};
+  for (var mid in latest) {
+    var r = latest[mid];
+    if (r.kind !== 'pass') out[mid] = { report: r.id, at: r.at, worker: cleanName(r.worker || ''), slots: r.slots || [] };
   }
-  return changed;
+  b.biram = out;
+  b.biramAt = now;
 }
 
 // A worker's job card (no login) sends the photo of a Beam passed report: the beam cart at its loom.
@@ -993,6 +996,7 @@ function readBoard() {
     faults: pf ? pf.faults || [] : b.faults || [],
     checks: b.checks || {},
     biram: b.biram || {},
+    biramAt: b.biramAt || 0,
     faultSig: pf ? pf.sig || '' : '',
     faultPeople: pf ? pf.people || [] : [],
   };
@@ -1007,6 +1011,7 @@ function writeBoard(b, ps) {
     faults: [],
     checks: b.checks,
     biram: b.biram || {},
+    biramAt: b.biramAt || 0,
   });
   var sig = JSON.stringify(b.faults);
   if (sig === b.faultSig) return;
@@ -1410,7 +1415,15 @@ function ringDue() {
     return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
   });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
-  var biramChanged = Object.keys(b.biram).length && new Date(now).getMinutes() < 15 ? cleanBiram(b) : false;
+  var biramChanged = false;
+  if (!(b.biramAt > now - HOUR)) {
+    try {
+      rebuildBiram(b, now);
+      biramChanged = true;
+    } catch (e) {
+      // try again next time
+    }
+  }
   if (!due.length && !calls.length && !late.length) {
     if (biramChanged) writeBoard(b, people());
     return { rang: 0 };
