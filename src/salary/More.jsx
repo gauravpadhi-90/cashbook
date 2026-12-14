@@ -773,7 +773,7 @@ function RepairsSheet({ ctx, onClose }) {
   );
   return (
     <Sheet title="Repairs and supervisors" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">When a worker reports a machine problem on his job card, the people of that repair kind and the supervisors get a ringing call in the Tashi Job Card app. It rings again every hour (loom stopped) or every 6 hours (can wait) until it is repaired. ⚠️ = no job card PIN yet, so he can't get calls.</p>
+      <p class="small muted" style="margin-top:-6px">When a worker reports a machine problem on his job card, the people of that repair kind and the supervisors get a ringing call in the Tashi Job Card app. It rings again every hour (loom stopped) or every 6 hours (can wait) until it is repaired. Phones ring only from 8:30 AM to 8:30 PM; at night they get a quiet notification, and jobs still open ring at 8:30 AM. ⚠️ = no job card PIN yet, so he can't get calls.</p>
       {!setup ? <p class="muted">Opening…</p> : (
         <>
           <div class="card">

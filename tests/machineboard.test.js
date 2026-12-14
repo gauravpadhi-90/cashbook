@@ -61,3 +61,16 @@ test('repairers: helper first, master once passed', () => {
   assert.equal(fns.mayRepair(ps.byId.h, 'loom'), false);
   assert.equal(fns.mayRepair(ps.byId.m, 'jac'), true);
 });
+
+test('phones ring only 8:30 AM to 8:30 PM India time', () => {
+  const src = readFileSync(new URL('../drive-script/Code.gs', import.meta.url), 'utf8');
+  const grab = (name) => src.slice(src.indexOf('function ' + name + '('), src.indexOf('\n}\n', src.indexOf('function ' + name + '(')) + 3);
+  const f = new Function('var HOUR = 3600000; var RING_FROM = 510; var RING_TO = 1230; var IST_OFF = 330 * 60000;' + grab('quietNow') + grab('nextMorning') + 'return {quietNow, nextMorning};')();
+  const ist = (h, m) => Date.UTC(2026, 11, 14, h, m) - 330 * 60000;
+  assert.equal(f.quietNow(ist(8, 29)), true);
+  assert.equal(f.quietNow(ist(8, 30)), false);
+  assert.equal(f.quietNow(ist(20, 29)), false);
+  assert.equal(f.quietNow(ist(20, 30)), true);
+  assert.equal(f.nextMorning(ist(23, 0)), ist(8, 30) + 86400000);
+  assert.equal(f.nextMorning(ist(2, 0)), ist(8, 30));
+});

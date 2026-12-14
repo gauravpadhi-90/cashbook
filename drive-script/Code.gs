@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 9;
+var VERSION = 10;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -893,9 +893,31 @@ function appPhones(workerIds) {
 }
 
 // To the Android app: kind 'ring' rings until it is opened; 'note' sounds once; 'stop' ends a ring.
+// Phones ring only from 8:30 AM to 8:30 PM (India time). At other times a ring becomes a
+// quiet notification, and reminders wait until 8:30 AM.
+var RING_FROM = 8 * 60 + 30;
+var RING_TO = 20 * 60 + 30;
+var IST_OFF = 330 * 60 * 1000;
+
+function quietNow(now) {
+  var m = Math.floor(((now + IST_OFF) % (24 * HOUR)) / 60000);
+  return m < RING_FROM || m >= RING_TO;
+}
+
+// The next 8:30 AM, India time.
+function nextMorning(now) {
+  var dayStart = now - ((now + IST_OFF) % (24 * HOUR));
+  var at = dayStart + RING_FROM * 60000;
+  return at > now ? at : at + 24 * HOUR;
+}
+
 function ring(workerIds, kind, id, title, body, page) {
   var list = appPhones(workerIds);
   if (!list.length) return 0;
+  if (kind === 'ring' && quietNow(Date.now())) {
+    kind = 'note';
+    title = '🌙 ' + (title || '');
+  }
   var auth = ScriptApp.getOAuthToken();
   var reqs = list.map(function (p) {
     return {
@@ -1333,11 +1355,18 @@ function ringDue() {
     var mins = Math.round((now - d.at) / 60000);
     rang += ring(repairers(ps, d.type, d.reporterId, 'master'), 'ring', d.id, '⏱️ ' + bdTitle(d), 'Nobody started it in ' + mins + ' minutes. ' + bdBody(d), 'repairs');
   });
+  var quiet = quietNow(now);
   due.forEach(function (s) {
     if (passed[s.id]) return;
     var x = loadBd(s.id);
     var d = x.d;
     if (d.state !== 'open') return;
+    if (quiet) {
+      // Night: no reminder now; it rings at 8:30 AM if still open.
+      d.nextRing = nextMorning(now);
+      saveBd(x, b, ps);
+      return;
+    }
     d.rings = (d.rings || 0) + 1;
     d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
     var since = Math.max(1, Math.round((now - d.at) / HOUR));
@@ -1351,6 +1380,7 @@ function ringDue() {
     var f = ownRead(path);
     if (!f || f.state !== 'calling') return;
     if (now - f.at > FAULT_FOR) f.state = 'missed';
+    else if (quiet) f.nextRing = now + FAULT_EVERY;
     else {
       f.nextRing = now + FAULT_EVERY;
       rang += ring([f.workerId], 'ring', s.id, '🧵 Saree fault · come to ' + f.by, (f.machineName ? f.machineName + ': ' : '') + (f.note || 'Come and see it.'), 'home');
