@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 8;
+var VERSION = 9;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
@@ -68,6 +68,9 @@ var ACTIONS = {
   bdReport: bdReport,
   bdRepaired: bdRepaired,
   bdConfirm: bdConfirm,
+  bdStart: bdStart,
+  bdPass: bdPass,
+  repairReport: repairReport,
   fault: fault,
   faultComing: faultComing,
   shiftCheck: shiftCheck,
@@ -734,6 +737,11 @@ function problemLines(date, days, machines, workers, reports) {
 // again). A saree fault: the supervisor sends a worker a photo and a voice message; the worker's
 // phone rings every 15 minutes until he taps Coming.
 //
+// A kind of repair can have a back-up (the main master): its first people (the helper) get the
+// call; the back-up gets a note. When the first person taps Need master, or nobody taps I'm on it
+// in time (30 minutes when the loom is stopped, 3 hours when it can wait), the back-up's phone rings.
+// The back-up and the supervisors see a report of how the first people work.
+//
 // The board (a public record at an address every job card works out) lists what is open now, so
 // the job cards show it live; the 15-minute timer reads it to know what rings next.
 
@@ -745,6 +753,8 @@ var MEDIA_BYTES = 2 * 1024 * 1024;
 var RING_FN = 'ringDue';
 var CARD = /^[0-9a-f]{64}$/;
 var RID = /^[A-Za-z0-9]{12,40}$/;
+var PASS_URGENT = 30 * 60 * 1000;
+var PASS_WAIT = 3 * HOUR;
 
 function sha256hex(s) {
   return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
@@ -809,11 +819,14 @@ function people() {
   var out = {};
   listDocs('salary/jacquard/workers').forEach(function (w) {
     if (w.active === false || !pays[w.id]) return;
-    out[w.id] = { id: w.id, name: w.name || '', card: sha256hex('cashbook-card:' + pays[w.id]), types: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
+    out[w.id] = { id: w.id, name: w.name || '', card: sha256hex('cashbook-card:' + pays[w.id]), types: [], backup: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
   });
   setup.types.forEach(function (t) {
     (t.people || []).forEach(function (id) {
       if (out[id]) out[id].types.push(t.id);
+    });
+    (t.backup || []).forEach(function (id) {
+      if (out[id] && out[id].types.indexOf(t.id) < 0) out[id].backup.push(t.id);
     });
   });
   return { byId: out, setup: setup };
@@ -836,8 +849,9 @@ function me(req) {
   var w = whoIs(req.card, ps);
   return {
     worker: { id: w.id, name: w.name },
-    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
+    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name, backup: (t.backup || []).length > 0 }; }),
     mine: w.types,
+    backup: w.backup,
     supervisor: w.supervisor,
     // The supervisor picks the worker a saree fault goes to.
     workers: w.supervisor ? Object.keys(ps.byId).map(function (id) { return { id: id, name: ps.byId[id].name }; }).sort(byName) : [],
@@ -934,13 +948,32 @@ function keepMedia(path, folders, name, data, mime) {
   return { id: file.getId(), size: bytes.length, mime: cleanMime(mime) };
 }
 
-function repairers(ps, typeId, except) {
+// Who a breakdown rings now: its first people (stage 'first') or, once passed, its back-up people;
+// the supervisors always. all: everyone who may act on it (to stop the ringing).
+function repairers(ps, typeId, except, stage) {
   var out = [];
   for (var id in ps.byId) {
     var w = ps.byId[id];
-    if (id !== except && (w.supervisor || w.types.indexOf(typeId) >= 0)) out.push(id);
+    var first = w.types.indexOf(typeId) >= 0;
+    var back = w.backup.indexOf(typeId) >= 0;
+    var hit = stage === 'all' ? first || back : stage === 'master' ? back || (first && !hasBackup(ps, typeId)) : first;
+    if (id !== except && (w.supervisor || hit)) out.push(id);
   }
   return out;
+}
+
+function hasBackup(ps, typeId) {
+  var t = typeOf(ps, typeId);
+  return !!(t && (t.backup || []).length);
+}
+
+function backupPeople(ps, typeId, except) {
+  return Object.keys(ps.byId).filter(function (id) { return id !== except && ps.byId[id].backup.indexOf(typeId) >= 0; });
+}
+
+// Who may act on a breakdown: its first people, its back-up people, the supervisors.
+function mayRepair(w, typeId) {
+  return w.supervisor || w.types.indexOf(typeId) >= 0 || w.backup.indexOf(typeId) >= 0;
 }
 
 function supervisors(ps) {
@@ -960,6 +993,8 @@ function summary(d) {
     id: d.id, machineId: d.machineId, machineName: d.machineName, type: d.type, typeName: d.typeName, urgent: d.urgent,
     state: d.state, reporterId: d.reporterId, reporter: d.reporter, note: d.note || '', at: d.at, nextRing: d.nextRing || 0,
     repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
+    stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
+    passedAt: d.passedAt || 0, passWhy: d.passWhy || '',
   };
 }
 
@@ -983,7 +1018,7 @@ function bdReport(req) {
   var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
   var d = {
     machineId: mid, machineName: m.name || 'Loom', type: t.id, typeName: t.name, urgent: urgent, note: cleanName(req.note || ''),
-    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1,
+    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1, stage: 'first',
     photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
     history: [{ at: now, what: 'reported', by: w.name }],
@@ -993,7 +1028,9 @@ function bdReport(req) {
   b.open.push(summary(d));
   writeBoard(b, ps);
   ensureRingTimer();
-  var rang = ring(repairers(ps, t.id, w.id), 'ring', id, bdTitle(d), bdBody(d), 'repairs');
+  var rang = ring(repairers(ps, t.id, w.id, 'first'), 'ring', id, bdTitle(d), bdBody(d), 'repairs');
+  // The back-up (main master) hears of it once, without ringing.
+  ring(backupPeople(ps, t.id, w.id), 'note', id, '👀 ' + bdTitle(d), bdBody(d), 'repairs');
   return { id: id, rang: rang };
 }
 
@@ -1024,16 +1061,21 @@ function bdRepaired(req) {
   var w = whoIs(req.card, ps);
   var x = loadBd(req.id);
   var d = x.d;
-  if (!(w.supervisor || w.types.indexOf(d.type) >= 0)) throw new Error('not-allowed');
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
   if (d.state !== 'open') throw new Error('not-open');
   var now = Date.now();
+  if (!d.startedAt) {
+    d.startedAt = now;
+    d.startedBy = w.name;
+    d.startedById = w.id;
+  }
   d.state = 'repaired';
   d.repairedAt = now;
   d.repairedBy = w.name;
   d.repairedById = w.id;
   d.history = (d.history || []).concat([{ at: now, what: 'repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
-  ring(repairers(ps, d.type, ''), 'stop', d.id);
+  ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
   ring([d.reporterId], 'note', d.id, '✅ ' + d.machineName + ' repaired', w.name + ' says it is repaired. Check it and confirm.', 'home');
   return { state: d.state };
 }
@@ -1059,8 +1101,117 @@ function bdConfirm(req) {
   d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
   d.history = (d.history || []).concat([{ at: now, what: 'not repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
-  ring(repairers(ps, d.type, w.id), 'ring', d.id, '↩️ ' + bdTitle(d), w.name + ' says it is still not repaired.', 'repairs');
+  ring(repairers(ps, d.type, w.id, d.stage || 'first'), 'ring', d.id, '↩️ ' + bdTitle(d), w.name + ' says it is still not repaired.', 'repairs');
   return { state: d.state };
+}
+
+// I'm on it: the repair person has started. The ringing stops; he gets the reminders from now on.
+function bdStart(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  d.startedAt = now;
+  d.startedBy = w.name;
+  d.startedById = w.id;
+  if (w.backup.indexOf(d.type) >= 0 && (d.stage || 'first') === 'first') {
+    d.stage = 'master';
+    d.passedAt = d.passedAt || now;
+    d.passWhy = d.passWhy || 'took';
+  }
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: 'started', by: w.name }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, w.id, 'all'), 'stop', d.id);
+  return { state: d.state, startedAt: now };
+}
+
+// Need master: the first person can't fix it; the back-up's phone rings.
+function bdPass(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  if (!hasBackup(ps, d.type)) throw new Error('no-backup');
+  var now = Date.now();
+  passBd(d, now, 'asked', w.name, cleanName(req.note || ''));
+  saveBd(x, readBoard(), ps);
+  ring([w.id], 'stop', d.id);
+  ring(repairers(ps, d.type, w.id, 'master'), 'ring', d.id, '🙋 ' + bdTitle(d), w.name + ' needs you: could not repair it.' + (d.note ? ' ' + d.note : ''), 'repairs');
+  return { state: d.state, stage: d.stage };
+}
+
+function passBd(d, now, why, by, note) {
+  d.stage = 'master';
+  d.passedAt = now;
+  d.passWhy = why;
+  d.startedAt = 0;
+  d.startedBy = '';
+  d.startedById = '';
+  d.rings = (d.rings || 0) + 1;
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: why === 'late' ? 'passed: nobody started' : 'passed to master', by: by, note: note || '' }]);
+}
+
+// How the repair people worked in the last days (for the back-up people and the supervisors):
+// per person, jobs repaired, minutes to start and to repair, jobs passed to the master (asked or
+// late), jobs the worker said were still not repaired.
+function repairReport(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!(w.supervisor || w.backup.length)) throw new Error('not-allowed');
+  var days = Math.min(31, Math.max(1, Number(req.days) || 7));
+  var since = Date.now() - days * 24 * HOUR;
+  var kinds = w.supervisor ? null : w.backup;
+  var rows = {};
+  var row = function (id, name) {
+    if (!rows[id]) rows[id] = { id: id, name: name || (ps.byId[id] && ps.byId[id].name) || '?', done: 0, startMin: 0, starts: 0, fixMin: 0, fixes: 0, asked: 0, late: 0, reopened: 0, open: 0 };
+    return rows[id];
+  };
+  listDocs('salary/jacquard/breakdowns').forEach(function (d) {
+    if (!(d.at >= since)) return;
+    if (kinds && kinds.indexOf(d.type) < 0) return;
+    (d.history || []).forEach(function (h) {
+      if (h.what === 'passed to master') {
+        var who = Object.keys(ps.byId).filter(function (id) { return ps.byId[id].name === h.by; })[0];
+        if (who) row(who, h.by).asked++;
+      }
+    });
+    if (d.passWhy === 'late') {
+      Object.keys(ps.byId).forEach(function (id) {
+        if (ps.byId[id].types.indexOf(d.type) >= 0 && hasBackup(ps, d.type)) row(id).late++;
+      });
+    }
+    if (d.repairedById) {
+      var r = row(d.repairedById, d.repairedBy);
+      r.done++;
+      var from = d.stage === 'master' && d.passedAt ? d.passedAt : d.at;
+      if (d.startedAt && d.startedById === d.repairedById) {
+        r.startMin += Math.max(0, Math.round((d.startedAt - from) / 60000));
+        r.starts++;
+      }
+      r.fixMin += Math.max(0, Math.round((d.repairedAt - from) / 60000));
+      r.fixes++;
+      if (d.reopened) r.reopened += d.reopened;
+    } else if (d.state === 'open' && d.startedById) {
+      row(d.startedById, d.startedBy).open++;
+    }
+  });
+  var out = Object.keys(rows).map(function (id) {
+    var r = rows[id];
+    return {
+      name: r.name, done: r.done, open: r.open, asked: r.asked, late: r.late, reopened: r.reopened,
+      startMin: r.starts ? Math.round(r.startMin / r.starts) : null,
+      fixMin: r.fixes ? Math.round(r.fixMin / r.fixes) : null,
+      helper: ps.byId[id] ? ps.byId[id].types.some(function (t) { return hasBackup(ps, t); }) : false,
+    };
+  }).sort(function (a, b) { return (b.helper - a.helper) || byName(a, b); });
+  return { days: days, people: out };
 }
 
 function fault(req) {
@@ -1148,7 +1299,7 @@ function media(req) {
   var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
   var d = ownRead(path);
   if (!d) throw new Error('not-found');
-  var ok = req.of === 'fault' ? w.supervisor || d.workerId === w.id : w.supervisor || d.reporterId === w.id || w.types.indexOf(d.type) >= 0;
+  var ok = req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type);
   if (!ok) throw new Error('not-allowed');
   var ref = (req.what === 'audio' ? d.audio : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
@@ -1162,11 +1313,28 @@ function ringDue() {
   var b = readBoard();
   var now = Date.now();
   var due = b.open.filter(function (s) { return s.state === 'open' && s.nextRing <= now; });
+  // Nobody started it in time: it goes to the back-up (main master).
+  var late = b.open.filter(function (s) {
+    return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
+  });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
-  if (!due.length && !calls.length) return { rang: 0 };
+  if (!due.length && !calls.length && !late.length) return { rang: 0 };
   var ps = people();
   var rang = 0;
+  var passed = {};
+  late.forEach(function (s) {
+    if (!hasBackup(ps, s.type)) return;
+    var x = loadBd(s.id);
+    var d = x.d;
+    if (d.state !== 'open' || (d.stage || 'first') !== 'first' || d.startedAt) return;
+    passBd(d, now, 'late', 'timer', '');
+    saveBd(x, b, ps);
+    passed[d.id] = true;
+    var mins = Math.round((now - d.at) / 60000);
+    rang += ring(repairers(ps, d.type, d.reporterId, 'master'), 'ring', d.id, '⏱️ ' + bdTitle(d), 'Nobody started it in ' + mins + ' minutes. ' + bdBody(d), 'repairs');
+  });
   due.forEach(function (s) {
+    if (passed[s.id]) return;
     var x = loadBd(s.id);
     var d = x.d;
     if (d.state !== 'open') return;
@@ -1174,7 +1342,9 @@ function ringDue() {
     d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
     var since = Math.max(1, Math.round((now - d.at) / HOUR));
     saveBd(x, b, ps);
-    rang += ring(repairers(ps, d.type, d.reporterId), 'ring', d.id, '⏰ ' + bdTitle(d), 'Still not repaired after ' + since + ' hour' + (since > 1 ? 's' : '') + '. ' + bdBody(d), 'repairs');
+    // Once someone started it, only he gets the reminder.
+    var who = d.startedById ? [d.startedById] : repairers(ps, d.type, d.reporterId, d.stage || 'first');
+    rang += ring(who, 'ring', d.id, '⏰ ' + bdTitle(d), 'Still not repaired after ' + since + ' hour' + (since > 1 ? 's' : '') + '. ' + bdBody(d), 'repairs');
   });
   calls.forEach(function (s) {
     var path = 'salary/jacquard/faults/' + s.id;

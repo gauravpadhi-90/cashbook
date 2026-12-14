@@ -39,3 +39,25 @@ test('pending time in plain words', () => {
   assert.equal(pendingFor(now - 2 * 3600000, now), '2 h');
   assert.equal(pendingFor(now - 28 * 3600000, now), '1 day 4 h');
 });
+
+// The repair script's helper/master rules, read from Code.gs and run on sample people.
+import { readFileSync } from 'node:fs';
+test('repairers: helper first, master once passed', () => {
+  const src = readFileSync(new URL('../drive-script/Code.gs', import.meta.url), 'utf8');
+  const grab = (name) => src.slice(src.indexOf('function ' + name + '('), src.indexOf('\n}\n', src.indexOf('function ' + name + '(')) + 3);
+  const fns = new Function(grab('typeOf') + grab('repairers') + grab('hasBackup') + grab('backupPeople') + grab('mayRepair') + 'return {repairers, backupPeople, mayRepair};')();
+  const ps = {
+    setup: { types: [{ id: 'jac', backup: ['m'] }, { id: 'loom' }] },
+    byId: {
+      h: { id: 'h', types: ['jac'], backup: [], supervisor: false },
+      m: { id: 'm', types: ['loom'], backup: ['jac'], supervisor: false },
+      s: { id: 's', types: [], backup: [], supervisor: true },
+    },
+  };
+  assert.deepEqual(fns.repairers(ps, 'jac', '', 'first').sort(), ['h', 's']);
+  assert.deepEqual(fns.repairers(ps, 'jac', '', 'master').sort(), ['m', 's']);
+  assert.deepEqual(fns.repairers(ps, 'loom', '', 'first').sort(), ['m', 's']);
+  assert.deepEqual(fns.backupPeople(ps, 'jac', ''), ['m']);
+  assert.equal(fns.mayRepair(ps.byId.h, 'loom'), false);
+  assert.equal(fns.mayRepair(ps.byId.m, 'jac'), true);
+});

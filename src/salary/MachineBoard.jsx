@@ -106,6 +106,8 @@ export function MachineBoard({ t, card }) {
               </div>
               <div class="small"><b>{w('jcPendingFor', { t: pendingFor(b.at, now) })}</b> · {w('jcSince', { t: clock(b.at) })}</div>
               <div class="small">{w('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
+              {b.state === 'open' && b.startedAt > 0 && <div class="small">🔧 {w('jcOnItSince', { name: b.startedBy || '?', time: pendingFor(b.startedAt, now) })}</div>}
+              {b.state === 'open' && b.stage === 'master' && b.passWhy && b.passWhy !== 'took' && <div class="small">🧑‍🔧 {w(b.passWhy === 'late' ? 'jcPassedLate' : 'jcPassedAsked')}</div>}
               {b.state === 'repaired' && <div class="small">🔧 {w('jcRepairedByAt', { name: b.repairedBy || '?', t: clock(b.repairedAt) })}</div>}
               {card ? (
                 <MediaBtns t={w} drive={list.drive} card={card} of="breakdown" item={b} />

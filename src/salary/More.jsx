@@ -735,7 +735,7 @@ function RepairsSheet({ ctx, onClose }) {
     if (!st.ready) return;
     const d = st.data || {};
     setSetup(d);
-    setTypes((d.types || []).map((t) => ({ ...t, people: t.people || [] })));
+    setTypes((d.types || []).map((t) => ({ ...t, people: t.people || [], backup: t.backup || [] })));
     setSups(d.supervisors || []);
   }), []);
   const workers = sortByName(data.workerList.filter((w) => w.active !== false));
@@ -746,11 +746,11 @@ function RepairsSheet({ ctx, onClose }) {
   function addType(n) {
     if (types.length >= 20) return;
     const id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-    setTypes(types.concat([{ id, name: n || '', people: [] }]));
+    setTypes(types.concat([{ id, name: n || '', people: [], backup: [] }]));
     setOpen(id);
   }
   async function save() {
-    const clean = types.map((t) => ({ id: t.id, name: String(t.name || '').trim().slice(0, 30), people: t.people.slice(0, 20) })).filter((t) => t.name);
+    const clean = types.map((t) => ({ id: t.id, name: String(t.name || '').trim().slice(0, 30), people: t.people.slice(0, 20), backup: (t.backup || []).filter((id) => !t.people.includes(id)).slice(0, 20) })).filter((t) => t.name);
     if (!clean.length) return toast('Add at least one kind of repair with a name.');
     setBusy(true);
     try {
@@ -790,7 +790,16 @@ function RepairsSheet({ ctx, onClose }) {
               <button class="linkrow" onClick={() => setOpen(open === t.id ? '' : t.id)}>
                 🔧 {t.people.length ? t.people.map(nameOf).join(', ') : 'Nobody yet: tap to pick who repairs it'} <span>{open === t.id ? '⌃' : '›'}</span>
               </button>
-              {open === t.id && <Picker list={t.people} onPick={(id) => setType(i, { people: toggle(t.people, id) })} />}
+              {open === t.id && <Picker list={t.people} onPick={(id) => setType(i, { people: toggle(t.people, id), backup: (t.backup || []).filter((x) => x !== id) })} />}
+              <button class="linkrow" onClick={() => setOpen(open === 'b' + t.id ? '' : 'b' + t.id)}>
+                🧑‍🔧 {(t.backup || []).length ? 'Back-up: ' + t.backup.map(nameOf).join(', ') : 'Back-up (main master): none. Tap to pick'} <span>{open === 'b' + t.id ? '⌃' : '›'}</span>
+              </button>
+              {open === 'b' + t.id && (
+                <>
+                  <p class="small muted" style="margin:4px 0 8px">Pick a back-up only if the first person is a helper. The helper's phone rings first. The back-up gets a quiet note, and his phone rings if the helper taps Need master, or nobody taps I'm on it in 30 minutes (loom stopped) or 3 hours (can wait). He also sees the helper's jobs and a weekly report.</p>
+                  <Picker list={t.backup || []} onPick={(id) => setType(i, { backup: toggle(t.backup || [], id), people: t.people.filter((x) => x !== id) })} />
+                </>
+              )}
             </div>
           ))}
           {may && (

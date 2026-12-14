@@ -417,3 +417,16 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .mbm.good { background: #1e7a3c; border-color: #155c2c; }
 .mbm.warn { background: #f2b705; border-color: #b88a00; color: #2e2300; }
 .mbm.bad { background: #c62828; border-color: #8e1b1b; }
+
+/* Repairs: helper and master */
+.repair.watch { opacity: .92; border-style: dashed; }
+.repair .two { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.repair .two .btn { flex: 1 1 30%; }
+.jcsub { margin: 14px 0 6px; font-size: 15px; }
+.jcreport { margin-top: 12px; }
+.hreport { background: var(--card, #fff); border: 1px solid var(--line, #ddd); border-radius: 12px; padding: 10px; overflow-x: auto; }
+.hreport table.mini { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+.hreport th, .hreport td { padding: 5px 4px; border-bottom: 1px solid var(--line, #eee); text-align: center; white-space: nowrap; }
+.hreport th:first-child, .hreport td:first-child { text-align: left; }
+.hreport td.warn { color: #b26b00; font-weight: 600; }
+.hreport td.bad { color: #c0392b; font-weight: 600; }

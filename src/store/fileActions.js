@@ -79,7 +79,7 @@ export function makeFileStore(backend) {
     jobcard(url, body) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
-      if (!body || (body.action !== 'me' && body.action !== 'media')) {
+      if (!body || (body.action !== 'me' && body.action !== 'media' && body.action !== 'repairReport')) {
         const no = guardSend();
         if (no) return Promise.reject(no);
       }

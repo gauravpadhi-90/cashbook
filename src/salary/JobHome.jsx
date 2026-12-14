@@ -257,7 +257,7 @@ async function mediaFields(photo, voice) {
   return out;
 }
 
-const errText = (t, e) => (e && e.code === 'preview' ? t('jcPreviewOnly') : e && e.code === 'offline' ? t('notSent') : t('notSent') + (e && e.code ? ' (' + e.code + ')' : ''));
+const errText = (t, e) => (e && e.code === 'preview' ? t('jcPreviewOnly') : e && e.code === 'unknown-action' ? t('jcNeedScript') : e && e.code === 'offline' ? t('notSent') : t('notSent') + (e && e.code ? ' (' + e.code + ')' : ''));
 
 // ---- Machine problem ----
 
@@ -468,6 +468,80 @@ function BeamRow({ id, t }) {
   );
 }
 
+const mins = (ms) => {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+};
+
+// One open repair: who is on it and since when, and the buttons this person may use.
+function RepairJob({ t, b, me, myId, drive, card, busy, act, canPass, watching }) {
+  const now = Date.now();
+  const mineNow = b.startedById && b.startedById === myId;
+  const passed = (b.stage || 'first') === 'master';
+  return (
+    <div class={'repair' + (b.urgent ? ' urgent' : '') + (watching ? ' watch' : '')}>
+      <div class="row">
+        <b class="grow">{b.urgent ? '🚨 ' : '🕒 '}{b.machineName} · {b.typeName}</b>
+        <span class="small muted">{t('jcSince', { t: clock(b.at) })}</span>
+      </div>
+      <div class="small">{t('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
+      {passed && b.passWhy && b.passWhy !== 'took' && (
+        <div class="small"><span class="pill bad">{b.passWhy === 'late' ? '⏱️ ' + t('jcPassedLate') : '🙋 ' + t('jcPassedAsked')}</span></div>
+      )}
+      <div class="small">
+        {b.startedAt
+          ? <span class="pill good">🔧 {t('jcOnItSince', { name: mineNow ? t('jcYou') : b.startedBy, time: mins(now - b.startedAt) })}</span>
+          : <span class="pill warn">⌛ {t('jcNobodyYet', { time: mins(now - (passed && b.passedAt ? b.passedAt : b.at)) })}</span>}
+      </div>
+      <MediaBtns t={t} drive={drive} card={card} of="breakdown" item={b} />
+      {watching ? (
+        <button class="btn" disabled={busy} onClick={() => act(b.id, { action: 'bdStart', id: b.id })}>🙋 {t('jcIllDoIt')}</button>
+      ) : (
+        <div class="two">
+          {!mineNow && <button class="btn" disabled={busy} onClick={() => act(b.id, { action: 'bdStart', id: b.id })}>🙋 {t('jcOnIt')}</button>}
+          <button class="btn good" disabled={busy} onClick={() => act(b.id, { action: 'bdRepaired', id: b.id })}>🔧 {t('jcRepaired')}</button>
+          {canPass && (
+            <button class="btn bad" disabled={busy} onClick={() => window.confirm(t('jcNeedMasterSure')) && act(b.id, { action: 'bdPass', id: b.id })}>🆘 {t('jcNeedMaster')}</button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fmtMin = (m) => (m == null ? '–' : m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h');
+
+// How each repair person worked in the last 7 days.
+function HelperReport({ t, r, onClose }) {
+  return (
+    <div class="hreport">
+      <div class="row"><b class="grow">📊 {t('jcHelperReport')} · {t('jcLastDays', { n: r.days })}</b><button class="linkbtn" onClick={onClose}>✕</button></div>
+      {!r.people.length && <p class="small muted">{t('jcNoJobsYet')}</p>}
+      {r.people.length > 0 && (
+        <table class="mini">
+          <thead>
+            <tr><th>{t('jcWho')}</th><th>{t('jcDone')}</th><th>{t('jcToStart')}</th><th>{t('jcToRepair')}</th><th>{t('jcToMaster')}</th><th>{t('jcLate')}</th><th>{t('jcReopened')}</th></tr>
+          </thead>
+          <tbody>
+            {r.people.map((p) => (
+              <tr key={p.name}>
+                <td><b>{p.name}</b>{p.open ? <span class="small muted"> · {p.open} {t('jcOpenNow')}</span> : null}</td>
+                <td>{p.done}</td>
+                <td>{fmtMin(p.startMin)}</td>
+                <td>{fmtMin(p.fixMin)}</td>
+                <td class={p.asked ? 'warn' : ''}>{p.asked}</td>
+                <td class={p.late ? 'bad' : ''}>{p.late}</td>
+                <td class={p.reopened ? 'bad' : ''}>{p.reopened}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p class="small muted">{t('jcReportHelp')}</p>
+    </div>
+  );
+}
+
 export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   const drive = looms.drive;
   const board = useBoard();
@@ -491,9 +565,34 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   const myLooms = mine.length ? mine : [];
   const openOn = (id) => board.open.filter((b) => b.machineId === id && b.state !== 'closed');
 
-  const todo = board.open
-    .filter((b) => b.state === 'open' && me.worker && (me.supervisor || (me.mine || []).includes(b.type)))
-    .sort((a, b) => (b.urgent - a.urgent) || a.at - b.at);
+  // First people (the helper) see their kind's jobs until passed on; back-up people (the main
+  // master) see passed jobs to do, and watch the helper's jobs; supervisors see everything.
+  const mineT = me.mine || [];
+  const backT = me.backup || [];
+  const withBackup = new Set((me.types || []).filter((x) => x.backup).map((x) => x.id));
+  const stageOf = (b) => b.stage || 'first';
+  const isTodo = (b) => {
+    if (!me.worker || b.state !== 'open') return false;
+    if (me.supervisor) return true;
+    if (b.startedById === myId) return true;
+    if (mineT.includes(b.type)) return stageOf(b) === 'first' || !withBackup.has(b.type);
+    if (backT.includes(b.type)) return stageOf(b) === 'master';
+    return false;
+  };
+  const byAge = (a, b) => (b.urgent - a.urgent) || a.at - b.at;
+  const todo = board.open.filter(isTodo).sort(byAge);
+  const watch = board.open
+    .filter((b) => me.worker && !me.supervisor && b.state === 'open' && backT.includes(b.type) && stageOf(b) === 'first' && b.startedById !== myId)
+    .sort(byAge);
+  const [report, setReport] = useState(null);
+  async function loadReport() {
+    setReport({ loading: true });
+    try {
+      setReport(await files.jobcard(drive, { card: ids.cardId, action: 'repairReport', days: 7 }));
+    } catch (e) {
+      setReport({ error: errText(t, e) });
+    }
+  }
   const toConfirm = board.open.filter((b) => b.state === 'repaired' && myId && b.reporterId === myId);
   const myFaults = board.faults.filter((f) => f.workerId === myId && (f.state === 'calling' || f.state === 'missed'));
   const sentFaults = me.supervisor ? board.faults.filter((f) => f.byId === myId && f.at > Date.now() - 12 * 3600000) : [];
@@ -518,7 +617,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
     }
   }, [todo.length]);
 
-  const canRepairs = me.worker && (me.supervisor || (me.mine || []).length);
+  const canRepairs = me.worker && (me.supervisor || mineT.length || backT.length);
+  const canReport = me.worker && (me.supervisor || backT.length);
 
   return (
     <>
@@ -567,16 +667,21 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           <h3>🛠️ {t('jcRepairsToDo')} {todo.length ? <span class="pill bad">{todo.length}</span> : null}</h3>
           {!todo.length && <p class="muted small">✅</p>}
           {todo.map((b) => (
-            <div class={'repair' + (b.urgent ? ' urgent' : '')} key={b.id}>
-              <div class="row">
-                <b class="grow">{b.urgent ? '🚨 ' : '🕒 '}{b.machineName} · {b.typeName}</b>
-                <span class="small muted">{t('jcSince', { t: clock(b.at) })}</span>
-              </div>
-              <div class="small">{t('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
-              <MediaBtns t={t} drive={drive} card={ids.cardId} of="breakdown" item={b} />
-              <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdRepaired', id: b.id })}>🔧 {t('jcRepaired')}</button>
-            </div>
+            <RepairJob key={b.id} t={t} b={b} me={me} myId={myId} drive={drive} card={ids.cardId} busy={busy[b.id]} act={act}
+              canPass={withBackup.has(b.type) && mineT.includes(b.type) && stageOf(b) === 'first'} />
           ))}
+          {watch.length > 0 && <h4 class="jcsub">👀 {t('jcHelperJobs')}</h4>}
+          {watch.map((b) => (
+            <RepairJob key={b.id} t={t} b={b} me={me} myId={myId} drive={drive} card={ids.cardId} busy={busy[b.id]} act={act} watching />
+          ))}
+          {canReport && (
+            <div class="jcreport">
+              {!report && <button class="btn" onClick={loadReport}>📊 {t('jcHelperReport')}</button>}
+              {report && report.loading && <p class="small muted">…</p>}
+              {report && report.error && <p class="small out">{report.error}</p>}
+              {report && report.people && <HelperReport t={t} r={report} onClose={() => setReport(null)} />}
+            </div>
+          )}
         </section>
       )}
 
