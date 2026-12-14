@@ -644,8 +644,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
     }
   }, [todo.length]);
 
-  const canRepairs = me.worker && (me.supervisor || mineT.length || backT.length);
-  const canReport = me.worker && (me.supervisor || backT.length);
+  const canRepairs = !!(me.worker && (me.supervisor || mineT.length || backT.length));
+  const canReport = !!(me.worker && (me.supervisor || backT.length));
 
   return (
     <>
@@ -773,12 +773,6 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       <BeamReports t={t} />
 
       <button class="btn mycard" onClick={onMyCard}>📋 {t('jcMyCard')}</button>
-      {!inApp && (
-        <a class="btn alt getapp" href={APP_LINK}>
-          📲 {t('jcGetApp')}
-          <small>{t('jcGetAppNote')}</small>
-        </a>
-      )}
       {!previewOn() && <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>}
 
       {sheet === 'problem' && (
