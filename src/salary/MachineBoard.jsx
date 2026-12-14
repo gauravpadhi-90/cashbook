@@ -47,7 +47,8 @@ function useNow() {
 
 // t: the job card's words (English when not given). card: the job card's id, to open photos and
 // voice messages (only where a card is open).
-export function MachineBoard({ t, card, names }) {
+// onProblem(machineId): where given, the loom's sheet has a Report a problem button (workers).
+export function MachineBoard({ t, card, names, onProblem }) {
   const w = t || words('en');
   const list = useMachineList();
   const board = useBoard();
@@ -72,6 +73,7 @@ export function MachineBoard({ t, card, names }) {
         <span>🟣 {w('beamFinished')} {count.biram}</span>
       </div>
       {!rows.length && <p class="muted small">{w('jcNoLooms')}</p>}
+      {onProblem && rows.length > 0 && <p class="muted small">👆 {w('jcTapLoom')}</p>}
       <table class="mbtable">
         <tbody>
           {rows.map((r) => (
@@ -125,6 +127,22 @@ export function MachineBoard({ t, card, names }) {
               ) : null}
             </div>
           ))}
+          {(() => {
+            const h = board.handover[pick.id];
+            return (
+              <div class="jcrow">
+                <span class="grow">🌙 {w('jcLastShiftEnd')}{h ? <span class="small muted"> · {h.worker} · {clock(h.at)}</span> : null}</span>
+                {h ? (
+                  <span class={'pill ' + (h.state === 'ok' ? 'good' : 'bad')}>{h.state === 'ok' ? '✅ ' + w('jcOk') : '⚠️ ' + w('jcProblem')}</span>
+                ) : (
+                  <span class="pill warn">{w('jcNoHandover')}</span>
+                )}
+              </div>
+            );
+          })()}
+          {onProblem && (
+            <button class="btn bad big" onClick={() => { const id = pick.id; setPick(null); onProblem(id); }}>🔧 {w('jcMachineProblem')}</button>
+          )}
           <button class="btn alt" onClick={() => setPick(null)}>{w('done')}</button>
         </Sheet>
       )}

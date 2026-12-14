@@ -434,3 +434,5 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .repair.beamwait { border-color: #7b3fb5; background: #f4ecfb; }
 .mediarow { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .mediarow > .btn { flex: 1 1 45%; text-align: center; display: block; }
+.shiftline { width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); padding: 10px 12px; margin: 8px 0; font: inherit; }
+.shiftline.warn { border-color: var(--warn); }

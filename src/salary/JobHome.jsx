@@ -586,7 +586,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   }
   const mine = machines.filter((m) => names.has(m.name));
   const myLooms = mine.length ? mine : [];
-  const openOn = (id) => board.open.filter((b) => b.machineId === id && b.state !== 'closed');
+  const problemOn = (id) => { setStartLoom(id); setSheet('problem'); };
 
   // First people (the helper) see their kind's jobs until passed on; back-up people (the main
   // master) see passed jobs to do, and watch the helper's jobs; supervisors see everything.
@@ -687,7 +687,18 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <p class="small muted">⚠️ {t('notSent')} <button class="linkbtn" onClick={me.retry}>↻</button></p>
       )}
 
-      {canRepairs ? <MachineBoard t={t} card={ids.cardId} /> : me.worker && names.size > 0 && <MachineBoard t={t} names={names} />}
+      {canRepairs ? (
+        <MachineBoard t={t} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} />
+      ) : me.worker && names.size > 0 ? (
+        <MachineBoard t={t} names={names} onProblem={me.ready ? problemOn : undefined} />
+      ) : me.worker ? (
+        <section class="jcsec"><p class="muted small">{t('jcNoMyLooms')}</p></section>
+      ) : null}
+
+      <button class={'jcrow shiftline ' + (check.end ? 'good' : 'warn')} onClick={() => setSheet('shift')} disabled={!me.ready}>
+        <span class="grow">🌙 {t('jcShiftEnd')}</span>
+        <span class={'pill ' + (check.end ? 'good' : 'warn')}>{check.end ? '✅ ' + t('jcCheckDone', { t: clock(check.end) }) : t('jcNotDone')}</span>
+      </button>
 
       {canRepairs && (
         <section class="jcsec" id="repairs">
@@ -727,48 +738,6 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           })}
         </section>
       )}
-
-      <section class="jcsec">
-        <h3>🧺 {t('jcMyLooms')}</h3>
-        {!myLooms.length && <p class="muted small">{t('jcNoMyLooms')}</p>}
-        <div class="loomstatus">
-          {myLooms.map((m) => {
-            const o = openOn(m.id);
-            const stopped = o.some((x) => x.state === 'open' && x.urgent);
-            const waiting = o.some((x) => x.state === 'open');
-            const fixed = o.some((x) => x.state === 'repaired');
-            const st = stopped ? ['bad', '🚨', t('jcStopped')] : waiting ? ['warn', '🕒', t('jcWaitingRepair')] : fixed ? ['warn', '🔍', t('jcCheckConfirm')] : ['good', '✅', t('jcRunning')];
-            return (
-              <button key={m.id} class={'loomst ' + st[0]} onClick={() => { setStartLoom(m.id); setSheet('problem'); }} disabled={!me.ready}>
-                <b>{m.name}</b>
-                <span>{st[1]} {st[2]}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section class="jcsec">
-        <h3>🕐 {t('jcShiftCheck')}</h3>
-        <p class="small muted">🌅 {t('jcShiftStart')}: {t('jcHandedOver')}</p>
-        {myLooms.map((m) => {
-          const h = board.handover[m.id];
-          return (
-            <div class="jcrow" key={m.id}>
-              <span class="grow"><b>{m.name}</b>{h ? <span class="small muted"> · {h.worker} · {clock(h.at)}</span> : null}</span>
-              {h ? (
-                <span class={'pill ' + (h.state === 'ok' ? 'good' : 'bad')}>{h.state === 'ok' ? '✅ ' + t('jcOk') : '⚠️ ' + t('jcProblem')}</span>
-              ) : (
-                <span class="pill warn">{t('jcNoHandover')}</span>
-              )}
-            </div>
-          );
-        })}
-        <div class="jcrow">
-          <span class="grow">🌙 {t('jcShiftEnd')}</span>
-          <span class={'pill ' + (check.end ? 'good' : 'warn')}>{check.end ? '✅ ' + t('jcCheckDone', { t: clock(check.end) }) : t('jcNotDone')}</span>
-        </div>
-      </section>
 
       <BeamReports t={t} />
 
