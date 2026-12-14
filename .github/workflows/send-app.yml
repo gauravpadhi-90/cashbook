@@ -1,0 +1,72 @@
+# Sends a tested version of the Tashi Job Card app to the staff: makes that release the latest
+# (phones then offer the update, and the job card's Get the ringing app button gives it), and sends
+# the APK to the factory's Telegram group. Run it only once the owner has tried that version.
+# Needs the repository secrets TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID.
+name: Send the app to staff
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version to send, like jobcard-14 (empty: the newest version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make it the latest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_IN: ${{ inputs.tag }}
+        run: |
+          TAG=$(printf '%s' "$TAG_IN" | tr -d '[:space:]')
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=30" --jq '[.[] | select(.tag_name | test("^jobcard-[0-9]+$")) | .tag_name | ltrimstr("jobcard-") | tonumber] | max | "jobcard-\(.)"')
+          fi
+          if ! printf '%s' "$TAG" | grep -Eq '^jobcard-[0-9]+$'; then
+            echo "::error::No app version found to send."
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "${{ github.repository }}" --prerelease=false --latest \
+            --notes "The ringing job card app for Android. Open it from the job card's Get the ringing app button."
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern tashi-jobcard.apk --dir .
+          echo "VERSION=${TAG#jobcard-}" >> "$GITHUB_ENV"
+          echo "Made $TAG the latest version."
+      - name: Send the app to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram is not set up yet: skipped."
+            exit 0
+          fi
+          # The token is found even inside a pasted BotFather message or a getUpdates address.
+          TOKEN=$(printf '%s' "$TELEGRAM_BOT_TOKEN" | sed 's/：/:/g' | tr -d '[:space:]' | grep -Eo '[0-9]{5,}:[A-Za-z0-9_-]{20,}' | head -1)
+          CHAT=$(printf '%s' "$TELEGRAM_CHAT_ID" | tr -d '[:space:]<>"'"'")
+          case "$CHAT" in @*) ;; *) CHAT=$(printf '%s' "$CHAT" | grep -Eo -- '-?[0-9]{5,}' | head -1) ;; esac
+          if ! printf '%s' "$TOKEN" | grep -Eq '^[0-9]+:[A-Za-z0-9_-]+$'; then
+            if printf '%s' "$TELEGRAM_CHAT_ID" | grep -Eq '[0-9]{5,}:[A-Za-z0-9_-]{20,}'; then
+              echo "::error::The two Telegram secrets look swapped: the token is in TELEGRAM_CHAT_ID."
+            else
+              echo "::error::TELEGRAM_BOT_TOKEN does not look like a bot token (numbers, a colon, then letters). It has ${#TELEGRAM_BOT_TOKEN} characters, $(printf '%s' "$TELEGRAM_BOT_TOKEN" | tr -cd ':' | wc -c) colon(s) and $(printf '%s' "$TELEGRAM_BOT_TOKEN" | tr -cd '[:space:]' | wc -c) space(s). Paste only the token BotFather gave."
+            fi
+            exit 1
+          fi
+          if ! printf '%s' "$CHAT" | grep -Eq '^(-?[0-9]+|@[A-Za-z0-9_]+)$'; then
+            echo "::error::TELEGRAM_CHAT_ID should be the group's number, like -100123456789."
+            exit 1
+          fi
+          if ! RES=$(curl -sS --fail-with-body "https://api.telegram.org/bot$TOKEN/sendDocument" \
+            --form-string "chat_id=$CHAT" \
+            --form-string "caption=📲 Tashi Job Card, new version 1.$VERSION. Tap the file, then Install (Update). आपका जॉब कार्ड ऐप: फाइल दबाएँ, फिर Install. ଫାଇଲ୍ ଦବାନ୍ତୁ, ତାପରେ Install." \
+            -F "document=@tashi-jobcard.apk;filename=Tashi-Job-Card-1.$VERSION.apk"); then
+            echo "::error::Telegram said: $(printf '%s' "$RES" | grep -o '"description":"[^"]*"' | head -1)"
+            exit 1
+          fi
+          echo "Sent to Telegram."
