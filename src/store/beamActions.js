@@ -13,12 +13,19 @@ export function makeBeamStore(backend) {
     mode: backend.mode,
 
     // type: 'gada' or 'pattern' (which beam of a machine it can be).
-    saveQuality({ id, name, type, pattern, colours }, by) {
+    // machines: machines whose beams change with it: [{ id, name, beams, on }] (beams: the new
+    // beam quality ids, with this quality's own id put in by makeBeams; on: put on or taken off).
+    saveQuality({ id, name, type, pattern, colours, machines }, by) {
       const qid = id || backend.newId();
-      return backend.commit([
+      const writes = [
         { path: S('beamQualities', qid), mode: 'set', data: { name, type: type || '', pattern, colours, active: true } },
         log({ action: id ? 'beamq-edit' : 'beamq-add', name, ends: patternEnds(pattern), by }),
-      ]);
+      ];
+      for (const m of machines || []) {
+        writes.push({ path: S('machines', m.id), mode: 'update', data: { beams: m.makeBeams(qid) } });
+        writes.push(log({ action: 'machine-beams', name: m.name, beams: (m.on ? 'put on: ' : 'taken off: ') + name, by }));
+      }
+      return backend.commit(writes);
     },
 
     // Deleted: kept but hidden (old passings have their own copy). Only when no machine uses it.

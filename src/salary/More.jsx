@@ -433,6 +433,38 @@ function BeamQualityForm({ ctx, quality, onClose }) {
       : [{ yarn: '', ends: '' }, { yarn: '', ends: '' }, { yarn: '', ends: '' }]
   );
   const [colours, setColours] = useState(quality ? (quality.colours || []).join(', ') : '');
+  // The machines that carry this beam: ticked here, saved with it (on its Gada or Pattern beam).
+  const mayMachines = ctx.can('sal_staff', 'edit');
+  const allMachines = sortByName((data.machineList || []).filter((m) => m.active !== false));
+  const slotOf = (ty) => (BEAM_TYPES.find((t) => t.type === ty) || {}).slot || 0;
+  const [picked, setPicked] = useState(() => {
+    const sl = quality ? slotOf(quality.type) : 0;
+    return new Set(sl ? allMachines.filter((m) => (m.beams || [])[sl - 1] === quality.id).map((m) => m.id) : []);
+  });
+  const togglePick = (id) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+  function machineChanges(slot) {
+    const out = [];
+    if (!mayMachines || !slot) return out;
+    for (const m of allMachines) {
+      const cur = (m.beams || [])[slot - 1] || '';
+      const has = !!quality && cur === quality.id;
+      const want = picked.has(m.id);
+      if (has === want) continue;
+      const makeBeams = (qid) => {
+        const b = BEAM_TYPES.map((t) => (m.beams || [])[t.slot - 1] || '');
+        b[slot - 1] = want ? qid : '';
+        while (b.length && !b[b.length - 1]) b.pop();
+        return b;
+      };
+      out.push({ id: m.id, name: m.name, on: want, makeBeams });
+    }
+    return out;
+  }
   const pattern = cleanPattern(lines);
   const usedOn = quality ? machinesUsing(sortByName(data.machineList), quality.id).map((u) => u.machine.name + ' (' + u.name + ')') : [];
   const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -441,7 +473,8 @@ function BeamQualityForm({ ctx, quality, onClose }) {
     if (!qname.trim()) return toast('Enter a name for the beam quality.');
     if (!pattern.length || pattern.some((p) => !p.yarn || !p.ends)) return toast('Each pattern line needs the yarn and its ends.');
     if (quality && quality.type && type !== quality.type && usedOn.length) return toast('It is on ' + usedOn.join(', ') + ': take it off first to change its beam.');
-    run(beamStore.saveQuality({ id: quality ? quality.id : undefined, name: qname.trim(), type, pattern, colours: cleanColours(colours) }, name), toast, 'Saved.');
+    const machines = machineChanges(slotOf(type));
+    run(beamStore.saveQuality({ id: quality ? quality.id : undefined, name: qname.trim(), type, pattern, colours: cleanColours(colours), machines }, name), toast, machines.length ? 'Saved, with ' + machines.length + (machines.length === 1 ? ' machine changed.' : ' machines changed.') : 'Saved.');
     onClose();
   }
   function remove() {
@@ -480,6 +513,36 @@ function BeamQualityForm({ ctx, quality, onClose }) {
           <input value={colours} onInput={(e) => setColours(e.target.value)} placeholder="Red, White, Blue" />
         </label>
       </fieldset>
+      {mayMachines && (
+        <div class="card" style="margin:12px 0">
+          <h3 class="h3">Machines with this beam</h3>
+          {!type ? (
+            <p class="small muted">Choose the beam first (Gada or Pattern), then tick its machines.</p>
+          ) : (
+            <>
+              <p class="small muted" style="margin:-4px 0 8px">Tick the machines that get this {TYPE_NAMES[type]}. It takes the place of the beam quality they have now.</p>
+              <div class="mediarow" style="margin-bottom:8px">
+                <button class="btn small alt" onClick={() => setPicked(new Set(allMachines.map((m) => m.id)))}>Tick all</button>
+                <button class="btn small alt" onClick={() => setPicked(new Set())}>Untick all</button>
+              </div>
+              {!allMachines.length && <p class="small muted">No machines yet (More › Machines).</p>}
+              <div class="qmachines">
+                {allMachines.map((m) => {
+                  const cur = (m.beams || [])[slotOf(type) - 1];
+                  const other = cur && (!quality || cur !== quality.id) ? data.beamQualities[cur] : null;
+                  return (
+                    <label key={m.id} class={'qm' + (picked.has(m.id) ? ' on' : '')}>
+                      <input type="checkbox" checked={picked.has(m.id)} onChange={() => togglePick(m.id)} />
+                      <b>{m.name}</b>
+                      {other && <span class="small muted">{picked.has(m.id) ? 'was ' : 'now '}{other.name}</span>}
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {usedOn.length > 0 && <p class="small muted">On {usedOn.join(', ')}. A change here applies to new pessing; old pessing keeps its pattern.</p>}
       {edit && <button class="btn" onClick={save}>Save</button>}
       {canDelete && (

@@ -436,3 +436,7 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .mediarow > .btn { flex: 1 1 45%; text-align: center; display: block; }
 .shiftline { width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); padding: 10px 12px; margin: 8px 0; font: inherit; }
 .shiftline.warn { border-color: var(--warn); }
+.qmachines { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.qm { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid var(--line); border-radius: 12px; padding: 8px 4px; text-align: center; }
+.qm.on { border-color: var(--good); }
+.qm input { width: 20px; height: 20px; margin: 0; }
