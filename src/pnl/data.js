@@ -120,6 +120,7 @@ export function usePnlInput(on, today, loanView) {
   const workerPay = useCol('workerPay', on);
   const designs = useCol('designs', on);
   const beams = useCol('beams', on);
+  const pasramiPays = useCol('pasramiPays', on);
   const pd0 = usePnlData(on);
   const book = useBook(on);
   const pbFrom = monthKey(pd0.settings.startDate || shiftMonth(monthKey(today), -5) + '-01');
@@ -158,6 +159,7 @@ export function usePnlInput(on, today, loanView) {
       workers: data.workerList,
       workerPay: data.workerPay,
       beams: beams.items,
+      pasramiPays: pasramiPays.items,
       beamRates: ((data.workerPay._beamRates || {}).rates) || [],
       prices: pd.prices,
       expenses: pd.expenses,
@@ -172,7 +174,7 @@ export function usePnlInput(on, today, loanView) {
       loans: pd.loans,
       loanView,
     }),
-    [start, today, data, pd, book, loanView, beams],
+    [start, today, data, pd, book, loanView, beams, pasramiPays],
   );
 
   const cols = [workers, machines, days, workerPay, designs];

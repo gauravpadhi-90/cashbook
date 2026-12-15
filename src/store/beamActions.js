@@ -90,6 +90,44 @@ export function makeBeamStore(backend) {
       return { ids, done: backend.commit(writes) };
     },
 
+    // Beam pasrami: one beam quality put on the ticked machines (no beam to join to). One record per
+    // machine, on the slot that quality's kind takes. machines: [{ machine, slot }]. Not paid monthly:
+    // a pasrami payment ticks it later. Returns the new ids at once (the photo waits under the first).
+    savePasrami({ quality, machines, date, passer, remark, email, by }) {
+      const ids = [];
+      const writes = [];
+      for (const { machine, slot } of machines) {
+        const id = backend.newId();
+        ids.push({ machineId: machine.id, id });
+        writes.push({
+          path: S('beams', id),
+          mode: 'create',
+          data: {
+            machineId: machine.id,
+            machineName: machine.name,
+            slot,
+            qualityId: quality.id,
+            qualityName: quality.name,
+            ends: patternEnds(quality.pattern),
+            pattern: quality.pattern || [],
+            colour: '',
+            beamNo: '',
+            meters: 0,
+            date,
+            passerId: passer ? passer.id : '',
+            passerName: passer ? passer.name : '',
+            how: 'pasrami',
+            remark: String(remark || '').trim().slice(0, 200),
+            email,
+            by,
+            at: NOW,
+          },
+        });
+      }
+      writes.push(log({ action: 'beam-pasrami', name: machines.map((m) => m.machine.name).join(', '), beams: quality.name, date, by }));
+      return { ids, done: backend.commit(writes) };
+    },
+
     // changes: beam no., meters, colour, date, passing worker.
     editBeam(beam, changes, by) {
       return backend.commit([

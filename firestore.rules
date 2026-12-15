@@ -233,6 +233,20 @@ service cloud.firestore {
         && d.email == myEmail() && d.at == request.time
         && (!('photo' in d) || reportPhoto(d.photo));
     }
+    // A Beam pasrami payment (sums in rupees), saved by the login itself, at the server's time.
+    function validPasramiPay(d) {
+      return d.keys().hasOnly(['date', 'beamIds', 'machines', 'bill', 'paid', 'discount', 'pending', 'mode',
+          'remark', 'settles', 'email', 'by', 'at', 'cashEntryId'])
+        && d.date is string && d.date.size() == 10
+        && d.beamIds is list && d.beamIds.size() <= 100 && d.machines is list && d.machines.size() <= 100
+        && d.settles is list && d.settles.size() <= 50
+        && (d.beamIds.size() > 0 || d.settles.size() > 0)
+        && d.bill is number && d.paid is number && d.discount is number && d.pending is number
+        && d.bill >= 0 && d.paid >= 0 && d.discount >= 0 && d.pending >= 0
+        && d.mode in ['cash', 'bank']
+        && d.remark is string && d.remark.size() <= 200
+        && d.email == myEmail() && d.at == request.time;
+    }
     // A passing saved from a worker's Beam passed report keeps that report's photo.
     function reportPhoto(p) {
       return p is map && p.keys().hasOnly(['state', 'id', 'size', 'email', 'at', 'report'])
@@ -367,6 +381,13 @@ service cloud.firestore {
       match /pays/{id} {
         allow read: if can('sal_pay', 'see');
         allow create, update: if can('sal_pay', 'add');
+        allow delete: if can('sal_pay', 'delete');
+      }
+      // Beam pasrami payments: occasional, mostly cash. Kept as saved; a wrong one is deleted.
+      match /pasramiPays/{id} {
+        allow read: if can('sal_pay', 'see') || pnlSee();
+        allow create: if can('sal_pay', 'add') && validPasramiPay(request.resource.data);
+        allow update: if false;
         allow delete: if can('sal_pay', 'delete');
       }
       match /pnl/{id} {

@@ -176,7 +176,7 @@ export function PayView({ ctx }) {
               )}
               {w.kind === 'beam' && (
                 period.endsWith('-2') ? (
-                  <div class="pl"><span>Beam pessing and pasrami: {calc.beams} beam{calc.beams === 1 ? '' : 's'} in {monthLabel(period.slice(0, 7))}</span><b>{rupees(calc.beamPay)}</b></div>
+                  <div class="pl"><span>Beam pessing: {calc.beams} beam{calc.beams === 1 ? '' : 's'} in {monthLabel(period.slice(0, 7))}</span><b>{rupees(calc.beamPay)}</b></div>
                 ) : (
                   <div class="pl small muted"><span>Paid once a month, with the 16th to the month's end.</span></div>
                 )
@@ -215,7 +215,7 @@ export function PayView({ ctx }) {
 
             {(calc.beamMissing || []).length > 0 && (
               <div class="warn" style="margin:8px 0 0">
-                ⚠️ {calc.beamMissing.some((b) => b.how !== 'pasrami') ? 'No pessing charge for ' + [...new Set(calc.beamMissing.filter((b) => b.how !== 'pasrami').map((b) => fmtInt(b.ends)))].join(', ') + ' ends. ' : ''}{calc.beamMissing.some((b) => b.how === 'pasrami') ? 'No Beam pasrami lump sum set. ' : ''}Set it in More › Pessing and pasrami charges.
+                ⚠️ No pessing charge for {[...new Set(calc.beamMissing.map((b) => fmtInt(b.ends)))].join(', ')} ends. Set it in More › Pessing charges.
               </div>
             )}
 

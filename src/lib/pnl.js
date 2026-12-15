@@ -9,7 +9,7 @@ import { designOn, rateOn, meterValue, datesIn } from './salary.js';
 import { toPaise } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
 import { emiSeen } from './passbook.js';
-import { passingOn, fmtInt, beamName } from './beams.js';
+import { passingOn, pasramiPaysOn, fmtInt, beamName } from './beams.js';
 
 // The P&L three ways: without any loan amount, with the loans' interest, or with interest and
 // principal (the whole EMIs and repayments).
@@ -243,19 +243,26 @@ function oneDay(input, prep, date, pw) {
     .concat(incItems);
   if (wageList.length) groups.push({ key: 'wages', label: 'Meter wages', items: wageList });
 
-  // Beam passing: the charge of every beam passed this day (the passing worker is paid monthly).
+  // Beam pessing: the charge of every beam joined this day (the passing worker is paid monthly).
   const passing = passingOn(input.beams, input.beamRates, date);
   if (passing.items.length) {
     groups.push({
       key: 'passing',
-      label: 'Beam pessing and pasrami',
-      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot) + (beam.how === 'pasrami' ? ' · pasrami' : ''), amount, note: (beam.how === 'pasrami' ? 'Pasrami lump sum' + (beam.remark ? ': ' + beam.remark : '') : fmtInt(beam.ends) + ' ends') + (beam.passerName ? ' · ' + beam.passerName : '') })),
+      label: 'Beam pessing',
+      items: passing.items.map(({ beam, amount }) => ({ name: beam.machineName + ' · ' + beamName(beam.slot), amount, note: fmtInt(beam.ends) + ' ends' + (beam.passerName ? ' · ' + beam.passerName : '') })),
     });
   }
   if (passing.missing.length) {
-    const pes = passing.missing.filter((b) => b.how !== 'pasrami');
-    if (pes.length) warnings.push({ level: 'warn', text: 'No pessing charge for ' + [...new Set(pes.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Pessing and pasrami charges): that pessing is missing.' });
-    if (pes.length < passing.missing.length) warnings.push({ level: 'warn', text: 'No Beam pasrami lump sum in the Salary app (More › Pessing and pasrami charges): that pasrami is missing.' });
+    warnings.push({ level: 'warn', text: 'No pessing charge for ' + [...new Set(passing.missing.map((b) => fmtInt(b.ends)))].join(', ') + ' ends in the Salary app (More › Pessing charges): that pessing is missing.' });
+  }
+  // Beam pasrami: occasional, paid by itself. What was paid that day counts (the bill is typed by hand).
+  const pasrami = pasramiPaysOn(input.pasramiPays, date);
+  if (pasrami.length) {
+    groups.push({
+      key: 'pasrami',
+      label: 'Beam pasrami',
+      items: pasrami.map(({ pay, amount }) => ({ name: (pay.machines || []).join(', ') || 'Earlier pending', amount, note: (pay.mode === 'bank' ? 'Bank' : 'Cash') + (pay.remark ? ' · ' + pay.remark : '') })),
+    });
   }
 
   // Staff from the Salary app, and the expense list, under their headings.
@@ -502,6 +509,23 @@ export function machinesFor(input, from, to) {
         r.wages += amount;
         r.passing = (r.passing || 0) + amount;
       }
+    }
+  }
+  // Beam pasrami payments in these dates: split evenly over the looms each one paid for.
+  if (f <= t) {
+    const loomOf = {};
+    for (const b of input.beams || []) loomOf[b.id] = b.machineId;
+    for (const pay of input.pasramiPays || []) {
+      if (pay.date < f || pay.date > t || !(Number(pay.paid) > 0)) continue;
+      const amount = toPaise(pay.paid);
+      const ids = [...new Set((pay.beamIds || []).map((id) => loomOf[id]).filter(Boolean))];
+      ids.forEach((mid, i) => {
+        const each = Math.floor(amount / ids.length);
+        const share = i === ids.length - 1 ? amount - each * (ids.length - 1) : each;
+        const r = row(mid);
+        r.wages += share;
+        r.passing = (r.passing || 0) + share;
+      });
     }
   }
   const list = Object.values(rows)

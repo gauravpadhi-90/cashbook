@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sal, beamStore } from './store.js';
-import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, pasramiRates, withPasramiRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
+import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
 import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups, VIEW_MODES } from '../lib/salary.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
@@ -81,7 +81,7 @@ function WorkerForm({ ctx, worker, onClose }) {
             </label>
           )}
           {kind === 'meter' && <p class="small muted" style="margin-top:-4px">Paid per meter at the rate of the design on the machine.</p>}
-          {kind === 'beam' && <p class="small muted" style="margin-top:-4px">Beam pessing and pasrami: paid once a month for every beam he did, at the pessing charge for its ends or the pasrami lump sum (More › Pessing and pasrami charges).</p>}
+          {kind === 'beam' && <p class="small muted" style="margin-top:-4px">Beam pessing and pasrami: paid once a month for every beam pessing he did, at the charge for its ends (More › Pessing charges). Beam pasrami is paid by itself on the Beams tab.</p>}
           <label class="f">Job card PIN (4 digits)
             <div class="row" style="gap:8px;margin-top:4px">
               <input class="plain grow" inputMode="numeric" maxLength={4} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
@@ -598,37 +598,10 @@ function PassingChargesSheet({ ctx, onClose }) {
     run(beamStore.saveRates(withRate(rates, ends, f.from, Number(f.amount)), change, name), toast, 'Saved.');
     setForm({ ...form, [ends]: { amount: '', from: today } });
   }
-  const pf = form.pasrami || { amount: '', from: today };
-  const pList = pasramiRates(rates);
-  function savePasrami() {
-    if (!(Number(pf.amount) > 0)) return toast('Enter the lump sum per beam.');
-    if (!pf.from) return toast('Choose the date it starts from.');
-    const change = 'Beam pasrami: ₹' + Number(pf.amount).toLocaleString('en-IN') + ' per beam from ' + pf.from;
-    run(beamStore.saveRates(withPasramiRate(rates, pf.from, Number(pf.amount)), change, name), toast, 'Saved.');
-    setForm({ ...form, pasrami: { amount: '', from: today } });
-  }
   return (
-    <Sheet title="Pessing and pasrami charges" onClose={onClose}>
-      <p class="small muted" style="margin-top:-6px">The charge per beam pessing, by its ends, and one lump sum for Beam pasrami. The worker's monthly pay adds them up, and the P&L counts them as a cost.</p>
-      <div class="card">
-        <b>Beam pasrami (lump sum)</b>
-        <div class="small muted">When there is no beam on the loom to join to. Any ends, one amount per beam.</div>
-        {!pList.length && <p class="small out" style="margin:6px 0">No lump sum set yet.</p>}
-        {pList.map((r) => (
-          <div class="pl small" key={r.from}><span>From {shortDate(r.from)}</span><b>{rupees(toPaise(r.amount))} per beam</b></div>
-        ))}
-        {canEdit && (
-          <div class="grid2" style="margin-top:8px">
-            <label class="f">Lump sum per beam (₹)
-              <input type="number" inputMode="decimal" min="0" value={pf.amount} onInput={(e) => setForm({ ...form, pasrami: { ...pf, amount: e.target.value } })} />
-            </label>
-            <label class="f">From
-              <input type="date" value={pf.from} onInput={(e) => setForm({ ...form, pasrami: { ...pf, from: e.target.value } })} />
-            </label>
-          </div>
-        )}
-        {canEdit && <button class="btn small" onClick={savePasrami}>Save the lump sum</button>}
-      </div>
+    <Sheet title="Pessing charges" onClose={onClose}>
+      <p class="small muted" style="margin-top:-6px">The charge per beam pessing, by its ends. The worker's monthly pay adds them up, and the P&L counts them as a cost.</p>
+      <div class="card small">Beam pasrami has no fixed charge: it is paid now and then, with the bill you type, on the Beams tab › ₹ Pasrami payments.</div>
       <h3 class="h3" style="margin-top:14px">Beam pessing, by ends</h3>
       {!used.length && !extra.length && <div class="card empty">Add beam qualities first (More › Beam qualities).</div>}
       {used.concat(extra).map(({ ends, names }) => {
@@ -918,7 +891,7 @@ export function MoreView({ ctx }) {
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('designs')}>🧵 Designs and rates <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('machines')}>⚙️ Machines, their designs and beams <span>›</span></button>}
           {ctx.can('sal_staff') && <button class="linkrow" onClick={() => setSheet('beamq')}>🧶 Beam qualities <span>›</span></button>}
-          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Pessing and pasrami charges <span>›</span></button>}
+          {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('charges')}>₹ Pessing charges <span>›</span></button>}
           {ctx.can('sal_pay') && <button class="linkrow" onClick={() => setSheet('repairs')}>🔧 Repairs and supervisors <span>›</span></button>}
           {(access.master || ctx.can('sal_bill')) && <button class="linkrow" onClick={() => setSheet('prices')}>🏷️ Party prices (challan invoices) <span>›</span></button>}
           {access.master && <a class="linkrow" href="../pnl/#logins">🔐 Logins (in the P&L app) <span>›</span></a>}

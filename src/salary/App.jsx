@@ -87,6 +87,7 @@ function Main({ user, production }) {
   const designs = useCol('designs', seesPay);
   const advances = useCol('advances', seesPay);
   const pays = useCol('pays', seesPay);
+  const pasramiPays = useCol('pasramiPays', seesPay);
   // Beams: the passings for whoever passes or pays them; the beam qualities for every salary login.
   const seesBeams = access.can('sal_beam');
   const beams = useCol('beams', on && (seesBeams || seesPay));
@@ -144,6 +145,8 @@ function Main({ user, production }) {
       designList: designs.items,
       advances: advances.items,
       pays: pays.items,
+      pasramiPays: pasramiPays.items,
+      pasramiRefused: !!pasramiPays.error,
       config,
       beams: beams.items,
       beamQualities: byId(beamQualities.items),
@@ -154,7 +157,7 @@ function Main({ user, production }) {
       invoiceList: invoices.items,
       prices: prices.data || { gst: 0, parties: {} },
     };
-  }, [workers, machines, days, workerPay, designs, advances, pays, config, beams, beamQualities, beamReports, challans, invoices, prices]);
+  }, [workers, machines, days, workerPay, designs, advances, pays, pasramiPays, config, beams, beamQualities, beamReports, challans, invoices, prices]);
 
   // Design names without rates, for the sheet. The owner reads the designs; the supervisor reads the
   // copy of their names kept in the salary settings (the owner's app keeps that copy up to date).

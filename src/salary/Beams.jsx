@@ -1,11 +1,12 @@
 import { beamLeft, forecastText } from '../lib/forecast.js';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { beamStore, files } from './store.js';
+import { beamStore, files, sal } from './store.js';
 import {
   machineBeams, currentBeams, beamStatus, patternText, patternEnds, fmtInt, openReports, monthPassings, slotsText,
-  checkPassing, beamRows, beamName, hasBeams, isPasrami,
+  checkPassing, beamRows, beamName, hasBeams, isPasrami, unpaidPasrami, pendingPasramiPays, pasramiSums, checkPasramiPay,
 } from '../lib/beams.js';
 import { sortByName } from '../lib/salary.js';
+import { rupees, toPaise } from '../lib/ledger.js';
 import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs, dayShort } from '../lib/dates.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { waitAdd, waitAll, waitRemove, onWaitingChange } from '../lib/waiting.js';
@@ -242,7 +243,6 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
   // Only the Salary app, with the pay tick, can record a pasrami (not Production, not the job card).
   const pasramiOk = !ctx.production && ctx.can('sal_pay', 'add');
   const [how, setHow] = useState('pessing');
-  const [remark, setRemark] = useState('');
   useEffect(() => setItems(fresh()), [mid]);
   const set = (slot, patch) => setItems((x) => ({ ...x, [slot]: { ...x[slot], ...patch } }));
 
@@ -260,19 +260,18 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
     const list = slots.map((s) => ({ slot: s.slot, quality: s.quality ? { id: s.qualityId, ...s.quality } : null, ...(items[s.slot] || {}) }));
     const chk = checkPassing({ machine, date, today, items: list });
     if (chk.error) return toast(chk.error);
-    if (passers.length && !passerId) return toast(how === 'pasrami' ? 'Choose who did the pasrami.' : 'Choose who did the pessing.');
-    if (how === 'pasrami' && !remark.trim()) return toast('Write a remark: why it was pasrami.');
+    if (passers.length && !passerId) return toast('Choose who did the pessing.');
     setBusy(true);
     try {
       const ticked = list.filter((i) => i.on);
-      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report, how, remark });
+      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report });
       for (const { slot, id } of ids) {
         const it = items[slot];
         if (it.blob) await queuePhoto({ beamId: id, machineName: machine.name, date, slot, beamNo: it.beamNo, blob: it.blob });
       }
       if (passerId && !report) keep(PASSER_KEY, passerId);
       onClose();
-      afterSave(ctx, done, (how === 'pasrami' ? 'Pasrami saved: ' : 'Pessing saved: ') + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
+      afterSave(ctx, done, 'Pessing saved: ' + machine.name + ', ' + slotsText(ticked.map((i) => i.slot)) + '.');
     } catch (e) {
       setBusy(false);
       toast(errorText(e));
@@ -302,15 +301,11 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
             <button class={how === 'pasrami' ? 'on' : ''} onClick={() => setHow('pasrami')}>Beam pasrami</button>
           </div>
           <p class="small muted" style="margin:-4px 0 10px">{how === 'pasrami'
-            ? 'Pasrami: no beam on the loom to join to (or the old one was taken off). Paid the pasrami lump sum per beam.'
+            ? 'Pasrami: no beam on the loom to join to (or the old one was taken off). Paid now and then, with the bill you type, in ₹ Pasrami payments.'
             : 'Pessing: the new beam is joined to the beam already on the loom.'}</p>
         </>
       )}
-      {how === 'pasrami' && (
-        <label class="f">Remark (why pasrami)
-          <input value={remark} maxLength={200} placeholder="e.g. loom was empty after repair" onInput={(e) => setRemark(e.target.value)} />
-        </label>
-      )}
+      {how === 'pasrami' ? <PasramiFields ctx={ctx} passers={passers} onDone={onClose} /> : <>
       <div class="grid2">
         <label class="f">Machine
           <select value={mid} onChange={(e) => setMid(e.target.value)}>
@@ -371,7 +366,263 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
         );
       })}
       <p class="small muted">All beams are ticked: they mostly get pessing on the same day. Untick one to save it on another date.</p>
-      <button class="btn" disabled={busy} onClick={save}>{how === 'pasrami' ? 'Save pasrami' : 'Save pessing'}</button>
+      <button class="btn" disabled={busy} onClick={save}>Save pessing</button>
+      </>}
+    </Sheet>
+  );
+}
+
+// ---- Beam pasrami: one beam quality put on the looms that use it (no beam to join to) ----
+
+// Pick the beam quality, tick its looms, then the date, who did it, a remark and the beam card
+// photo. Not paid monthly: the bill is typed later in ₹ Pasrami payments.
+function PasramiFields({ ctx, passers, onDone }) {
+  const { data, today, toast, name } = ctx;
+  const qualities = sortByName((data.beamQualityList || []).filter((q) => q.active !== false));
+  const looms = sortByName(data.machineList.filter((m) => m.active !== false));
+  const [qid, setQid] = useState('');
+  const [ticks, setTicks] = useState({});
+  const [date, setDate] = useState(today);
+  const [passerId, setPasserId] = useState('');
+  const [remark, setRemark] = useState('');
+  const [photo, setPhoto] = useState({ blob: null, url: '' });
+  const [busy, setBusy] = useState(false);
+  const quality = qid ? data.beamQualities[qid] : null;
+  // Each loom (and which of its beams) that uses this quality.
+  const rows = [];
+  for (const m of looms) {
+    ((m && m.beams) || []).forEach((x, i) => {
+      if (x && x === qid) rows.push({ key: m.id + ':' + (i + 1), machine: m, slot: i + 1 });
+    });
+  }
+  const ticked = rows.filter((r) => ticks[r.key]);
+  const all = rows.length > 0 && ticked.length === rows.length;
+
+  async function pick(file) {
+    if (!file) return;
+    try {
+      const blob = await shrinkPhoto(file);
+      setPhoto({ blob, url: URL.createObjectURL(blob) });
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+
+  async function save() {
+    if (!quality) return toast('Choose the beam quality.');
+    if (!ticked.length) return toast('Tick the machines that got this beam.');
+    if (!date || date > today) return toast('Choose a date that is not in the future.');
+    setBusy(true);
+    try {
+      const { ids, done } = beamStore.savePasrami({
+        quality: { id: qid, ...quality },
+        machines: ticked.map((r) => ({ machine: r.machine, slot: r.slot })),
+        date,
+        passer: data.workers[passerId] || null,
+        remark,
+        email: ctx.access.email,
+        by: name,
+      });
+      if (photo.blob) {
+        for (const { machineId, id } of ids) {
+          const r = ticked.find((x) => x.machine.id === machineId);
+          await queuePhoto({ beamId: id, machineName: r.machine.name, date, slot: r.slot, beamNo: 'pasrami', blob: photo.blob });
+        }
+      }
+      onDone();
+      afterSave(ctx, done, 'Pasrami saved: ' + ticked.map((r) => r.machine.name).join(', ') + '.');
+    } catch (e) {
+      setBusy(false);
+      toast(errorText(e));
+    }
+  }
+
+  return (
+    <>
+      <label class="f">Beam quality
+        <select value={qid} onChange={(e) => { setQid(e.target.value); setTicks({}); }}>
+          <option value="">Choose</option>
+          {qualities.map((q) => <option key={q.id} value={q.id}>{q.name}{q.type ? ' · ' + (q.type === 'gada' ? 'Gada' : 'Pattern') : ''}</option>)}
+        </select>
+      </label>
+      {quality && (
+        <div class="card">
+          <div class="row" style="justify-content:space-between;align-items:center">
+            <b>Machines with this beam</b>
+            {rows.length > 1 && <button class="linkbtn" onClick={() => setTicks(all ? {} : Object.fromEntries(rows.map((r) => [r.key, true])))}>{all ? 'Untick all' : 'Tick all'}</button>}
+          </div>
+          {!rows.length && <p class="small muted">No machine has this beam quality. Set it in More › Beam qualities.</p>}
+          <div class="qmachines">
+            {rows.map((r) => (
+              <label class="qm" key={r.key}>
+                <input type="checkbox" checked={!!ticks[r.key]} onChange={(e) => setTicks({ ...ticks, [r.key]: e.target.checked })} />
+                <span>{r.machine.name}{rows.some((x) => x.machine.id === r.machine.id && x.slot !== r.slot) ? ' · ' + beamName(r.slot) : ''}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+      <div class="grid2">
+        <label class="f">Date of pasrami
+          <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
+        </label>
+        <label class="f">Done by (if any)
+          <select value={passerId} onChange={(e) => setPasserId(e.target.value)}>
+            <option value="">Nobody chosen</option>
+            {passers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <label class="f">Remark
+        <input value={remark} maxLength={200} placeholder="e.g. loom was empty after repair" onInput={(e) => setRemark(e.target.value)} />
+      </label>
+      <div class="photo-row">
+        {photo.url && <img class="thumb" src={photo.url} alt="Beam card" />}
+        <label class="btn alt small" style="flex:1;text-align:center">
+          📷 {photo.blob ? 'Take again' : 'Photo of the beam card'}
+          <input type="file" accept="image/*" capture="environment" style="display:none" onChange={(e) => pick(e.target.files && e.target.files[0])} />
+        </label>
+      </div>
+      <button class="btn" disabled={busy} onClick={save}>Save pasrami{ticked.length ? ' (' + ticked.length + ' machine' + (ticked.length === 1 ? '' : 's') + ')' : ''}</button>
+    </>
+  );
+}
+
+// ---- Beam pasrami payments: occasional, mostly cash, the bill typed by hand ----
+
+const inr = (n) => rupees(toPaise(n));
+
+function PasramiPaySheet({ ctx, onClose }) {
+  const { data, today, toast, name } = ctx;
+  const pays = data.pasramiPays || [];
+  const unpaid = unpaidPasrami(data.beams, pays);
+  const pendings = pendingPasramiPays(pays);
+  const [ticks, setTicks] = useState({});
+  const [settle, setSettle] = useState({});
+  const [bill, setBill] = useState('');
+  const [paid, setPaid] = useState('');
+  const [discount, setDiscount] = useState('');
+  const [remark, setRemark] = useState('');
+  const [date, setDate] = useState(today);
+  const [mode, setMode] = useState('cash');
+  const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState('');
+  const beams = unpaid.filter((b) => ticks[b.id]);
+  const settles = pendings.filter((p) => settle[p.id]);
+  const earlier = settles.reduce((n, p) => n + (Number(p.pending) || 0), 0);
+  const sums = pasramiSums({ bill, earlier, paid, discount });
+  const mayPay = ctx.can('sal_pay', 'add') && (mode !== 'cash' || ctx.can('cash_jacquard', 'add'));
+  const mayDelete = (p) => ctx.can('sal_pay', 'delete') && (!p.cashEntryId || ctx.can('cash_jacquard', 'delete'));
+  const settledBy = {};
+  for (const p of pays) for (const id of p.settles || []) settledBy[id] = p;
+  const history = pays.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0)));
+  const allTicked = unpaid.length > 0 && beams.length === unpaid.length;
+
+  function save() {
+    if (!mayPay) return toast(mode === 'cash' && ctx.can('sal_pay', 'add') ? "A cash payment also goes in the cashbook, and this login can't add there." : NOT_ALLOWED.add);
+    const err = checkPasramiPay({ beamIds: beams.map((b) => b.id), settles: settles.map((p) => p.id), bill: bill || 0, paid: paid || 0, discount: discount || 0, earlier, date, today });
+    if (err) return toast(err);
+    setBusy(true);
+    sal
+      .savePasramiPay({ date, beams, settles: settles.map((p) => p.id), bill: Number(bill) || 0, paid: sums.paid, discount: sums.discount, pending: sums.pending, mode, remark, email: ctx.access.email }, name)
+      .then(() => {
+        toast('Pasrami payment saved' + (mode === 'cash' && sums.paid > 0 ? ' (and in the cashbook)' : '') + '.');
+        setTicks({});
+        setSettle({});
+        setBill('');
+        setPaid('');
+        setDiscount('');
+        setRemark('');
+        setBusy(false);
+      })
+      .catch((e) => {
+        setBusy(false);
+        toast(errorText(e));
+      });
+  }
+
+  function remove(p) {
+    if (settledBy[p.id]) return toast('A later payment cleared its pending. Delete that one first.');
+    if (!mayDelete(p)) return toast(NOT_ALLOWED.delete);
+    if (armed !== p.id) return setArmed(p.id);
+    setArmed('');
+    run(sal.deletePasramiPay(p, name), toast, 'Payment deleted.');
+  }
+
+  return (
+    <Sheet title="₹ Beam pasrami payments" onClose={onClose}>
+      {data.pasramiRefused && <div class="warn">Firebase refused the pasrami payments: the new safety rules are not in yet. Open the P&L app › Setup and tap Update safety rules.</div>}
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <b>1. Machines to pay for</b>
+          {unpaid.length > 1 && <button class="linkbtn" onClick={() => setTicks(allTicked ? {} : Object.fromEntries(unpaid.map((b) => [b.id, true])))}>{allTicked ? 'Untick all' : 'Tick all'}</button>}
+        </div>
+        {!unpaid.length && <p class="small muted">Every pasrami is paid. Save a new one with ＋ New pessing › Beam pasrami.</p>}
+        {unpaid.map((b) => (
+          <label class="row pasrow" key={b.id}>
+            <input type="checkbox" checked={!!ticks[b.id]} onChange={(e) => setTicks({ ...ticks, [b.id]: e.target.checked })} />
+            <span class="grow"><b>{b.machineName}</b> · {b.qualityName}<span class="small muted"> · {shortDate(b.date)}{b.remark ? ' · ' + b.remark : ''}</span></span>
+          </label>
+        ))}
+        {pendings.length > 0 && (
+          <>
+            <div style="margin-top:10px"><b>Earlier pending</b></div>
+            {pendings.map((p) => (
+              <label class="row pasrow" key={p.id}>
+                <input type="checkbox" checked={!!settle[p.id]} onChange={(e) => setSettle({ ...settle, [p.id]: e.target.checked })} />
+                <span class="grow"><b>{inr(p.pending)}</b> pending · {(p.machines || []).join(', ') || 'earlier pending'}<span class="small muted"> · {shortDate(p.date)}</span></span>
+              </label>
+            ))}
+          </>
+        )}
+      </div>
+
+      <div class="card">
+        <b>2. Bill and payment</b>
+        <div class="grid2" style="margin-top:6px">
+          <label class="f">Total bill for these machines (₹)
+            <input type="number" inputMode="decimal" min="0" value={bill} onInput={(e) => setBill(e.target.value)} />
+          </label>
+          <label class="f">Amount paid (₹)
+            <input type="number" inputMode="decimal" min="0" value={paid} onInput={(e) => setPaid(e.target.value)} />
+          </label>
+          <label class="f">Discount (₹)
+            <input type="number" inputMode="decimal" min="0" value={discount} onInput={(e) => setDiscount(e.target.value)} />
+          </label>
+          <label class="f">Payment date
+            <input type="date" value={date} max={today} onInput={(e) => setDate(e.target.value)} />
+          </label>
+        </div>
+        <div class="paysum">
+          {earlier > 0 && <div class="pl"><span>Bill</span><b>{inr(bill || 0)}</b></div>}
+          {earlier > 0 && <div class="pl"><span>Earlier pending</span><b>{inr(earlier)}</b></div>}
+          <div class="pl"><span>Total</span><b>{inr(sums.due)}</b></div>
+          <div class="pl"><span>Paid</span><b>{inr(sums.paid)}</b></div>
+          {sums.discount > 0 && <div class="pl"><span>Discount</span><b>{inr(sums.discount)}</b></div>}
+          <div class={'pl big' + (sums.pending < 0 ? ' out' : '')}><span>Pending</span><b>{inr(sums.pending)}</b></div>
+        </div>
+        <label class="f">Remark
+          <input value={remark} maxLength={200} placeholder="e.g. paid to Ramesh" onInput={(e) => setRemark(e.target.value)} />
+        </label>
+        <div class="seg jc" style="margin:8px 0">
+          <button class={mode === 'cash' ? 'on' : ''} onClick={() => setMode('cash')}>Cash</button>
+          <button class={mode === 'bank' ? 'on' : ''} onClick={() => setMode('bank')}>Bank / UPI</button>
+        </div>
+        <p class="small muted" style="margin-top:-2px">{mode === 'cash' ? 'Cash also goes into the jacquard cashbook.' : 'Bank is not added to the cashbook.'}</p>
+        <button class="btn" disabled={busy} onClick={save}>Save payment</button>
+      </div>
+
+      <h3 class="h3" style="margin-top:14px">Payments</h3>
+      {!history.length && <div class="card empty">No pasrami payment yet.</div>}
+      {history.map((p) => (
+        <div class="card small" key={p.id}>
+          <div class="row" style="justify-content:space-between"><b>{shortDate(p.date)} · {(p.machines || []).join(', ') || 'Earlier pending'}</b><span>{p.mode === 'bank' ? 'Bank' : 'Cash'}</span></div>
+          <div>Bill {inr(p.bill)} · Paid {inr(p.paid)}{p.discount ? ' · Discount ' + inr(p.discount) : ''} · Pending {inr(p.pending)}{settledBy[p.id] ? ' (cleared ' + shortDate(settledBy[p.id].date) + ')' : ''}</div>
+          {p.remark && <div class="muted">{p.remark}</div>}
+          <div class="muted">By {p.by}</div>
+          {mayDelete(p) && <button class="linkbtn danger" onClick={() => remove(p)}>{armed === p.id ? 'Tap again to delete' : 'Delete'}</button>}
+        </div>
+      ))}
     </Sheet>
   );
 }
@@ -397,7 +648,7 @@ function FinishForm({ ctx, machine, onClose }) {
       {running.map((b) => (
         <label class="row" style="gap:10px;margin-bottom:10px" key={b.id}>
           <input type="checkbox" checked={!!on[b.id]} onChange={(e) => setOn({ ...on, [b.id]: e.target.checked })} />
-          <span>{beamName(b.slot)} · No. {b.beamNo} · pessing {shortDate(b.date)}</span>
+          <span>{beamName(b.slot)} · {isPasrami(b) ? b.qualityName + ' · pasrami' : 'No. ' + b.beamNo + ' · pessing'} {shortDate(b.date)}</span>
         </label>
       ))}
       {running.length > 0 && (
@@ -427,6 +678,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
   const [opening, setOpening] = useState(false);
   useEffect(() => () => view && URL.revokeObjectURL(view), [view]);
   if (!beam) return null;
+  const paidBy = isPasrami(beam) ? (data.pasramiPays || []).find((p) => (p.beamIds || []).includes(beam.id)) || null : null;
   const st = beamStatus(beam, data.days, today);
   const q = data.beamQualities[beam.qualityId];
   const colours = (q && q.colours) || (beam.colour ? [beam.colour] : []);
@@ -458,13 +710,13 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
     setEditing(true);
   }
   function saveEdit() {
-    if (!String(form.beamNo).trim()) return toast('Type the beam no.');
-    if (!(Number(form.meters) > 0)) return toast('Type the meters.');
+    const pas = form.how === 'pasrami';
+    if (!pas && !String(form.beamNo).trim()) return toast('Type the beam no.');
+    if (!pas && !(Number(form.meters) > 0)) return toast('Type the meters.');
     if (!form.date || form.date > today) return toast('Choose a date that is not in the future.');
-    if (form.how === 'pasrami' && !ctx.production && ctx.can('sal_pay', 'edit') && !String(form.remark).trim()) return toast('Write a remark: why it was pasrami.');
     const p = data.workers[form.passerId];
     run(
-      beamStore.editBeam(beam, { beamNo: String(form.beamNo).trim(), meters: Number(form.meters), colour: form.colour, date: form.date, passerId: form.passerId, passerName: p ? p.name : '', ...(!ctx.production && ctx.can('sal_pay', 'edit') ? { how: form.how, remark: form.how === 'pasrami' ? String(form.remark).trim().slice(0, 200) : '' } : {}) }, name),
+      beamStore.editBeam(beam, { beamNo: String(form.beamNo).trim(), meters: Number(form.meters) || 0, colour: form.colour, date: form.date, passerId: form.passerId, passerName: p ? p.name : '', ...(!ctx.production && ctx.can('sal_pay', 'edit') ? { how: form.how, remark: form.how === 'pasrami' ? String(form.remark).trim().slice(0, 200) : '' } : {}) }, name),
       toast,
       'Saved.'
     );
@@ -472,6 +724,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
   }
   function remove() {
     if (!ctx.can('sal_beam', 'delete')) return toast(NOT_ALLOWED.delete);
+    if (paidBy) return toast('This pasrami is in a payment. Delete that payment first (₹ Pasrami payments).');
     if (armed !== 'del') return setArmed('del');
     const id = photo.state === 'kept' ? photo.id : '';
     beamStore
@@ -490,11 +743,12 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
       <div class="card">
         <div class="pl"><span>Beam quality</span><b>{beam.qualityName} · {fmtInt(beam.ends)} ends</b></div>
         <div class="small muted" style="margin:2px 0 8px">{patternText(beam.pattern)}</div>
-        <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>
-        <div class="pl"><span>Meters</span><b>{fmtInt(beam.meters)}</b></div>
+        {beam.beamNo && <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>}
+        {beam.meters > 0 && <div class="pl"><span>Meters</span><b>{fmtInt(beam.meters)}</b></div>}
         {beam.colour && <div class="pl"><span>Colour</span><b>{beam.colour}</b></div>}
         <div class="pl"><span>{isPasrami(beam) ? 'Pasrami' : 'Pessing'}</span><b>{shortDate(beam.date)}{beam.passerName ? ' by ' + beam.passerName : ''}</b></div>
         {isPasrami(beam) && <div class="pl"><span>Remark</span><b>{beam.remark || '—'}</b></div>}
+        {isPasrami(beam) && ctx.can('sal_pay') && !ctx.production && <div class="pl"><span>Payment</span><b>{paidBy ? 'Paid ' + shortDate(paidBy.date) : 'Not paid yet'}</b></div>}
         <div class="pl"><span>{st.state === 'finished' ? 'Beran' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
         {beam.finished && beam.finished.sentBy && <div class="small muted">Reported by {beam.finished.sentBy}, checked by {beam.finished.by}</div>}
         <div class="small muted" style="margin-top:6px">Saved by {beam.by}{beam.at ? ' · ' + shortDate(dateOfMs(beam.at)) + ', ' + timeIST(beam.at) : ''}</div>
@@ -524,10 +778,10 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
       )}
       {editing && form && (
         <div class="card">
-          <div class="grid2">
+          {form.how !== 'pasrami' && <div class="grid2">
             <label class="f">Beam no.<input value={form.beamNo} onInput={(e) => setForm({ ...form, beamNo: e.target.value })} /></label>
             <label class="f">Meters<input type="number" inputMode="decimal" value={form.meters} onInput={(e) => setForm({ ...form, meters: e.target.value })} /></label>
-          </div>
+          </div>}
           {colours.length > 0 && (
             <div class="chips">
               {colours.map((c) => <button key={c} class={form.colour === c ? 'on' : ''} onClick={() => setForm({ ...form, colour: c })}>{c}</button>)}
@@ -537,7 +791,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
             <button class={form.how !== 'pasrami' ? 'on' : ''} onClick={() => setForm({ ...form, how: 'pessing' })}>Beam pessing</button>
             <button class={form.how === 'pasrami' ? 'on' : ''} onClick={() => setForm({ ...form, how: 'pasrami' })}>Beam pasrami</button>
           </div>}
-          {form.how === 'pasrami' && !ctx.production && ctx.can('sal_pay', 'edit') && <label class="f">Remark (why pasrami)<input value={form.remark} maxLength={200} onInput={(e) => setForm({ ...form, remark: e.target.value })} /></label>}
+          {form.how === 'pasrami' && !ctx.production && ctx.can('sal_pay', 'edit') && <label class="f">Remark<input value={form.remark} maxLength={200} onInput={(e) => setForm({ ...form, remark: e.target.value })} /></label>}
           <label class="f">Date<input type="date" value={form.date} max={today} onInput={(e) => setForm({ ...form, date: e.target.value })} /></label>
           {passers.length > 0 && (
             <label class="f">Passed by
@@ -628,6 +882,7 @@ export function BeamsView({ ctx }) {
   const [detail, setDetail] = useState('');
   const [finish, setFinish] = useState(null);
   const [notify, setNotify] = useState(false);
+  const [pasPay, setPasPay] = useState(false);
   const [openId, setOpenId] = useState('');
   const [fresh, setFresh] = useState(0);
   const menus = { openId, setOpenId };
@@ -641,6 +896,10 @@ export function BeamsView({ ctx }) {
   const without = machines.filter((m) => !hasBeams(m));
   const reports = openReports(data.beamReports);
   const list = useMemo(() => monthPassings(data.beams, month), [data.beams, month]);
+  // Beam pasrami payments: the Salary app with the pay tick (not the Production link).
+  const seesPasPay = !ctx.production && ctx.can('sal_pay');
+  const pasUnpaid = seesPasPay ? unpaidPasrami(data.beams, data.pasramiPays) : [];
+  const pasPending = seesPasPay ? pendingPasramiPays(data.pasramiPays).reduce((n, p) => n + (Number(p.pending) || 0), 0) : 0;
 
   useEffect(() => {
     if (waiting.length && (ctx.drive || files.trial)) flushPhotos(ctx);
@@ -672,6 +931,7 @@ export function BeamsView({ ctx }) {
         <div class="menu-date" style="flex:1">Beams</div>
         <Menu id="more" {...menus} icon="⋯" align="right" ariaLabel="More">
           <MenuItem onSelect={() => setNotify(true)}>🔔 Notifications on this phone</MenuItem>
+          {seesPasPay && <MenuItem onSelect={() => setPasPay(true)}>₹ Pasrami payments</MenuItem>}
           {waiting.length > 0 && <MenuItem onSelect={sendNow}>⏳ Send the {waiting.length} waiting photo{waiting.length === 1 ? '' : 's'}</MenuItem>}
           <MenuSep />
           <MenuItem onSelect={download}>⬇️ Excel of {monthLabel(month)}</MenuItem>
@@ -682,6 +942,13 @@ export function BeamsView({ ctx }) {
         <div class="warn">Firebase refused the beams: the new safety rules are not pasted yet. The master copies them in P&L › Setup › Logins (Copy the new rules) and publishes them in Firebase.</div>
       )}
       {canAdd && !side && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>＋ New pessing</button>}
+
+      {seesPasPay && (pasUnpaid.length > 0 || pasPending > 0) && (
+        <button class="card linkrow pascard" onClick={() => setPasPay(true)}>
+          <span>₹ Beam pasrami: {pasUnpaid.length > 0 ? pasUnpaid.length + ' machine' + (pasUnpaid.length === 1 ? '' : 's') + ' not paid' : ''}{pasUnpaid.length > 0 && pasPending > 0 ? ' · ' : ''}{pasPending > 0 ? inr(pasPending) + ' pending' : ''}</span>
+          <span>›</span>
+        </button>
+      )}
 
       {waiting.length > 0 && (
         <div class="card small">⏳ {waiting.length} beam card photo{waiting.length === 1 ? ' is' : 's are'} waiting on this phone for Google Drive. <button class="linkbtn" onClick={sendNow}>Send now</button></div>
@@ -720,7 +987,7 @@ export function BeamsView({ ctx }) {
                     {b && st.state === 'finished' && <span><span class="chip warn">Waiting for pessing</span> beran {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
                     {b && st.state === 'running' && (
                       <span>
-                        <span class="chip ok">Running</span> No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)} · {fmtInt(st.meters)} m woven
+                        <span class="chip ok">Running</span> {isPasrami(b) ? <>{b.qualityName} · pasrami {shortDate(b.date)}</> : <>No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)}</>} · {fmtInt(st.meters)} m woven
                         {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
                         <ForecastLine beam={b} days={data.days} today={today} />
                       </span>
@@ -745,8 +1012,8 @@ export function BeamsView({ ctx }) {
         {list.map((b) => (
           <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
             <div class="grow">
-              <div class="cat">{b.machineName} · {beamName(b.slot)} · No. {b.beamNo}{isPasrami(b) ? ' · Pasrami' : ''}</div>
-              <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
+              <div class="cat">{b.machineName} · {beamName(b.slot)}{isPasrami(b) ? ' · Pasrami · ' + b.qualityName : ' · No. ' + b.beamNo}</div>
+              <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''}{b.meters > 0 ? ' · ' + fmtInt(b.meters) + ' m' : ''}{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
             </div>
             <span>{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : ''}</span>
           </button>
@@ -758,6 +1025,7 @@ export function BeamsView({ ctx }) {
       {detail && <BeamDetail ctx={ctx} beamId={detail} waiting={waiting} onClose={() => setDetail('')} />}
       {finish && <FinishForm ctx={ctx} machine={finish} onClose={() => setFinish(null)} />}
       {notify && <NotifySheet ctx={ctx} onClose={() => setNotify(false)} />}
+      {pasPay && <PasramiPaySheet ctx={ctx} onClose={() => setPasPay(false)} />}
     </div>
   );
 }

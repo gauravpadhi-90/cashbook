@@ -12,6 +12,11 @@
 // - Most beams are joined to the old beam on the loom (Beam pessing). When there is no beam on the
 //   loom to join to, it is Beam pasrami (how: 'pasrami'), done rarely, paid one lump sum per beam
 //   (its own rate from a date, kind: 'pasrami' in the same rates list) and with a remark.
+// - Since Dec 2026 Beam pasrami is occasional and paid by itself, mostly in cash: one record per
+//   machine beam (how: 'pasrami'), and a pasrami payment (pasramiPays/{id}) ticks the machines it
+//   pays, with the bill typed by hand, the amount paid, a discount and what is still pending.
+//   Pasrami is left out of the monthly pessing pay and of the P&L's per-beam charges; the P&L
+//   counts each pasrami payment's paid amount on its date.
 import { meterValue, sortByName } from './salary.js';
 import { monthKey } from './dates.js';
 import { toPaise } from './ledger.js';
@@ -216,7 +221,7 @@ export function passingPay(beams, rates, workerId, month) {
   const missing = [];
   let amount = 0;
   for (const b of beams || []) {
-    if (b.passerId !== workerId || monthKey(b.date) !== month) continue;
+    if (isPasrami(b) || b.passerId !== workerId || monthKey(b.date) !== month) continue;
     const charge = chargeOf(rates, b);
     if (charge === null) missing.push(b);
     else amount += charge;
@@ -231,7 +236,7 @@ export function passingOn(beams, rates, date) {
   const items = [];
   const missing = [];
   for (const b of beams || []) {
-    if (b.date !== date) continue;
+    if (b.date !== date || isPasrami(b)) continue;
     const charge = chargeOf(rates, b);
     if (charge === null) missing.push(b);
     else items.push({ beam: b, amount: charge });
@@ -315,10 +320,62 @@ export function beamRows(list, { days, today, workers, rates, withPay }) {
       st.meters || null,
     ];
     if (withPay) {
-      const c = chargeOf(rates, b);
+      // Pasrami is paid by its own payment (bill typed by hand), not by a charge.
+      const c = isPasrami(b) ? null : chargeOf(rates, b);
       row.push(c === null ? '' : c / 100);
     }
     rows.push(row);
   }
   return rows;
+}
+
+// ---- Beam pasrami payments ----
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// The beam ids a payment pays, mapped to that payment's id.
+export function pasramiPaidMap(pays) {
+  const out = {};
+  for (const p of pays || []) for (const id of p.beamIds || []) out[id] = p.id;
+  return out;
+}
+
+// Pasrami beams no payment has ticked yet, newest first.
+export function unpaidPasrami(beams, pays) {
+  const paid = pasramiPaidMap(pays);
+  return (beams || []).filter((b) => isPasrami(b) && !paid[b.id]).sort((a, b) => byWhen(b, a));
+}
+
+// Payments with money still pending that no later payment has settled, oldest first.
+export function pendingPasramiPays(pays) {
+  const settled = new Set();
+  for (const p of pays || []) for (const id of p.settles || []) settled.add(id);
+  return (pays || []).filter((p) => (Number(p.pending) || 0) > 0 && !settled.has(p.id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.at || 0) - (b.at || 0)));
+}
+
+// A payment's sums, in rupees: due = the bill + the earlier pending it settles; pending = due − paid − discount.
+export function pasramiSums({ bill, earlier, paid, discount }) {
+  const due = r2((Number(bill) || 0) + (Number(earlier) || 0));
+  const p = r2(paid);
+  const d = r2(discount);
+  return { due, paid: p, discount: d, pending: r2(due - p - d) };
+}
+
+// The checks before a payment is saved. Returns an error text or ''.
+export function checkPasramiPay({ beamIds, settles, bill, paid, discount, earlier, date, today }) {
+  if (!(beamIds || []).length && !(settles || []).length) return 'Tick the machines this payment is for.';
+  if (!date || date > today) return 'Choose the payment date (not after today).';
+  for (const [n, v] of [['Total bill', bill], ['Amount paid', paid], ['Discount', discount]]) {
+    if (!(Number(v) >= 0) || !Number.isFinite(Number(v || 0))) return n + ' must be a number, 0 or more.';
+  }
+  if ((beamIds || []).length && !(Number(bill) > 0)) return 'Type the total bill for these machines.';
+  const s = pasramiSums({ bill, earlier, paid, discount });
+  if (s.pending < 0) return 'Paid and discount are more than the bill.';
+  if (!(s.paid > 0) && !(s.discount > 0) && !(beamIds || []).length) return 'Type the amount paid.';
+  return '';
+}
+
+// Pasrami payments of one date (for the P&L): each with its paid amount in paise.
+export function pasramiPaysOn(pays, date) {
+  return (pays || []).filter((p) => p.date === date && (Number(p.paid) || 0) > 0).map((p) => ({ pay: p, amount: toPaise(p.paid) }));
 }

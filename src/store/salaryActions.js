@@ -351,6 +351,47 @@ export function makeSalaryStore(backend) {
       return backend.commit(writes);
     },
 
+    // A Beam pasrami payment: the ticked pasrami beams, the bill typed by hand, paid, discount and
+    // what is still pending (earlier pending it settles counts in). Cash also goes in the cashbook
+    // (as Wages, so the P&L doesn't count it twice: it counts the payment itself).
+    savePasramiPay({ date, beams, settles, bill, paid, discount, pending, mode, remark, email }, by) {
+      const id = backend.newId();
+      const machines = [...new Set(beams.map((b) => b.machineName))];
+      const record = {
+        date,
+        beamIds: beams.map((b) => b.id),
+        machines,
+        bill: Number(bill) || 0,
+        paid: Number(paid) || 0,
+        discount: Number(discount) || 0,
+        pending: Number(pending) || 0,
+        mode,
+        remark: String(remark || '').trim().slice(0, 200),
+        settles: settles || [],
+        email,
+        by,
+        at: NOW,
+      };
+      const writes = [];
+      if (mode === 'cash' && record.paid > 0) {
+        const c = cashEntry({ date, amount: record.paid, category: 'Wages', note: 'Beam pasrami' + (machines.length ? ' · ' + machines.join(', ') : ' · earlier pending') + (record.remark ? ' · ' + record.remark : ''), pasramiPay: id }, by);
+        record.cashEntryId = c.id;
+        writes.push(...c.writes);
+      }
+      writes.push({ path: S('pasramiPays', id), mode: 'create', data: record });
+      writes.push(log({ action: 'pasrami-pay', name: machines.join(', ') || 'earlier pending', amount: record.paid, mode, date, by }));
+      return backend.commit(writes);
+    },
+
+    deletePasramiPay(pay, by) {
+      const writes = [{ path: S('pasramiPays', pay.id), mode: 'delete' }];
+      if (pay.cashEntryId) {
+        writes.push(...binCashEntry(pay.cashEntryId, { date: pay.date, type: 'out', amount: pay.paid, category: 'Wages', note: 'Beam pasrami · ' + (pay.machines || []).join(', ') }, by));
+      }
+      writes.push(log({ action: 'pasrami-unpay', name: (pay.machines || []).join(', ') || 'earlier pending', amount: pay.paid, by }));
+      return backend.commit(writes);
+    },
+
     // An advance (upad). Given in cash, it also goes into the jacquard cashbook.
     addAdvance({ worker, date, amount, note, mode }, by) {
       const id = backend.newId();
@@ -464,6 +505,10 @@ export function describeSalaryLog(it) {
       return who + ' deleted beam quality ' + it.name;
     case 'machine-beams':
       return who + ' set the beams of ' + it.name + ': ' + it.beams;
+    case 'pasrami-pay':
+      return who + ' paid ₹' + Number(it.amount || 0).toLocaleString('en-IN') + ' pasrami for ' + it.name + ' (' + (it.mode === 'bank' ? 'bank' : 'cash') + ', ' + it.date + ')';
+    case 'pasrami-unpay':
+      return who + ' deleted a pasrami payment for ' + it.name;
     case 'beam-pasrami':
       return who + ' saved a pasrami on ' + it.name + ' (' + it.beams + ', ' + it.date + ')';
     case 'beam-pass':

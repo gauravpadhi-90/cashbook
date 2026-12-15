@@ -282,6 +282,18 @@ test('beams: the Beams tick passes and checks; the passer adds only his photo; o
   await assertFails(setDoc(doc(pb, 'salary/jacquard/beams/b6'), beam(PAYB, { how: 'other' })));
   await assertFails(setDoc(doc(pb, 'salary/jacquard/beams/b7'), beam(PAYB, { how: 'pasrami', remark: 'x'.repeat(201) })));
   await assertSucceeds(updateDoc(doc(pb, 'salary/jacquard/beams/b8'), { how: 'pasrami', remark: 'Old beam taken off' }));
+  // Pasrami payments: the pay tick adds, nobody changes one, the beams-only login can't read them.
+  const ppay = (email, x = {}) => ({ date: '2026-12-12', beamIds: ['b5'], machines: ['M1'], bill: 3000, paid: 2500, discount: 500, pending: 0, mode: 'cash', remark: '', settles: [], email, by: 'x', at: serverTimestamp(), ...x });
+  await assertSucceeds(setDoc(doc(pb, 'salary/jacquard/pasramiPays/x1'), ppay(PAYB)));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/pasramiPays/x2'), ppay(PAYB, { pending: -1 })));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/pasramiPays/x3'), ppay(PAYB, { mode: 'upi' })));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/pasramiPays/x4'), ppay(PAYB, { beamIds: [], settles: [] })));
+  await assertFails(setDoc(doc(pb, 'salary/jacquard/pasramiPays/x5'), ppay(PAYB, { extra: 1 })));
+  await assertFails(updateDoc(doc(pb, 'salary/jacquard/pasramiPays/x1'), { paid: 1 }));
+  await assertFails(deleteDoc(doc(pb, 'salary/jacquard/pasramiPays/x1')));
+  await assertFails(setDoc(doc(p, 'salary/jacquard/pasramiPays/x6'), ppay(PASS)));
+  await assertFails(getDoc(doc(p, 'salary/jacquard/pasramiPays/x1')));
+  await assertSucceeds(getDoc(doc(pb, 'salary/jacquard/pasramiPays/x1')));
   await assertFails(updateDoc(doc(as(SUP), 'salary/jacquard/beams/b8'), { how: 'pessing', remark: '' }));
   await assertSucceeds(updateDoc(doc(as(SUP), 'salary/jacquard/beams/b8'), { meters: 1000 }));
   await assertSucceeds(updateDoc(doc(p, 'salary/jacquard/beams/b1'), { photo: { state: 'sending', email: PASS, at: serverTimestamp() } }));

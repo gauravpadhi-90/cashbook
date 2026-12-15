@@ -4,11 +4,13 @@ import {
   patternEnds, patternText, cleanPattern, cleanColours, machineBeams, currentBeams, metersOn, beamStatus, beamCharge,
   endsInUse, ratesFor, withRate, pasramiRates, withPasramiRate, pasramiCharge, chargeOf, passingPay, passingOn, openReports, monthPassings, publicMachines, checkPassing, beamRows,
   beamName, slotsText, hasBeams, machinesUsing, qualitiesFor, publicSlots,
+  unpaidPasrami, pendingPasramiPays, pasramiSums, checkPasramiPay, pasramiPaysOn,
 } from '../src/lib/beams.js';
 import { workerPay, KINDS } from '../src/lib/salary.js';
 import { pnlDay, machinesFor } from '../src/lib/pnl.js';
 import { createLocalBackend } from '../src/store/backend-local.js';
 import { makeBeamStore } from '../src/store/beamActions.js';
+import { makeSalaryStore } from '../src/store/salaryActions.js';
 import { checked, closeCheck } from './firestore-check.js';
 
 after(() => closeCheck());
@@ -105,7 +107,7 @@ test('passing charges by ends and date, the monthly pay and the P&L day', () => 
   // The P&L counts the charge on the passing date, and on that loom.
   const input = { startDate: '2026-12-01', today: '2026-12-09', days, machines: { m3: M3, m4: { id: 'm4', name: 'M4', beams: ['x'] } }, designs: {}, workers: [], workerPay: {}, beams, beamRates: rates };
   const d = pnlDay(input, '2026-12-02');
-  const g = d.groups.find((x) => x.label === 'Beam pessing and pasrami');
+  const g = d.groups.find((x) => x.label === 'Beam pessing');
   assert.equal(g.total, 155000);
   assert.equal(g.items[0].name, 'M3 · Gada beam');
   const d3 = pnlDay(input, '2026-12-03');
@@ -162,13 +164,16 @@ test('Beam pasrami: its own lump sum per beam from a date, with a remark', () =>
   const pas = { id: 'p', machineId: 'm3', slot: 1, ends: 7600, date: '2026-12-06', passerId: 'w1', how: 'pasrami', remark: 'Loom empty after repair' };
   assert.equal(chargeOf(rates, pas), 260000);
   assert.equal(chargeOf(rates, { ...pas, how: undefined }), 130000);
+  // Since the pasrami payments, pasrami is not in the monthly pessing pay (paid by itself).
   const pay = passingPay([pas, { ...pas, id: 'q', how: undefined }], rates, 'w1', '2026-12');
-  assert.equal(pay.amount, 260000 + 130000);
-  assert.equal(passingPay([pas], withRate([], 7600, '2026-12-01', 1200), 'w1', '2026-12').missing.length, 1);
+  assert.equal(pay.amount, 130000);
+  assert.equal(pay.count, 1);
+  assert.equal(passingPay([pas], withRate([], 7600, '2026-12-01', 1200), 'w1', '2026-12').missing.length, 0);
+  assert.equal(passingOn([pas], rates, '2026-12-06').items.length, 0);
   const rows = beamRows([{ ...pas, machineName: 'M3', qualityName: 'Kota zari', meters: 1200 }], { days, today: '2026-12-09', workers: {}, rates, withPay: true });
   assert.equal(rows[1][3], 'Pasrami');
   assert.equal(rows[1][11], 'Loom empty after repair');
-  assert.equal(rows[1][14], 2600);
+  assert.equal(rows[1][14], '');
 });
 
 test('beam store: passing, photo, finished from a report, not finished, job card report', async () => {
@@ -252,4 +257,54 @@ test('beam store: passing, photo, finished from a report, not finished, job card
   assert.equal((await backend.read(['salary', 'jacquard', 'workerPay', '_beamRates'])).rates[0].amount, 1200);
   await b.syncMachinesList('L'.repeat(64), [{ id: 'm3', name: 'M3', beams: 2 }], 'https://script.google.com/macros/s/x/exec');
   assert.equal((await backend.read(['salary', 'jacquard', 'cards', 'L'.repeat(64)])).machines[0].beams, 2);
+});
+
+test('Beam pasrami payments: tick machines, bill typed by hand, paid, discount, pending carried over', async () => {
+  const b1 = { id: 'b1', machineId: 'm3', machineName: 'M3', slot: 1, date: '2026-12-10', how: 'pasrami', qualityName: 'Kota zari' };
+  const b2 = { ...b1, id: 'b2', machineId: 'm4', machineName: 'M4' };
+  const b3 = { ...b1, id: 'b3', how: undefined };
+  const p1 = { id: 'p1', date: '2026-12-12', beamIds: ['b1'], machines: ['M3'], bill: 3000, paid: 2000, discount: 200, pending: 800, mode: 'cash', settles: [] };
+  assert.deepEqual(unpaidPasrami([b1, b2, b3], [p1]).map((b) => b.id), ['b2']);
+  assert.deepEqual(pendingPasramiPays([p1]).map((p) => p.id), ['p1']);
+  const p2 = { id: 'p2', date: '2026-12-14', beamIds: ['b2'], machines: ['M4'], bill: 2500, paid: 3300, discount: 0, pending: 0, mode: 'cash', settles: ['p1'] };
+  assert.equal(pendingPasramiPays([p1, p2]).length, 0);
+  assert.deepEqual(pasramiSums({ bill: 2500, earlier: 800, paid: 3000, discount: 100 }), { due: 3300, paid: 3000, discount: 100, pending: 200 });
+  const ok = { beamIds: ['b2'], settles: [], bill: 2500, paid: 2500, discount: 0, earlier: 0, date: '2026-12-14', today: '2026-12-15' };
+  assert.equal(checkPasramiPay(ok), '');
+  assert.match(checkPasramiPay({ ...ok, beamIds: [] }), /Tick the machines/);
+  assert.match(checkPasramiPay({ ...ok, bill: 0 }), /total bill/);
+  assert.match(checkPasramiPay({ ...ok, paid: 3000 }), /more than the bill/);
+  assert.match(checkPasramiPay({ ...ok, date: '2026-12-16' }), /payment date/);
+  assert.equal(checkPasramiPay({ ...ok, beamIds: [], settles: ['p1'], bill: 0, earlier: 800, paid: 800 }), '');
+  assert.deepEqual(pasramiPaysOn([p1, p2], '2026-12-12').map((x) => x.amount), [200000]);
+
+  // The P&L counts what was paid on the payment date, and splits it over the looms it paid for.
+  const input = { startDate: '2026-12-01', today: '2026-12-15', days: {}, machines: { m3: M3, m4: { id: 'm4', name: 'M4', beams: ['x'] } }, designs: {}, workers: [], workerPay: {}, beams: [b1, b2], beamRates: [], pasramiPays: [p1, p2] };
+  const g = pnlDay(input, '2026-12-12').groups.find((x) => x.label === 'Beam pasrami');
+  assert.equal(g.total, 200000);
+  assert.equal(g.items[0].name, 'M3');
+  const mf = machinesFor(input, '2026-12-01', '2026-12-15');
+  assert.equal(mf.rows.find((r) => r.machineId === 'm3').passing, 200000);
+  assert.equal(mf.rows.find((r) => r.machineId === 'm4').passing, 330000);
+
+  // The stores: pasrami saved per machine; a cash payment goes in the cashbook and is binned on delete.
+  const backend = checked(createLocalBackend());
+  const bs = makeBeamStore(backend);
+  const { ids, done } = bs.savePasrami({ quality: KZ, machines: [{ machine: M3, slot: 1 }, { machine: { id: 'm4', name: 'M4' }, slot: 1 }], date: '2026-12-10', passer: null, remark: 'Empty looms', email: 'o@x.in', by: 'Office' });
+  await done;
+  assert.equal(ids.length, 2);
+  const saved = await backend.read(['salary', 'jacquard', 'beams', ids[0].id]);
+  assert.equal(saved.how, 'pasrami');
+  assert.equal(saved.meters, 0);
+  assert.equal(saved.remark, 'Empty looms');
+  const ss = makeSalaryStore(backend);
+  await ss.savePasramiPay({ date: '2026-12-12', beams: [{ id: ids[0].id, machineName: 'M3' }, { id: ids[1].id, machineName: 'M4' }], settles: [], bill: 5000, paid: 4500, discount: 500, pending: 0, mode: 'cash', remark: '', email: 'o@x.in' }, 'Office');
+  const pays = await new Promise((res) => backend.watchCol(['salary', 'jacquard', 'pasramiPays'], (st) => st.ready && res(st.items)));
+  assert.equal(pays.length, 1);
+  assert.deepEqual(pays[0].machines, ['M3', 'M4']);
+  const entry = await backend.read(['books', 'jacquard', 'entries', pays[0].cashEntryId]);
+  assert.equal(entry.amount, 4500);
+  assert.equal(entry.category, 'Wages');
+  await ss.deletePasramiPay(pays[0], 'Office');
+  assert.equal((await backend.read(['books', 'jacquard', 'entries', pays[0].cashEntryId])).deleted, true);
 });
