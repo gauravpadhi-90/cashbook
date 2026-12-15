@@ -158,6 +158,46 @@ export function PhotoPick({ t, photo, onPhoto }) {
   );
 }
 
+// A voice note. Phones record WebM without a length, and some Android phones then show 0:00 and
+// will not play it: asking for a far-off time makes the player work the length out first.
+export function Voice({ t, src, autoplay }) {
+  const [bad, setBad] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    const a = ref.current;
+    if (!a) return undefined;
+    setBad(false);
+    let fixing = false;
+    const meta = () => {
+      if (a.duration === Infinity || isNaN(a.duration)) {
+        fixing = true;
+        a.currentTime = 1e7;
+      } else if (autoplay) a.play().catch(() => {});
+    };
+    const time = () => {
+      if (!fixing) return;
+      fixing = false;
+      a.currentTime = 0;
+      if (autoplay) a.play().catch(() => {});
+    };
+    const fail = () => setBad(true);
+    a.addEventListener('loadedmetadata', meta);
+    a.addEventListener('timeupdate', time);
+    a.addEventListener('error', fail);
+    return () => {
+      a.removeEventListener('loadedmetadata', meta);
+      a.removeEventListener('timeupdate', time);
+      a.removeEventListener('error', fail);
+    };
+  }, [src]);
+  return (
+    <>
+      <audio ref={ref} class="voice" controls preload="auto" src={src} />
+      {bad && <p class="small out">⚠️ {t('jcVoiceNoPlay')}</p>}
+    </>
+  );
+}
+
 export function VoiceRec({ t, voice, onVoice }) {
   const [rec, setRec] = useState(null); // { mr, stream, start }
   const [secs, setSecs] = useState(0);
@@ -226,7 +266,7 @@ export function VoiceRec({ t, voice, onVoice }) {
   }
   return (
     <>
-      {voice && <audio class="voice" controls src={voice.url} />}
+      {voice && <Voice t={t} src={voice.url} />}
       <div class="mediarow">
         <button class={'btn' + (voice ? ' alt' : '')} onClick={start}>🎤 {voice ? t('jcVoiceAgain') : t('jcVoice')}</button>
         {voice && <button class="btn bad" onClick={() => onVoice(null)}>🗑️ {t('jcDeleteVoice')}</button>}
@@ -239,14 +279,20 @@ export function VoiceRec({ t, voice, onVoice }) {
 // The photo or voice of a breakdown or a fault, fetched through the script when tapped.
 export function MediaBtns({ t, drive, card, of, item }) {
   const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
+  const [why, setWhy] = useState('');
   async function open(what) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
+    setWhy('');
     try {
       const r = await files.jobcard(drive, { action: 'media', card, of, id: item.id, what });
-      const url = URL.createObjectURL(base64ToBlob(r.data, r.mime));
+      // Drive may call a voice note video/webm or give no type: a voice note is audio.
+      let mime = String(r.mime || '');
+      if (what === 'audio' && !/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';
+      const url = URL.createObjectURL(base64ToBlob(r.data, mime));
       setShown((s) => ({ ...s, [what]: url }));
     } catch (e) {
       setShown((s) => ({ ...s, [what]: 'error' }));
+      setWhy(e && e.code === 'not-allowed' ? t('jcMediaNotAllowed') : e && e.code === 'preview' ? t('jcPreviewOnly') : t('jcMediaFailed') + (e && e.code ? ' (' + e.code + ')' : ''));
     }
   }
   if (!item.photo && !item.audio) return null;
@@ -266,7 +312,8 @@ export function MediaBtns({ t, drive, card, of, item }) {
         {item.audio && btn('audio', '▶ ' + t('jcPlay'))}
       </div>
       {shown.photo && !['loading', 'error'].includes(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
-      {shown.audio && !['loading', 'error'].includes(shown.audio) && <audio class="voice" controls autoplay src={shown.audio} />}
+      {shown.audio && !['loading', 'error'].includes(shown.audio) && <Voice t={t} src={shown.audio} autoplay />}
+      {why && <p class="small out">⚠️ {why}</p>}
     </div>
   );
 }
@@ -690,7 +737,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       {canRepairs ? (
         <MachineBoard t={t} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} />
       ) : me.worker && names.size > 0 ? (
-        <MachineBoard t={t} names={names} onProblem={me.ready ? problemOn : undefined} />
+        <MachineBoard t={t} names={names} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} />
       ) : me.worker ? (
         <section class="jcsec"><p class="muted small">{t('jcNoMyLooms')}</p></section>
       ) : null}
