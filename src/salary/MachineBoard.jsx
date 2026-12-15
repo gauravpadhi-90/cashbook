@@ -32,7 +32,7 @@ function useMachineList() {
   }, []);
   useEffect(() => (id ? backend.watchDoc(S('cards', id), setSt) : undefined), [id]);
   const d = st.data || {};
-  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive };
+  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [] };
 }
 
 // Ticks every minute, so "pending" times stay right.
@@ -48,7 +48,8 @@ function useNow() {
 // t: the job card's words (English when not given). card: the job card's id, to open photos and
 // voice messages (only where a card is open).
 // onProblem(machineId): where given, the loom's sheet has a Report a problem button (workers).
-export function MachineBoard({ t, card, names, onProblem }) {
+// warn: the office's board, which says when a repair kind has nobody picked.
+export function MachineBoard({ t, card, names, onProblem, warn }) {
   const w = t || words('en');
   const list = useMachineList();
   const board = useBoard();
@@ -66,6 +67,12 @@ export function MachineBoard({ t, card, names, onProblem }) {
   return (
     <section class="jcsec mboard">
       <h3>🏭 {w('jcBoard')}</h3>
+      {warn && list.noRepair.length > 0 && (
+        <div class="alertbox bad">
+          <b>⚠️ No repair person picked for: {list.noRepair.join(', ')}</b>
+          <p class="small">A breakdown of this kind rings only the supervisors. Pick someone in Salary › More › Repairs and supervisors.</p>
+        </div>
+      )}
       <div class="mblegend small">
         <span>🟢 {w('jcRunning')} {count.running}</span>
         <span>🟡 {w('jcWaitingRepair')} {count.waiting}</span>

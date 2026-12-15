@@ -69,3 +69,10 @@ export function boardGroups(machineGroups, machineList) {
 export function boardMachines(machineList) {
   return (machineList || []).filter((m) => m.active !== false && m.name).map((m) => ({ id: m.id, name: m.name })).sort(byNum);
 }
+
+// Repair kinds with no repair person picked (a breakdown of that kind rings only the supervisors).
+export function noRepairKinds(setup) {
+  return ((setup && setup.types) || [])
+    .filter((t) => t && t.name && !(t.people || []).length)
+    .map((t) => String(t.name));
+}

@@ -89,3 +89,9 @@ test('beam beran shows purple; a worker sees only his groups', async () => {
   assert.deepEqual(out.map((r) => [r.name, r.machines.map((m) => m.name)]), [['G1', ['L1', 'L2']], ['', ['L5']]]);
   assert.equal(rowsFor(rows, null), rows);
 });
+
+test('noRepairKinds lists repair kinds with nobody picked', async () => {
+  const { noRepairKinds } = await import('../src/lib/machineBoard.js');
+  assert.deepEqual(noRepairKinds({ types: [{ name: 'Mechanical', people: [] }, { name: 'Jacquard', people: ['a'] }, { name: 'Electric' }] }), ['Mechanical', 'Electric']);
+  assert.deepEqual(noRepairKinds(null), []);
+});

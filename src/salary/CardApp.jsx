@@ -786,7 +786,7 @@ function Office({ list, onLock }) {
   if (view === 'home') {
     body = (
       <>
-        <MachineBoard />
+        <MachineBoard warn />
         <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />
       </>
     );
