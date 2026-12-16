@@ -313,6 +313,7 @@ function MachineForm({ ctx, machine, onClose }) {
   const canDesign = ctx.can('sal_staff', 'edit') || ctx.can('sal_sheet', 'edit');
   const [mname, setMname] = useState(machine ? machine.name : '');
   const [active, setActive] = useState(machine ? machine.active !== false : true);
+  const [jacquard, setJacquard] = useState((machine && machine.jacquard) || 0);
   const [designId, setDesignId] = useState('');
   const [from, setFrom] = useState(today);
   const designs = sortByName(Object.values(info).filter((d) => d.active !== false));
@@ -320,7 +321,7 @@ function MachineForm({ ctx, machine, onClose }) {
 
   function saveMachine() {
     if (!mname.trim()) return toast('Enter the machine name or number.');
-    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
+    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, jacquard, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
     onClose();
   }
   function setDesign() {
@@ -336,6 +337,10 @@ function MachineForm({ ctx, machine, onClose }) {
         <label class="f">Machine name or number
           <input value={mname} onInput={(e) => setMname(e.target.value)} placeholder="M1" />
         </label>
+        <div class="f">Jacquard size <span class="muted">(a design goes only to a loom of its size)</span></div>
+        <div class="chips" style="margin-bottom:12px">
+          {[960, 1056, 1408].map((j) => <button key={j} class={jacquard === j ? 'on' : ''} onClick={() => setJacquard(j)}>{j}</button>)}
+        </div>
       </fieldset>
       {machine && (
         <label class="row" style="gap:10px;margin-bottom:12px">

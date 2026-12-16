@@ -337,7 +337,8 @@ service cloud.firestore {
     }
     function validVersion(d) {
       return d.keys().hasOnly(['designId', 'n', 'kind', 'name', 'size', 'picks', 'hooks', 'repeat', 'feeders', 'remarks',
-          'file', 'audio', 'by', 'at'])
+          'file', 'audio', 'by', 'at', 'jacquard'])
+        && (!('jacquard' in d) || d.jacquard in [960, 1056, 1408])
         && d.designId is string && d.n is int && d.n >= 1 && d.n <= 1000
         && d.kind in ['bmp', 'ep'] && shortText(d.name, 80)
         && d.picks is int && d.picks > 0 && d.hooks is int && d.repeat is int

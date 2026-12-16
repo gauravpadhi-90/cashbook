@@ -140,10 +140,15 @@ export function makeSalaryStore(backend) {
       ]);
     },
 
-    saveMachine({ id, name, active, designs, beams }, by, isNew) {
+    // jacquard: 960 | 1056 | 1408 (0 = not set). An existing machine keeps its other fields.
+    saveMachine({ id, name, active, designs, beams, jacquard }, by, isNew) {
       const mid = id || backend.newId();
+      const j = jacquard ? { jacquard } : {};
+      const write = isNew || !id
+        ? { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [], beams: beams || [], ...j } }
+        : { path: S('machines', mid), mode: 'update', data: { name, active: active !== false, ...j } };
       return backend.commit([
-        { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [], beams: beams || [] } },
+        write,
         log({ action: isNew ? 'machine-add' : 'machine-edit', name, by }),
       ]);
     },

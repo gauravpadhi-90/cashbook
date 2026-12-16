@@ -89,3 +89,76 @@ test('a preview picture of every n-th pick', () => {
   assert.equal(p.px.length, 360 * 10 * 4);
   assert.equal(PER_PICK, 180);
 });
+
+// ---- The 960 and 1056 jacquards ----
+
+function bmpOf(width, picks, fill) {
+  const stride = Math.floor((width + 31) / 32) * 4;
+  const off = 62;
+  const out = new Uint8Array(off + stride * picks);
+  const dv = new DataView(out.buffer);
+  out[0] = 0x42;
+  out[1] = 0x4d;
+  dv.setUint32(2, out.length, true);
+  dv.setUint32(10, off, true);
+  dv.setUint32(14, 40, true);
+  dv.setInt32(18, width, true);
+  dv.setInt32(22, picks, true);
+  dv.setUint16(26, 1, true);
+  dv.setUint16(28, 1, true);
+  out.set([0, 0, 0, 0, 255, 255, 255, 0], 54);
+  for (let p = 0; p < picks; p++) for (let k = 0; k < width / 8; k++) out[off + p * stride + k] = fill(p, k);
+  return out;
+}
+
+test('a 960 and a 1056 BMP read as their jacquard, with no feeders', () => {
+  for (const w of [960, 1056]) {
+    // hook 13 woven on every pick, hook w woven on pick 3 only
+    const b = bmpOf(w, 6, (p, k) => (k === 1 ? 0xf7 : k === w / 8 - 1 && p === 2 ? 0xfe : 0xff));
+    const d = readDesign(b, 'x.bmp');
+    assert.equal(d.width, w);
+    assert.equal(d.jacquard, w);
+    assert.equal(d.rows.length, 6 * (w / 8));
+    const s = summarize(d);
+    assert.equal(s.jacquard, w);
+    assert.deepEqual(s.feeders, []);
+    assert.equal(s.firstHook, 13);
+    assert.equal(s.lastHook, w);
+    assert.equal(s.picks, 6);
+    const back = readDesign(writeBmp(d), 'y.bmp');
+    assert.deepEqual(back.rows, d.rows);
+    assert.equal(back.width, w);
+    assert.equal(previewPixels(d, { step: 4 }).w, w / 4);
+    assert.throws(() => writeEp(d, 'X'), (e) => e.code === 'no-ep' && e.detail === w);
+  }
+});
+
+test('a 1440 BMP is the 1408 jacquard', () => {
+  const d = readDesign(readFileSync(new URL('./fixtures/loom.bmp', import.meta.url)), 'loom.bmp');
+  assert.equal(d.jacquard, 1408);
+  assert.equal(summarize(d).jacquard, 1408);
+});
+
+test('an EP that is not for 1408 hooks is kept as it is', () => {
+  const ep = new Uint8Array(2 * 4096 + 1024);
+  ep[0] = 2;
+  ep[3] = 50; // 50 picks
+  ep.set([68, 49, 50], 6);
+  ep[32] = 960 & 0xff;
+  ep[33] = 960 >> 8;
+  assert.equal(kindOf(ep, 'D12'), 'ep');
+  const d = readDesign(ep, 'D12');
+  assert.equal(d.raw, true);
+  assert.equal(d.picks, 50);
+  assert.equal(d.jacquard, 960);
+  assert.equal(d.rows, null);
+  const s = summarize(d);
+  assert.equal(s.raw, true);
+  assert.equal(s.picks, 50);
+  // an EP whose header doesn't say: picked on upload
+  ep[32] = 0;
+  ep[33] = 0;
+  const e = readDesign(ep, 'D12.EP');
+  assert.equal(e.raw, true);
+  assert.equal(e.jacquard, 0);
+});

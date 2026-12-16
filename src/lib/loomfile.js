@@ -1,8 +1,13 @@
-// Jacquard loom design files: a monochrome BMP (the picture of the saree, 1440 hooks wide) and the
-// EP file the loom's controller reads from the pendrive. Both hold the same thing: one row of 1440
-// hooks for every pick. Here a design is { picks, rows } where rows is one Uint8Array of
-// picks × 180 bytes, pick 1 first; in each row hook 1 is the highest bit of the first byte and a
+// Jacquard loom design files: a monochrome BMP (the picture of the saree) and the EP file the loom's
+// controller reads from the pendrive. Both hold the same thing: one row of hooks for every pick.
+// Here a design is { picks, rows, width, jacquard } where rows is one Uint8Array of
+// picks × width/8 bytes, pick 1 first; in each row hook 1 is the highest bit of the first byte and a
 // 1 bit is WHITE (not woven), a 0 bit is woven.
+//
+// Three jacquards: 1408 (a 1440-wide BMP: 1408 hooks + 32 control hooks, selectors 1-8, and the EP
+// below), 1056 and 960 (BMPs as wide as the jacquard). Only the 1408 EP layout is known, so a 960
+// or 1056 EP is kept as it is (raw: picks from its header, no picture) and a 960 or 1056 BMP can't
+// be turned into an EP yet. A design without width is a 1408 one (1440 wide).
 //
 // Written from the BMP Shifter's Python (bmp_shifter.py and bmp_ep.py), whose EP was checked byte
 // for byte against Texcelle: an EP read here and written back comes out the same file.
@@ -12,6 +17,15 @@ export const PER_PICK = HOOKS / 8; // 180 bytes
 const HEADER = 80;
 const BLOCK = 4096;
 export const FEEDERS = 8;
+
+// BMP width -> jacquard, and back.
+export const JACQUARDS = [960, 1056, 1408];
+const WIDTH_JACQUARD = { 960: 960, 1056: 1056, 1440: 1408 };
+export const widthOf = (jacquard) => (Number(jacquard) === 1408 || !jacquard ? HOOKS : Number(jacquard));
+export const jacquardOf = (design) => (design && design.jacquard) || WIDTH_JACQUARD[(design && design.width) || HOOKS] || 1408;
+// Only the 1408 jacquard has weft selectors (hooks 1-8) and a known EP.
+export const hasFeeders = (design) => jacquardOf(design) === 1408;
+const perPick = (design) => ((design && design.width) || HOOKS) / 8;
 
 // One clear colour for each weft feeder (the selector hooks 1-8), as in the BMP Shifter.
 export const FEEDER_COLOURS = {
@@ -62,14 +76,16 @@ export function kindOf(input, name = '') {
   if (d.length >= HEADER) {
     const picks = u24(d, 3);
     if (picks > 0 && d.length >= HEADER + picks * PER_PICK && u16(d, 32) === 1408) return 'ep';
-    if (/\.ep$/i.test(name) && picks > 0 && d.length >= HEADER + picks * PER_PICK) return 'ep';
+    if (/\.ep$/i.test(name) && picks > 0) return 'ep';
+    const h = u16(d, 32);
+    if ((h === 960 || h === 1056) && picks > 0 && u24(d, 0) > 0 && u24(d, 0) * BLOCK <= d.length) return 'ep';
   }
   return '';
 }
 
 // ---- BMP ----
 
-// A 1-bit or 8-bit uncompressed BMP, 1440 wide. Rows in stored order (pick 1 first), as the BMP
+// A 1-bit or 8-bit uncompressed BMP, 960, 1056 or 1440 wide. Rows in stored order (pick 1 first), as the BMP
 // Shifter reads them. The white palette colour is "not woven"; every other colour is woven.
 export function readBmp(input) {
   const d = bytesOf(input);
@@ -80,7 +96,8 @@ export function readBmp(input) {
   const bpp = u16(d, 28);
   const comp = u32(d, 30);
   if (comp !== 0) throw new LoomFileError('bmp-compressed');
-  if (width !== HOOKS) throw new LoomFileError('bmp-width', width);
+  if (!WIDTH_JACQUARD[width]) throw new LoomFileError('bmp-width', width);
+  const PER_PICK = width / 8;
   if (!height) throw new LoomFileError('bmp-empty');
   const pal = 14 + u32(d, 14);
   const whiteIndex = () => {
@@ -117,13 +134,14 @@ export function readBmp(input) {
   } else {
     throw new LoomFileError('bmp-bits', bpp);
   }
-  return { picks: height, rows };
+  return { picks: height, rows, width, jacquard: WIDTH_JACQUARD[width] };
 }
 
 // A 1-bit monochrome BMP in pick order: palette 0 = woven (red), 1 = white, as the BMP Shifter writes.
 export function writeBmp(design) {
   const h = design.picks;
-  const w = HOOKS;
+  const w = design.width || HOOKS;
+  const PER_PICK = w / 8;
   const stride = Math.floor((w + 31) / 32) * 4;
   const off = 14 + 40 + 8;
   const size = off + stride * h;
@@ -161,15 +179,20 @@ export function epDetails(input) {
   const d = bytesOf(input);
   if (d.length < HEADER) throw new LoomFileError('ep-short');
   const picks = u24(d, 3);
-  if (picks <= 0 || d.length < HEADER + picks * PER_PICK) throw new LoomFileError('not-ep');
+  if (picks <= 0) throw new LoomFileError('not-ep');
   let name = '';
-  for (let i = 6; i < 14; i++) name += String.fromCharCode(d[i]);
-  return { name: name.trim(), picks, hooks: u16(d, 32), bytes: d.length };
+  for (let i = 6; i < 14; i++) name += String.fromCharCode(d[i]).replace(/[^ -~]/g, '');
+  const hooks = u16(d, 32);
+  if (hooks === 1408 && d.length < HEADER + picks * PER_PICK) throw new LoomFileError('ep-short');
+  // Read in full only when it is a 1408 EP that holds all its picks; any other EP is kept as it is.
+  const full = hooks === 1408 && d.length >= HEADER + picks * PER_PICK;
+  return { name: name.trim(), picks, hooks, bytes: d.length, full, jacquard: full ? 1408 : hooks === 960 || hooks === 1056 ? hooks : 0 };
 }
 
 export function readEp(input) {
   const d = bytesOf(input);
   const info = epDetails(d);
+  if (!info.full) return { picks: info.picks, rows: null, raw: true, name: info.name, jacquard: info.jacquard };
   const n = info.picks;
   const rows = new Uint8Array(n * PER_PICK);
   const b = new Uint8Array(PER_PICK);
@@ -182,13 +205,14 @@ export function readEp(input) {
     b.set(d.subarray(t + 4, t + 46), 0);
     for (let k = 0; k < PER_PICK; k++) rows[p * PER_PICK + k] = INVREV[b[k]];
   }
-  return { picks: n, rows, name: info.name };
+  return { picks: n, rows, name: info.name, width: HOOKS, jacquard: 1408 };
 }
 
 // The EP exactly as Texcelle writes it.
 export function writeEp(design, name) {
   const n = design.picks;
   if (!n) throw new LoomFileError('bmp-empty');
+  if (!design.rows || perPick(design) !== PER_PICK) throw new LoomFileError('no-ep', jacquardOf(design));
   const B = new Uint8Array(n * PER_PICK);
   for (let i = 0; i < B.length; i++) B[i] = INVREV[design.rows[i]];
   const row = (p) => B.subarray(p * PER_PICK, (p + 1) * PER_PICK);
@@ -236,15 +260,15 @@ export function readDesign(input, name = '') {
 }
 
 // Which feeder (selector hook 1-8) is woven on pick p, 0 = none.
-export function feederOf(rows, p) {
-  const sel = rows[p * PER_PICK];
+export function feederOf(rows, p, per = PER_PICK) {
+  const sel = rows[p * per];
   for (let f = 1; f <= FEEDERS; f++) if (!((sel >> (8 - f)) & 1)) return f;
   return 0;
 }
 
 // The first and last woven hook (1-1440) over the whole design, and the hooks between them.
-function hookSpan(rows, picks) {
-  let first = HOOKS + 1;
+function hookSpan(rows, picks, PER_PICK = 180) {
+  let first = PER_PICK * 8 + 1;
   let last = 0;
   for (let k = 0; k < PER_PICK; k++) {
     let any = 0;
@@ -262,7 +286,7 @@ function hookSpan(rows, picks) {
 }
 
 // The smallest repeat (in picks) that the whole design is made of; the picks when it never repeats.
-export function repeatOf(rows, picks) {
+export function repeatOf(rows, picks, PER_PICK = 180) {
   const same = (a, b) => {
     for (let k = 0; k < PER_PICK; k++) if (rows[a * PER_PICK + k] !== rows[b * PER_PICK + k]) return false;
     return true;
@@ -279,24 +303,29 @@ export function repeatOf(rows, picks) {
 // What the app shows of a design file: picks, hooks used, repeat, the feeders used with their picks.
 export function summarize(design) {
   const { picks, rows } = design;
+  const jacquard = jacquardOf(design);
+  if (!rows) return { picks, hooks: 0, firstHook: 0, lastHook: 0, repeat: 0, feeders: [], feederPicks: {}, jacquard, raw: true };
+  const per = perPick(design);
   const count = {};
+  const feeds = hasFeeders(design);
   for (let p = 0; p < picks; p++) {
-    const f = feederOf(rows, p);
+    const f = feeds ? feederOf(rows, p, per) : 0;
     count[f] = (count[f] || 0) + 1;
   }
   const feeders = Object.keys(count)
     .map(Number)
     .filter((f) => f > 0)
     .sort((a, b) => a - b);
-  const span = hookSpan(rows, picks);
+  const span = hookSpan(rows, picks, per);
   return {
     picks,
     hooks: span ? span.last - span.first + 1 : 0,
     firstHook: span ? span.first : 0,
     lastHook: span ? span.last : 0,
-    repeat: repeatOf(rows, picks),
+    repeat: repeatOf(rows, picks, per),
     feeders, // e.g. [1, 3, 5]
     feederPicks: count, // { 1: 1200, 3: 800, 0: 4 }
+    jacquard,
   };
 }
 
@@ -304,16 +333,18 @@ export function summarize(design) {
 // (Uint8ClampedArray). colour: woven hooks in their feeder's colour, else black. White = not woven.
 export function previewPixels(design, { maxRows = 1600, colour = true, step = 1 } = {}) {
   const { picks, rows } = design;
+  const PER_PICK = perPick(design);
+  const feeds = colour && hasFeeders(design);
   const every = Math.max(1, Math.ceil(picks / maxRows));
   const h = Math.ceil(picks / every);
-  const w = Math.ceil(HOOKS / step);
+  const w = Math.ceil((PER_PICK * 8) / step);
   const px = new Uint8ClampedArray(w * h * 4);
   const hex = (s) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
   const cols = {};
   for (const f of Object.keys(FEEDER_COLOURS)) cols[f] = hex(FEEDER_COLOURS[f]);
   for (let y = 0; y < h; y++) {
     const p = y * every;
-    const c = colour ? cols[feederOf(rows, p)] : [0, 0, 0];
+    const c = feeds ? cols[feederOf(rows, p, PER_PICK)] : [0, 0, 0];
     for (let x = 0; x < w; x++) {
       const hook = x * step;
       const woven = !((rows[p * PER_PICK + (hook >> 3)] >> (7 - (hook & 7))) & 1);
@@ -335,10 +366,11 @@ export function previewPixels(design, { maxRows = 1600, colour = true, step = 1 
 export function loomFileError(e) {
   const code = (e && e.code) || '';
   const d = e && e.detail;
-  if (code === 'bmp-width') return `The BMP is ${d} hooks wide. It must be ${HOOKS}.`;
+  if (code === 'bmp-width') return `The BMP is ${d} hooks wide. It must be 960, 1056 or 1440 (the 1408 jacquard).`;
+  if (code === 'no-ep') return `An EP can't be made from a ${d} jacquard BMP yet. Upload the EP file for this design.`;
   if (code === 'bmp-compressed') return 'The BMP is compressed. Save it uncompressed.';
   if (code === 'bmp-bits') return `The BMP has ${d} bits per pixel. Save it as monochrome (1 bit) or 256 colours (8 bit).`;
   if (code === 'bmp-short' || code === 'ep-short') return 'The file is cut short.';
   if (code === 'not-ep') return "This doesn't look like an EP file.";
-  return 'Pick a full saree BMP (1440 hooks wide) or an EP file.';
+  return 'Pick a full saree BMP (960, 1056 or 1440 hooks wide) or an EP file.';
 }

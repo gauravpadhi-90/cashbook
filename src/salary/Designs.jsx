@@ -9,7 +9,7 @@ import { shrinkPhoto } from '../lib/photo.js';
 import { shareOrDownload } from '../lib/share.js';
 import { shortDate, dateOfMs, timeIST } from '../lib/dates.js';
 import { designOn } from '../lib/salary.js';
-import { readDesign, writeBmp, writeEp, summarize, previewPixels, loomName, loomFileError, FEEDER_COLOURS, kindOf } from '../lib/loomfile.js';
+import { readDesign, writeBmp, writeEp, summarize, previewPixels, loomName, loomFileError, FEEDER_COLOURS, kindOf, JACQUARDS } from '../lib/loomfile.js';
 import { STATUSES, STATUS_BY_ID, cleanNo, searchDesigns, versionsOf, nextVersion, loomDesigns, isOld, runHistory, feedersList, istDay } from '../lib/designs.js';
 import { VoiceRec, Voice } from './JobHome.jsx';
 
@@ -23,6 +23,15 @@ const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { nu
 function useLooms(ctx) {
   return useMemo(() => Object.values(ctx.data.machines || {}).filter((m) => m.active !== false && m.name).sort(byName), [ctx.data.machines]);
 }
+
+// The jacquard a version, a design's latest or a loom is for (a record without one is 1408).
+const jacqOf = (x) => (x && x.jacquard) || 1408;
+// What can be made from a version: 1408 files go both ways; a 960 or 1056 BMP stays a BMP, and their
+// EP is kept as it is (no picture, no BMP from it).
+const canBmp = (v) => v.kind === 'bmp' || jacqOf(v) === 1408;
+const canEp = (v) => v.kind === 'ep' || jacqOf(v) === 1408;
+// A loom with no size set counts as 1408, as all looms did before.
+const loomJacq = (m) => (m && m.jacquard) || 1408;
 
 function Feeders({ text }) {
   const list = feedersList(text);
@@ -162,6 +171,7 @@ function DesignForm({ ctx, design, kind, looms, onSaved, onClose }) {
 
 function VersionUpload({ ctx, design, onClose }) {
   const [file, setFile] = useState(null); // { name, kind, bytes, design, summary }
+  const [jacq, setJacq] = useState(0); // the jacquard; picked here only for an EP that doesn't say
   const [err, setErr] = useState('');
   const [remarks, setRemarks] = useState('');
   const [voice, setVoice] = useState(null);
@@ -171,6 +181,7 @@ function VersionUpload({ ctx, design, onClose }) {
   async function pick(f) {
     setErr('');
     setFile(null);
+    setJacq(0);
     if (!f) return;
     if (f.size > MAX_FILE) return setErr('That file is bigger than 25 MB.');
     try {
@@ -178,6 +189,7 @@ function VersionUpload({ ctx, design, onClose }) {
       const kind = kindOf(bytes, f.name);
       const d = readDesign(bytes, f.name);
       setFile({ name: f.name, kind, bytes, design: d, summary: summarize(d) });
+      setJacq(d.raw ? d.jacquard || 0 : d.jacquard || 1408);
     } catch (e) {
       setErr(loomFileError(e));
     }
@@ -185,11 +197,12 @@ function VersionUpload({ ctx, design, onClose }) {
 
   async function save() {
     if (!file || busy) return;
+    if (!jacq) return setErr('Pick the jacquard this EP is for.');
     setBusy(true);
     const email = ctx.access.email;
     const s = file.summary;
-    const r = designStore.addVersion(design, { n, kind: file.kind, name: file.name, size: file.bytes.length, summary: s, remarks: remarks.trim(), email }, ctx.name);
-    const version = { id: r.id, n, kind: file.kind, name: file.name, picks: s.picks, hooks: s.hooks, feeders: s.feeders.join(',') };
+    const r = designStore.addVersion(design, { n, kind: file.kind, name: file.name, size: file.bytes.length, summary: s, remarks: remarks.trim(), email, jacquard: jacq }, ctx.name);
+    const version = { id: r.id, n, kind: file.kind, name: file.name, picks: s.picks, hooks: s.hooks, feeders: s.feeders.join(','), jacquard: jacq };
     try {
       await r.done;
       const kept = await files.put(ctx.drive, {
@@ -214,7 +227,7 @@ function VersionUpload({ ctx, design, onClose }) {
   const s = file && file.summary;
   return (
     <Sheet title={'Version ' + n + ' of ' + design.no} onClose={busy ? null : onClose}>
-      <p class="small muted">The full saree file from Texcelle: a 1440-wide BMP or the EP file.</p>
+      <p class="small muted">The full saree file from Texcelle: a BMP (960, 1056 or 1440 wide for the 1408 jacquard) or the EP file.</p>
       <label class="btn alt" style="display:block;text-align:center">
         📁 {file ? 'Pick another file' : 'Pick the file'}
         <input type="file" accept=".bmp,.ep,.EP,image/bmp" style="display:none" onChange={(e) => { pick(e.target.files && e.target.files[0]); e.target.value = ''; }} />
@@ -224,10 +237,24 @@ function VersionUpload({ ctx, design, onClose }) {
         <div class="card" style="margin-top:12px">
           <div class="pl"><span>File</span><b>{file.name}</b></div>
           <div class="pl"><span>Picks</span><b>{s.picks}</b></div>
-          <div class="pl"><span>Hooks used</span><b>{s.hooks ? s.firstHook + ' to ' + s.lastHook : 'None'}</b></div>
-          <div class="pl"><span>Repeat</span><b>{s.repeat ? s.repeat + ' picks' : 'No repeat'}</b></div>
-          <div class="pl"><span>Feeders</span><Feeders text={s.feeders.join(',')} /></div>
-          <Preview design={file.design} />
+          {s.raw ? (
+            <>
+              <div class="f" style="margin-top:8px">Jacquard</div>
+              <div class="chips">
+                {JACQUARDS.map((j) => <button key={j} class={jacq === j ? 'on' : ''} onClick={() => { setJacq(j); setErr(''); }}>{j}</button>)}
+              </div>
+              <p class="small muted">This EP is kept and copied to the pendrive as it is. There's no picture of it here.</p>
+            </>
+          ) : (
+            <>
+              <div class="pl"><span>Jacquard</span><b>{jacq}</b></div>
+              <div class="pl"><span>Hooks used</span><b>{s.hooks ? s.firstHook + ' to ' + s.lastHook : 'None'}</b></div>
+              <div class="pl"><span>Repeat</span><b>{s.repeat ? s.repeat + ' picks' : 'No repeat'}</b></div>
+              {jacq === 1408 && <div class="pl"><span>Feeders</span><Feeders text={s.feeders.join(',')} /></div>}
+              {jacq !== 1408 && <p class="small muted">The loom takes EP. Until the EP for {jacq} jacquards can be made here, upload the EP file too, as the next version, to send it to looms.</p>}
+              <Preview design={file.design} />
+            </>
+          )}
         </div>
       )}
       <label class="f" style="margin-top:12px">Remarks <span class="muted">(what changed, for the workers)</span>
@@ -298,7 +325,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
         <span class="grow small muted">{v.name}</span>
       </div>
       <div class="small">
-        {v.picks} picks · {v.kind === 'ep' ? 'EP' : 'BMP'} · <Feeders text={v.feeders} />
+        {jacqOf(v)} jacquard · {v.picks} picks · {v.kind === 'ep' ? 'EP' : 'BMP'}{jacqOf(v) === 1408 && <> · <Feeders text={v.feeders} /></>}
       </div>
       <div class="small muted">{v.by} · {when(v.at)}</div>
       {!ready && <p class="small warn" style="margin:6px 0">{v.file && v.file.state === 'sending' ? '⏳ The file is still going to Google Drive.' : 'No file.'}</p>}
@@ -312,12 +339,12 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
       )}
       {audio && <Voice t={ctx.t} src={audio} autoplay />}
       <div class="chips wrap vbtns">
-        {ready && <button disabled={!!busy} onClick={showPreview}>{busy === 'preview' ? '…' : '👁️ Preview'}</button>}
-        {ready && <button disabled={!!busy} onClick={() => doIt('bmp', () => exportVersion(ctx, design, v, 'bmp'))}>{busy === 'bmp' ? '…' : '⬇️ BMP'}</button>}
-        {ready && <button disabled={!!busy} onClick={() => doIt('ep', () => exportVersion(ctx, design, v, 'ep'))}>{busy === 'ep' ? '…' : '⬇️ EP'}</button>}
+        {ready && canBmp(v) && <button disabled={!!busy} onClick={showPreview}>{busy === 'preview' ? '…' : '👁️ Preview'}</button>}
+        {ready && canBmp(v) && <button disabled={!!busy} onClick={() => doIt('bmp', () => exportVersion(ctx, design, v, 'bmp'))}>{busy === 'bmp' ? '…' : '⬇️ BMP'}</button>}
+        {ready && canEp(v) && <button disabled={!!busy} onClick={() => doIt('ep', () => exportVersion(ctx, design, v, 'ep'))}>{busy === 'ep' ? '…' : '⬇️ EP'}</button>}
         {v.audio && v.audio.state === 'kept' && !audio && <button disabled={!!busy} onClick={play}>{busy === 'audio' ? '…' : '▶ Voice note'}</button>}
         {canEdit && editRemarks === null && <button onClick={() => setEditRemarks(v.remarks || '')}>✏️ Remarks</button>}
-        {ready && design.kind !== 'test' && ctx.can('sal_design', 'add') && <button class="on" onClick={() => onSend(v)}>📤 Send to looms</button>}
+        {ready && canEp(v) && design.kind !== 'test' && ctx.can('sal_design', 'add') && <button class="on" onClick={() => onSend(v)}>📤 Send to looms</button>}
       </div>
       {canAdd && !(v.audio && v.audio.state) && (
         <details class="small">
@@ -345,11 +372,14 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
   const [picked, setPicked] = useState([]);
   const [busy, setBusy] = useState(false);
   const toggle = (id) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : picked.concat(id));
+  const vj = jacqOf(version);
+
+  const ticked = looms.filter((m) => picked.includes(m.id) && loomJacq(m) === vj).length;
 
   async function send() {
-    if (!picked.length || busy) return;
+    if (!ticked || busy) return;
     setBusy(true);
-    const machines = looms.filter((m) => picked.includes(m.id));
+    const machines = looms.filter((m) => picked.includes(m.id) && loomJacq(m) === vj);
     const r = designStore.assign(design, version, machines, ctx.designData.jobs, ctx.access.email, ctx.name);
     try {
       await r.done;
@@ -368,16 +398,18 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
 
   return (
     <Sheet title={'Send ' + design.no + ' v' + version.n} onClose={busy ? null : onClose}>
-      <p class="small muted">Tick the looms. Their workers get a notification to copy it to the pendrive, load it and send a photo.</p>
+      <p class="small muted">Tick the looms. Their workers get a notification to copy it to the pendrive, load it and send a photo. This is a {vj} jacquard file, so only {vj} looms can be ticked.</p>
       {looms.map((m) => {
         const x = now[m.id] || {};
         const cur = x.current;
         const on = cur && cur.designId === design.id && cur.versionId === version.id;
+        const fits = loomJacq(m) === vj;
         return (
-          <label class="loomtick" key={m.id}>
-            <input type="checkbox" checked={picked.includes(m.id)} onChange={() => toggle(m.id)} />
+          <label class={'loomtick' + (fits ? '' : ' muted')} key={m.id}>
+            <input type="checkbox" disabled={!fits} checked={fits && picked.includes(m.id)} onChange={() => toggle(m.id)} />
             <b>{m.name}</b>
             <span class="grow small muted">
+              {!fits && (m.jacquard ? m.jacquard + ' jacquard · ' : 'Jacquard size not set (Salary › More › Machines) · ')}
               {cur ? (libById[cur.designId] ? libById[cur.designId].no : cur.designNo) + ' v' + cur.n : 'No design yet'}
               {on ? ' · already on it' : ''}
               {x.pending ? ' · ⏳ ' + x.pending.designNo + ' v' + x.pending.n + ' waiting (will be replaced)' : ''}
@@ -385,8 +417,8 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
           </label>
         );
       })}
-      <button class="btn" style="margin-top:12px" disabled={!picked.length || busy} onClick={send}>
-        {busy ? 'Sending…' : picked.length ? 'Send to ' + plural(picked.length, 'loom', 'looms') : 'Tick the looms'}
+      <button class="btn" style="margin-top:12px" disabled={!ticked || busy} onClick={send}>
+        {busy ? 'Sending…' : ticked ? 'Send to ' + plural(ticked, 'loom', 'looms') : 'Tick the looms'}
       </button>
     </Sheet>
   );
@@ -514,7 +546,8 @@ function DesignDetail({ ctx, id, looms, onEdit, onClose }) {
         {!test && <div class="pl"><span>Status</span><StatusPill status={d.status} /></div>}
         {test && <div class="pl"><span>On looms</span><b>{(d.machines || []).map(loomName2).join(', ')}</b></div>}
         {latest && <div class="pl"><span>Latest file</span><b>v{latest.n} · {latest.picks} picks</b></div>}
-        {latest && <div class="pl"><span>Feeders</span><Feeders text={latest.feeders} /></div>}
+        {latest && <div class="pl"><span>Jacquard</span><b>{jacqOf(latest)}</b></div>}
+        {latest && jacqOf(latest) === 1408 && <div class="pl"><span>Feeders</span><Feeders text={latest.feeders} /></div>}
         <div class="small muted" style="margin-top:6px">Added by {d.by} · {when(d.at)}</div>
         {canEdit && <button class="btn alt small" style="margin-top:10px" onClick={() => onEdit(d)}>Change details</button>}
       </div>
@@ -556,7 +589,7 @@ function DesignDetail({ ctx, id, looms, onEdit, onClose }) {
             </div>
           )}
           <div>
-            {preview ? <Preview design={preview} /> : latest ? <button class="btn alt small" disabled={opening} onClick={loadPreview}>👁️ Preview the file</button> : <p class="small muted">No file yet.</p>}
+            {preview ? <Preview design={preview} /> : latest && !canBmp(latest) ? <p class="small muted">This EP has no picture here.</p> : latest ? <button class="btn alt small" disabled={opening} onClick={loadPreview}>👁️ Preview the file</button> : <p class="small muted">No file yet.</p>}
           </div>
         </div>
       </div>
@@ -634,6 +667,7 @@ function LoomBoard({ ctx, looms, onOpen }) {
           <div class="card loomcard" key={m.id}>
             <div class="vhead">
               <b class="loomname">{m.name}</b>
+              <span class="small muted">{m.jacquard ? m.jacquard + ' jacquard' : ''}</span>
               <span class="grow" />
               {cur ? (
                 <button class="linkbtn" onClick={() => d && onOpen(d.id)}>

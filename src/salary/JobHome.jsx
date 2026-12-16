@@ -8,7 +8,7 @@ import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
 import { todayIST } from '../lib/dates.js';
 import { shareOrDownload } from '../lib/share.js';
-import { readDesign, writeEp, writeBmp, loomName, FEEDER_COLOURS } from '../lib/loomfile.js';
+import { readDesign, writeEp, writeBmp, loomName, FEEDER_COLOURS, LoomFileError } from '../lib/loomfile.js';
 import { pendriveName, feedersList } from '../lib/designs.js';
 
 // The job card's home page: the looms and beam reports of this worker, his repairs and saree
@@ -832,7 +832,9 @@ async function loomFile(drive, card, versionId, no, to) {
   const base = loomName(no);
   if (to === 'bmp') {
     if (r.kind === 'bmp') return { name: base + '.bmp', bytes, mime: 'image/bmp' };
-    return { name: base + '.bmp', bytes: writeBmp(readDesign(bytes, r.name)), mime: 'image/bmp' };
+    const d = readDesign(bytes, r.name);
+    if (d.raw) throw new LoomFileError('no-bmp'); // a 960 or 1056 EP: no BMP can be made from it here
+    return { name: base + '.bmp', bytes: writeBmp(d), mime: 'image/bmp' };
   }
   if (r.kind === 'ep') return { name: pendriveName(no), bytes, mime: 'application/octet-stream' };
   return { name: pendriveName(no), bytes: writeEp(readDesign(bytes, r.name), base), mime: 'application/octet-stream' };

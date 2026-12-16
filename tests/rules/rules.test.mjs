@@ -549,6 +549,9 @@ test('design library: the Designs tick; files after their record; jobs only sent
   await assertFails(setDoc(doc(add, F + 'V1'), version(ME)));
   await assertFails(setDoc(doc(add, F + 'V1'), version(ADD, { designId: 'nope' })));
   await assertSucceeds(setDoc(doc(add, F + 'V1'), version(ADD)));
+  // A 960 or 1056 jacquard file says so; no other size.
+  await assertFails(setDoc(doc(add, F + 'V9'), version(ADD, { jacquard: 1200 })));
+  await assertSucceeds(setDoc(doc(add, F + 'V9'), version(ADD, { jacquard: 960 })));
   await assertSucceeds(updateDoc(doc(add, F + 'V1'), { file: { state: 'kept', id: 'drive1', size: 9, email: ADD, at: serverTimestamp() } }));
   await assertSucceeds(updateDoc(doc(add, F + 'V1'), { audio: { state: 'sending', email: ADD, at: serverTimestamp() } }));
   await assertFails(updateDoc(doc(add, F + 'V1'), { picks: 5 }));
