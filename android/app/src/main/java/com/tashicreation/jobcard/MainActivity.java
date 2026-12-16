@@ -295,7 +295,7 @@ public class MainActivity extends Activity {
     // The first time the worker picks the pendrive (Android's own file picker); the app keeps that
     // choice, so later designs go straight on it. A file with the same name is written over.
 
-    private void pendrive(String name, byte[] bytes) {
+    private void toPendrive(String name, byte[] bytes) {
         pendName = name;
         pendBytes = bytes;
         String tree = getSharedPreferences(RingService.PREFS, MODE_PRIVATE).getString("pendrive", "");
@@ -458,7 +458,7 @@ public class MainActivity extends Activity {
                 return;
             }
             byte[] b = bytes;
-            runOnUiThread(() -> pendrive(n, b));
+            runOnUiThread(() -> toPendrive(n, b));
         }
     }
 }
