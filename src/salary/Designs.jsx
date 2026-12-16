@@ -11,6 +11,7 @@ import { shortDate, dateOfMs, timeIST } from '../lib/dates.js';
 import { designOn } from '../lib/salary.js';
 import { readDesign, writeBmp, writeEp, summarize, previewPixels, loomName, loomFileError, FEEDER_COLOURS, kindOf, JACQUARDS } from '../lib/loomfile.js';
 import { STATUSES, STATUS_BY_ID, cleanNo, searchDesigns, versionsOf, nextVersion, loomDesigns, isOld, runHistory, feedersList, istDay } from '../lib/designs.js';
+import { checkOld960, toNew960, newLayoutColours, looksNew960, NEW_LAYOUT } from '../lib/hookLayout.js';
 import { VoiceRec, Voice } from './JobHome.jsx';
 
 const MAX_FILE = 25 * 1024 * 1024;
@@ -32,6 +33,9 @@ const canBmp = (v) => v.kind === 'bmp' || jacqOf(v) === 1408;
 const canEp = (v) => v.kind === 'ep' || jacqOf(v) === 1408;
 // A loom with no size set counts as 1408, as all looms did before.
 const loomJacq = (m) => (m && m.jacquard) || 1408;
+// A 960 file goes only to a 960 loom with the same hook layout (the loom's "New hook layout" tick).
+const isNew = (v) => v && v.layout === NEW_LAYOUT;
+const fitsLoom = (m, v) => loomJacq(m) === jacqOf(v) && (jacqOf(v) !== 960 || !!m.newLayout === isNew(v));
 
 function Feeders({ text }) {
   const list = feedersList(text);
@@ -52,9 +56,9 @@ function StatusPill({ status }) {
 
 // ---- The preview: the design's picks drawn as the loom weaves them ----
 
-function Preview({ design }) {
+function Preview({ design, layout }) {
   const ref = useRef(null);
-  const info = useMemo(() => previewPixels(design, { maxRows: 1600 }), [design]);
+  const info = useMemo(() => previewPixels(design, { maxRows: 1600, hookColours: layout === NEW_LAYOUT ? newLayoutColours() : null }), [design, layout]);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
@@ -67,7 +71,17 @@ function Preview({ design }) {
     <div class="dpreview">
       <canvas ref={ref} />
       {info.every > 1 && <p class="small muted">Every {info.every}th pick shown (the file has {design.picks} picks).</p>}
+      {layout === NEW_LAYOUT && <LayoutKey />}
     </div>
+  );
+}
+
+function LayoutKey() {
+  const dot = (c) => <span style={'display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 8px;background:' + c} />;
+  return (
+    <p class="small muted">
+      {dot('#dc1e1e')}Frame {dot('#1e5ae6')}Over-pick {dot('#14963c')}Signal {dot('#f5c800')}Empty (2, 3)
+    </p>
   );
 }
 
@@ -172,6 +186,7 @@ function DesignForm({ ctx, design, kind, looms, onSaved, onClose }) {
 function VersionUpload({ ctx, design, onClose }) {
   const [file, setFile] = useState(null); // { name, kind, bytes, design, summary }
   const [jacq, setJacq] = useState(0); // the jacquard; picked here only for an EP that doesn't say
+  const [newLayout, setNewLayout] = useState(false); // a 960 file with the new hook layout
   const [err, setErr] = useState('');
   const [remarks, setRemarks] = useState('');
   const [voice, setVoice] = useState(null);
@@ -182,6 +197,7 @@ function VersionUpload({ ctx, design, onClose }) {
     setErr('');
     setFile(null);
     setJacq(0);
+    setNewLayout(false);
     if (!f) return;
     if (f.size > MAX_FILE) return setErr('That file is bigger than 25 MB.');
     try {
@@ -190,6 +206,7 @@ function VersionUpload({ ctx, design, onClose }) {
       const d = readDesign(bytes, f.name);
       setFile({ name: f.name, kind, bytes, design: d, summary: summarize(d) });
       setJacq(d.raw ? d.jacquard || 0 : d.jacquard || 1408);
+      setNewLayout(looksNew960(d));
     } catch (e) {
       setErr(loomFileError(e));
     }
@@ -199,29 +216,16 @@ function VersionUpload({ ctx, design, onClose }) {
     if (!file || busy) return;
     if (!jacq) return setErr('Pick the jacquard this EP is for.');
     setBusy(true);
-    const email = ctx.access.email;
-    const s = file.summary;
-    const r = designStore.addVersion(design, { n, kind: file.kind, name: file.name, size: file.bytes.length, summary: s, remarks: remarks.trim(), email, jacquard: jacq }, ctx.name);
-    const version = { id: r.id, n, kind: file.kind, name: file.name, picks: s.picks, hooks: s.hooks, feeders: s.feeders.join(','), jacquard: jacq };
+    let id;
     try {
-      await r.done;
-      const kept = await files.put(ctx.drive, {
-        kind: 'designFile',
-        path: P('designFiles', r.id),
-        folders: ['Designs', loomName(design.no)],
-        name: cleanNo(design.no) + ' v' + n + (file.kind === 'ep' ? '.EP' : '.bmp'),
-        mime: file.kind === 'ep' ? 'application/octet-stream' : 'image/bmp',
-        blob: new Blob([file.bytes]),
-      });
-      await designStore.versionKept(design, version, kept, email);
+      id = await saveVersionFile(ctx, design, { n, kind: file.kind, name: file.name, bytes: file.bytes, summary: file.summary, remarks: remarks.trim(), jacquard: jacq, layout: jacq === 960 && newLayout ? NEW_LAYOUT : '' });
     } catch (e) {
-      designStore.dropVersion(version).catch(() => {});
       setBusy(false);
       return setErr('Not saved: ' + (e && e.code ? fileErrorText(e) : errorText(e)));
     }
     ctx.toast('Version ' + n + ' saved.');
     onClose();
-    if (voice) saveVoice(ctx, design, r.id, voice).catch((e) => ctx.toast('The voice note did not go: ' + fileErrorText(e)));
+    if (voice) saveVoice(ctx, design, id, voice).catch((e) => ctx.toast('The voice note did not go: ' + fileErrorText(e)));
   }
 
   const s = file && file.summary;
@@ -252,8 +256,14 @@ function VersionUpload({ ctx, design, onClose }) {
               <div class="pl"><span>Repeat</span><b>{s.repeat ? s.repeat + ' picks' : 'No repeat'}</b></div>
               {jacq === 1408 && <div class="pl"><span>Feeders</span><Feeders text={s.feeders.join(',')} /></div>}
               {jacq !== 1408 && <p class="small muted">The loom takes EP. Until the EP for {jacq} jacquards can be made here, upload the EP file too, as the next version, to send it to looms.</p>}
-              <Preview design={file.design} />
+              <Preview design={file.design} layout={jacq === 960 && newLayout ? NEW_LAYOUT : ''} />
             </>
+          )}
+          {jacq === 960 && (
+            <label class="loomtick">
+              <input type="checkbox" checked={newLayout} onChange={(e) => setNewLayout(e.target.checked)} />
+              <span class="grow">New hook layout file <span class="small muted">(goes only to looms ticked for the new layout)</span></span>
+            </label>
           )}
         </div>
       )}
@@ -263,6 +273,96 @@ function VersionUpload({ ctx, design, onClose }) {
       <div class="f" style="margin-bottom:6px">Voice note <span class="muted">(if you want)</span></div>
       <VoiceRec t={ctx.t} voice={voice} onVoice={setVoice} />
       <button class="btn" style="margin-top:14px" disabled={!file || busy} onClick={save}>{busy ? 'Saving…' : 'Save version ' + n}</button>
+    </Sheet>
+  );
+}
+
+// Saves a new version: the record, then its file to Google Drive. Returns the version's id; on a
+// failure the half-made version is taken out and the error is thrown.
+async function saveVersionFile(ctx, design, { n, kind, name, bytes, summary: s, remarks, jacquard, layout }) {
+  const email = ctx.access.email;
+  const r = designStore.addVersion(design, { n, kind, name, size: bytes.length, summary: s, remarks, email, jacquard, layout }, ctx.name);
+  const version = { id: r.id, n, kind, name, picks: s.picks, hooks: s.hooks, feeders: s.feeders.join(','), jacquard, ...(layout ? { layout } : {}) };
+  try {
+    await r.done;
+    const kept = await files.put(ctx.drive, {
+      kind: 'designFile',
+      path: P('designFiles', r.id),
+      folders: ['Designs', loomName(design.no)],
+      name: cleanNo(design.no) + ' v' + n + (kind === 'ep' ? '.EP' : '.bmp'),
+      mime: kind === 'ep' ? 'application/octet-stream' : 'image/bmp',
+      blob: new Blob([bytes]),
+    });
+    await designStore.versionKept(design, version, kept, email);
+  } catch (e) {
+    designStore.dropVersion(version).catch(() => {});
+    throw e;
+  }
+  return r.id;
+}
+
+// ---- Changing a 960 file to the new hook layout: a new version, the old one stays ----
+
+function ConvertSheet({ ctx, design, v, onClose }) {
+  const [st, setSt] = useState({ step: 'reading' }); // reading | bad | ready | saving
+  const [remarks, setRemarks] = useState('Changed to the new hook layout from v' + v.n + '.');
+  const n = nextVersion(ctx.designData.files, design.id);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const d = readDesign(await openVersion(ctx, v), v.name);
+        const check = checkOld960(d);
+        if (!check.ok) return live && setSt({ step: 'bad', problems: check.problems });
+        const out = toNew960(d);
+        const bytes = writeBmp(out);
+        live && setSt({ step: 'ready', out, bytes, summary: summarize(out) });
+      } catch (e) {
+        live && setSt({ step: 'bad', problems: [e && e.code ? fileErrorText(e) : e && e.name === 'LoomFileError' ? loomFileError(e) : errorText(e)] });
+      }
+    })();
+    return () => { live = false; };
+  }, [v.id]);
+
+  async function save() {
+    if (st.step !== 'ready') return;
+    const ready = st;
+    setSt({ ...ready, step: 'saving' });
+    try {
+      await saveVersionFile(ctx, design, { n, kind: 'bmp', name: cleanNo(design.no) + ' v' + n + ' new layout.bmp', bytes: ready.bytes, summary: ready.summary, remarks: remarks.trim(), jacquard: 960, layout: NEW_LAYOUT });
+    } catch (e) {
+      setSt(ready);
+      return ctx.toast('Not saved: ' + (e && e.code ? fileErrorText(e) : errorText(e)));
+    }
+    ctx.toast('Version ' + n + ' saved with the new hook layout.');
+    onClose();
+  }
+
+  return (
+    <Sheet title={'New hook layout: ' + design.no + ' v' + v.n} onClose={st.step === 'saving' ? null : onClose}>
+      <p class="small muted">The hooks move to the new 960 layout. The picks stay as they are. v{v.n} is kept, and the changed file is saved as v{n}.</p>
+      {st.step === 'reading' && <p class="small">⏳ Opening and checking the file…</p>}
+      {st.step === 'bad' && (
+        <div class="warn small">
+          <b>This file can't be changed.</b>
+          {st.problems.map((p) => <div key={p}>• {p}</div>)}
+        </div>
+      )}
+      {(st.step === 'ready' || st.step === 'saving') && (
+        <>
+          <div class="card">
+            <div class="pl"><span>Picks</span><b>{st.out.picks}</b></div>
+            <div class="pl"><span>Over-pick</span><b>hooks 1 and 865</b></div>
+            <div class="pl"><span>Signal</span><b>hooks 11 and 875</b></div>
+            <div class="pl"><span>Empty</span><b>2, 3, 866, 867</b></div>
+          </div>
+          <Preview design={st.out} layout={NEW_LAYOUT} />
+          <label class="f" style="margin-top:12px">Remarks
+            <textarea rows="2" value={remarks} onInput={(e) => setRemarks(e.target.value)} />
+          </label>
+          <button class="btn" style="margin-top:12px" disabled={st.step === 'saving'} onClick={save}>{st.step === 'saving' ? 'Saving…' : 'Save as version ' + n}</button>
+        </>
+      )}
     </Sheet>
   );
 }
@@ -290,6 +390,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
   const [audio, setAudio] = useState('');
   const [editRemarks, setEditRemarks] = useState(null);
   const [voice, setVoice] = useState(null);
+  const [convert, setConvert] = useState(false);
   const ready = v.file && v.file.state === 'kept';
   useEffect(() => () => audio && URL.revokeObjectURL(audio), [audio]);
 
@@ -325,7 +426,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
         <span class="grow small muted">{v.name}</span>
       </div>
       <div class="small">
-        {jacqOf(v)} jacquard · {v.picks} picks · {v.kind === 'ep' ? 'EP' : 'BMP'}{jacqOf(v) === 1408 && <> · <Feeders text={v.feeders} /></>}
+        {jacqOf(v)} jacquard · {v.picks} picks · {v.kind === 'ep' ? 'EP' : 'BMP'}{isNew(v) && <> · <b>New hook layout</b></>}{jacqOf(v) === 1408 && <> · <Feeders text={v.feeders} /></>}
       </div>
       <div class="small muted">{v.by} · {when(v.at)}</div>
       {!ready && <p class="small warn" style="margin:6px 0">{v.file && v.file.state === 'sending' ? '⏳ The file is still going to Google Drive.' : 'No file.'}</p>}
@@ -345,7 +446,9 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
         {v.audio && v.audio.state === 'kept' && !audio && <button disabled={!!busy} onClick={play}>{busy === 'audio' ? '…' : '▶ Voice note'}</button>}
         {canEdit && editRemarks === null && <button onClick={() => setEditRemarks(v.remarks || '')}>✏️ Remarks</button>}
         {ready && canEp(v) && design.kind !== 'test' && ctx.can('sal_design', 'add') && <button class="on" onClick={() => onSend(v)}>📤 Send to looms</button>}
+        {ready && v.kind === 'bmp' && jacqOf(v) === 960 && !isNew(v) && canAdd && <button onClick={() => setConvert(true)}>🔀 New hook layout</button>}
       </div>
+      {convert && <ConvertSheet ctx={ctx} design={design} v={v} onClose={() => setConvert(false)} />}
       {canAdd && !(v.audio && v.audio.state) && (
         <details class="small">
           <summary>🎤 Add a voice note</summary>
@@ -355,7 +458,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
       )}
       {preview && (
         <Sheet title={design.no + ' v' + v.n} onClose={() => setPreview(null)}>
-          <Preview design={preview} />
+          <Preview design={preview} layout={v.layout} />
         </Sheet>
       )}
     </div>
@@ -374,12 +477,12 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
   const toggle = (id) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : picked.concat(id));
   const vj = jacqOf(version);
 
-  const ticked = looms.filter((m) => picked.includes(m.id) && loomJacq(m) === vj).length;
+  const ticked = looms.filter((m) => picked.includes(m.id) && fitsLoom(m, version)).length;
 
   async function send() {
     if (!ticked || busy) return;
     setBusy(true);
-    const machines = looms.filter((m) => picked.includes(m.id) && loomJacq(m) === vj);
+    const machines = looms.filter((m) => picked.includes(m.id) && fitsLoom(m, version));
     const r = designStore.assign(design, version, machines, ctx.designData.jobs, ctx.access.email, ctx.name);
     try {
       await r.done;
@@ -398,18 +501,18 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
 
   return (
     <Sheet title={'Send ' + design.no + ' v' + version.n} onClose={busy ? null : onClose}>
-      <p class="small muted">Tick the looms. Their workers get a notification to copy it to the pendrive, load it and send a photo. This is a {vj} jacquard file, so only {vj} looms can be ticked.</p>
+      <p class="small muted">Tick the looms. Their workers get a notification to copy it to the pendrive, load it and send a photo. This is a {vj} jacquard file, so only {vj} looms can be ticked.{vj === 960 && (isNew(version) ? ' It has the new hook layout, so only looms ticked for the new layout.' : ' It has the old hook layout, so only looms not ticked for the new layout.')}</p>
       {looms.map((m) => {
         const x = now[m.id] || {};
         const cur = x.current;
         const on = cur && cur.designId === design.id && cur.versionId === version.id;
-        const fits = loomJacq(m) === vj;
+        const fits = fitsLoom(m, version);
         return (
           <label class={'loomtick' + (fits ? '' : ' muted')} key={m.id}>
             <input type="checkbox" disabled={!fits} checked={fits && picked.includes(m.id)} onChange={() => toggle(m.id)} />
             <b>{m.name}</b>
             <span class="grow small muted">
-              {!fits && (m.jacquard ? m.jacquard + ' jacquard · ' : 'Jacquard size not set (Salary › More › Machines) · ')}
+              {!fits && (loomJacq(m) === vj ? (m.newLayout ? 'New hook layout · ' : 'Old hook layout · ') : m.jacquard ? m.jacquard + ' jacquard · ' : 'Jacquard size not set (Salary › More › Machines) · ')}
               {cur ? (libById[cur.designId] ? libById[cur.designId].no : cur.designNo) + ' v' + cur.n : 'No design yet'}
               {on ? ' · already on it' : ''}
               {x.pending ? ' · ⏳ ' + x.pending.designNo + ' v' + x.pending.n + ' waiting (will be replaced)' : ''}
@@ -546,7 +649,7 @@ function DesignDetail({ ctx, id, looms, onEdit, onClose }) {
         {!test && <div class="pl"><span>Status</span><StatusPill status={d.status} /></div>}
         {test && <div class="pl"><span>On looms</span><b>{(d.machines || []).map(loomName2).join(', ')}</b></div>}
         {latest && <div class="pl"><span>Latest file</span><b>v{latest.n} · {latest.picks} picks</b></div>}
-        {latest && <div class="pl"><span>Jacquard</span><b>{jacqOf(latest)}</b></div>}
+        {latest && <div class="pl"><span>Jacquard</span><b>{jacqOf(latest)}{isNew(latest) ? ' · new hook layout' : ''}</b></div>}
         {latest && jacqOf(latest) === 1408 && <div class="pl"><span>Feeders</span><Feeders text={latest.feeders} /></div>}
         <div class="small muted" style="margin-top:6px">Added by {d.by} · {when(d.at)}</div>
         {canEdit && <button class="btn alt small" style="margin-top:10px" onClick={() => onEdit(d)}>Change details</button>}
@@ -589,7 +692,7 @@ function DesignDetail({ ctx, id, looms, onEdit, onClose }) {
             </div>
           )}
           <div>
-            {preview ? <Preview design={preview} /> : latest && !canBmp(latest) ? <p class="small muted">This EP has no picture here.</p> : latest ? <button class="btn alt small" disabled={opening} onClick={loadPreview}>👁️ Preview the file</button> : <p class="small muted">No file yet.</p>}
+            {preview ? <Preview design={preview} layout={latest && latest.layout} /> : latest && !canBmp(latest) ? <p class="small muted">This EP has no picture here.</p> : latest ? <button class="btn alt small" disabled={opening} onClick={loadPreview}>👁️ Preview the file</button> : <p class="small muted">No file yet.</p>}
           </div>
         </div>
       </div>
@@ -667,7 +770,7 @@ function LoomBoard({ ctx, looms, onOpen }) {
           <div class="card loomcard" key={m.id}>
             <div class="vhead">
               <b class="loomname">{m.name}</b>
-              <span class="small muted">{m.jacquard ? m.jacquard + ' jacquard' : ''}</span>
+              <span class="small muted">{m.jacquard ? m.jacquard + ' jacquard' : ''}{m.newLayout ? ' · new hook layout' : ''}</span>
               <span class="grow" />
               {cur ? (
                 <button class="linkbtn" onClick={() => d && onOpen(d.id)}>

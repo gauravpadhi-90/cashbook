@@ -331,7 +331,9 @@ export function summarize(design) {
 
 // For a small picture: every n-th pick, so a long saree fits. Returns { w, h, px } where px is RGBA
 // (Uint8ClampedArray). colour: woven hooks in their feeder's colour, else black. White = not woven.
-export function previewPixels(design, { maxRows = 1600, colour = true, step = 1 } = {}) {
+// hookColours: for some hooks (index hook - 1) a pair [woven, not woven] of [r, g, b], e.g. the
+// machine hooks of the 960 new layout.
+export function previewPixels(design, { maxRows = 1600, colour = true, step = 1, hookColours = null } = {}) {
   const { picks, rows } = design;
   const PER_PICK = perPick(design);
   const feeds = colour && hasFeeders(design);
@@ -349,7 +351,13 @@ export function previewPixels(design, { maxRows = 1600, colour = true, step = 1 
       const hook = x * step;
       const woven = !((rows[p * PER_PICK + (hook >> 3)] >> (7 - (hook & 7))) & 1);
       const i = (y * w + x) * 4;
-      if (woven) {
+      const hc = hookColours && hookColours[hook];
+      if (hc) {
+        const c2 = hc[woven ? 0 : 1];
+        px[i] = c2[0];
+        px[i + 1] = c2[1];
+        px[i + 2] = c2[2];
+      } else if (woven) {
         px[i] = c[0];
         px[i + 1] = c[1];
         px[i + 2] = c[2];

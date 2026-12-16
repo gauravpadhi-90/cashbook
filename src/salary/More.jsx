@@ -314,6 +314,7 @@ function MachineForm({ ctx, machine, onClose }) {
   const [mname, setMname] = useState(machine ? machine.name : '');
   const [active, setActive] = useState(machine ? machine.active !== false : true);
   const [jacquard, setJacquard] = useState((machine && machine.jacquard) || 0);
+  const [newLayout, setNewLayout] = useState(!!(machine && machine.newLayout));
   const [designId, setDesignId] = useState('');
   const [from, setFrom] = useState(today);
   const designs = sortByName(Object.values(info).filter((d) => d.active !== false));
@@ -321,7 +322,7 @@ function MachineForm({ ctx, machine, onClose }) {
 
   function saveMachine() {
     if (!mname.trim()) return toast('Enter the machine name or number.');
-    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, jacquard, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
+    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, jacquard, newLayout, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
     onClose();
   }
   function setDesign() {
@@ -341,6 +342,12 @@ function MachineForm({ ctx, machine, onClose }) {
         <div class="chips" style="margin-bottom:12px">
           {[960, 1056, 1408].map((j) => <button key={j} class={jacquard === j ? 'on' : ''} onClick={() => setJacquard(j)}>{j}</button>)}
         </div>
+        {jacquard === 960 && (
+          <label class="row" style="gap:10px;margin-bottom:12px">
+            <input type="checkbox" checked={newLayout} onChange={(e) => setNewLayout(e.target.checked)} /> New hook layout
+            <span class="small muted">(this loom takes files changed to the new layout)</span>
+          </label>
+        )}
       </fieldset>
       {machine && (
         <label class="row" style="gap:10px;margin-bottom:12px">

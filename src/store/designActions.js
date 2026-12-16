@@ -46,7 +46,8 @@ export function makeDesignStore(backend) {
     // A new version: its record first (the file is marked sending with it), the file after.
     // summary: what was read from the file. Returns the id at once and done.
     // jacquard: 960 | 1056 | 1408; kept only when it isn't 1408 (a version without it is 1408).
-    addVersion(design, { n, kind, name, size, summary, remarks, email, jacquard }, by) {
+    // layout: 'new960' for a 960 file changed to the new hook layout (src/lib/hookLayout.js).
+    addVersion(design, { n, kind, name, size, summary, remarks, email, jacquard, layout }, by) {
       const id = backend.newId();
       const data = {
         designId: design.id,
@@ -60,6 +61,7 @@ export function makeDesignStore(backend) {
         feeders: (summary.feeders || []).join(','),
         remarks: remarks || '',
         ...(jacquard && jacquard !== 1408 ? { jacquard } : {}),
+        ...(layout ? { layout } : {}),
         file: { state: 'sending', email, at: NOW },
         by,
         at: NOW,
@@ -74,6 +76,7 @@ export function makeDesignStore(backend) {
     versionKept(design, version, { id: fileId, size }, email) {
       const latest = { id: version.id, n: version.n, kind: version.kind, name: version.name, picks: version.picks, hooks: version.hooks, feeders: version.feeders, at: NOW };
       if (version.jacquard && version.jacquard !== 1408) latest.jacquard = version.jacquard;
+      if (version.layout) latest.layout = version.layout;
       const writes = [{ path: S('designFiles', version.id), mode: 'update', data: { file: { state: 'kept', id: fileId, size: size || 0, email, at: NOW } } }];
       if (!design.latest || (design.latest.n || 0) <= version.n) writes.push({ path: S('designLib', design.id), mode: 'update', data: { latest } });
       return backend.commit(writes);

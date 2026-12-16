@@ -552,6 +552,10 @@ test('design library: the Designs tick; files after their record; jobs only sent
   // A 960 or 1056 jacquard file says so; no other size.
   await assertFails(setDoc(doc(add, F + 'V9'), version(ADD, { jacquard: 1200 })));
   await assertSucceeds(setDoc(doc(add, F + 'V9'), version(ADD, { jacquard: 960 })));
+  // A 960 file changed to the new hook layout says so; only 'new960', only on a 960 file.
+  await assertSucceeds(setDoc(doc(add, F + 'V8'), version(ADD, { jacquard: 960, layout: 'new960' })));
+  await assertFails(setDoc(doc(add, F + 'V7'), version(ADD, { layout: 'new960' })));
+  await assertFails(setDoc(doc(add, F + 'V7'), version(ADD, { jacquard: 960, layout: 'other' })));
   await assertSucceeds(updateDoc(doc(add, F + 'V1'), { file: { state: 'kept', id: 'drive1', size: 9, email: ADD, at: serverTimestamp() } }));
   await assertSucceeds(updateDoc(doc(add, F + 'V1'), { audio: { state: 'sending', email: ADD, at: serverTimestamp() } }));
   await assertFails(updateDoc(doc(add, F + 'V1'), { picks: 5 }));
