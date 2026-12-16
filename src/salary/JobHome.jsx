@@ -687,6 +687,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
     setBusy((b) => ({ ...b, [key]: false }));
   }
 
+  // A repaired ticket approved (or sent back) from the machine board: its reporter or a supervisor.
+  const confirmOnBoard = (b, ok) => act(b.id, { action: 'bdConfirm', id: b.id, ok });
+
   useEffect(() => {
     if (location.hash === '#repairs') {
       const el = document.getElementById('repairs');
@@ -738,9 +741,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       )}
 
       {canRepairs ? (
-        <MachineBoard t={t} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} />
+        <MachineBoard t={t} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} me={{ id: myId, supervisor: !!me.supervisor }} onConfirm={confirmOnBoard} />
       ) : me.worker && names.size > 0 ? (
-        <MachineBoard t={t} names={names} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} />
+        <MachineBoard t={t} names={names} card={ids.cardId} onProblem={me.ready ? problemOn : undefined} me={{ id: myId, supervisor: !!me.supervisor }} onConfirm={confirmOnBoard} />
       ) : me.worker ? (
         <section class="jcsec"><p class="muted small">{t('jcNoMyLooms')}</p></section>
       ) : null}

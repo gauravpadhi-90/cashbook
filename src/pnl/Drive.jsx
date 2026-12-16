@@ -166,7 +166,7 @@ function TimerLine({ timer }) {
   if (mins > 30) return <div class="warn" style="margin:10px 0 0">The repairs timer last ran {mins} minutes ago. It should run every 15 minutes.</div>;
   return (
     <p class="small" style="margin:6px 0 0">
-      ✓ Repairs timer ran {mins < 1 ? 'just now' : mins + ' min ago'}.{timer.biramError ? ' Purple board problem: ' + timer.biramError : ''}
+      ✓ Repairs timer ran {mins < 1 ? 'just now' : mins + ' min ago'}.{timer.biramError ? ' Purple board problem: ' + timer.biramError : ''}{timer.repairError ? ' Tickets problem: ' + timer.repairError : ''}
     </p>
   );
 }

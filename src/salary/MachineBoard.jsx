@@ -4,7 +4,7 @@
 // Used in the job card (Office, the repair people and supervisors) and the office web app.
 import { useEffect, useState } from 'preact/hooks';
 import { backend } from '../store/index.js';
-import { machinesListId } from '../lib/salary.js';
+import { machinesListId, ticketsId } from '../lib/salary.js';
 import { machineStatus, boardRows, pendingFor, rowsFor } from '../lib/machineBoard.js';
 import { words } from '../lib/i18n.js';
 import { Sheet } from '../app/ui.jsx';
@@ -36,6 +36,56 @@ function useMachineList() {
   return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [], grey: d.grey || [], app: d.biram ? { biram: d.biram, biramAt: d.biramAt || 0 } : null };
 }
 
+// The repair tickets of the last 30 days with their history (kept by the Google script), read
+// only while a loom's sheet is open.
+function useTickets(on) {
+  const [id, setId] = useState('');
+  const [st, setSt] = useState({ ready: false, data: null });
+  useEffect(() => {
+    if (on && !id) ticketsId().then(setId);
+  }, [on]);
+  useEffect(() => (on && id ? backend.watchDoc(S('cards', id), setSt) : undefined), [on, id]);
+  return { ready: st.ready, list: (st.data && st.data.list) || [] };
+}
+
+const STEP = {
+  reported: 'jhReported',
+  started: 'jhStarted',
+  'passed to master': 'jhPassed',
+  'passed: nobody started': 'jhPassedLate',
+  repaired: 'jhRepaired',
+  confirmed: 'jhConfirmed',
+  'not repaired': 'jhNotRepaired',
+};
+
+// Who approved the repair (the last "working" answer), or ''.
+export function approvedBy(t) {
+  const h = (t && t.history) || [];
+  for (let i = h.length - 1; i >= 0; i--) if (h[i].what === 'confirmed') return h[i].by || '?';
+  return '';
+}
+
+function History({ w, t }) {
+  const [open, setOpen] = useState(false);
+  if (!t || !(t.history || []).length) return null;
+  return (
+    <div class="thist">
+      <button class="linkbtn small" onClick={() => setOpen(!open)}>📜 {w(open ? 'jcHideHistory' : 'jcHistory')}</button>
+      {open && (
+        <ol class="small">
+          {t.history.map((h, i) => (
+            <li key={i}>
+              <span class="muted">{clock(h.at)}</span> · <b>{STEP[h.what] ? w(STEP[h.what]) : h.what}</b>
+              {h.by && h.by !== 'timer' ? ' · ' + h.by : ''}
+              {h.note ? ': ' + h.note : ''}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 // Ticks every minute, so "pending" times stay right.
 function useNow() {
   const [now, setNow] = useState(Date.now());
@@ -50,12 +100,15 @@ function useNow() {
 // voice messages (only where a card is open).
 // onProblem(machineId): where given, the loom's sheet has a Report a problem button (workers).
 // warn: the office's board, which says when a repair kind has nobody picked.
-export function MachineBoard({ t, card, names, onProblem, warn }) {
+// me: the job card's worker ({ id, supervisor }); onConfirm(ticket, ok): where given, a repaired
+// ticket has Yes, working / Not repaired for its reporter and the supervisors.
+export function MachineBoard({ t, card, names, onProblem, warn, me, onConfirm }) {
   const w = t || words('en');
   const list = useMachineList();
   const board = useBoard();
   const now = useNow();
   const [pick, setPick] = useState(null);
+  const tickets = useTickets(!!pick);
   if (!list.ready || !board.ready) return <section class="jcsec mboard"><h3>🏭 {w('jcBoard')}</h3><p class="muted small">…</p></section>;
   const rows = rowsFor(boardRows(list.groups, list.all, w('jcOtherLooms')), names);
   const count = { running: 0, waiting: 0, stopped: 0, biram: 0, grey: 0 };
@@ -65,6 +118,9 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
     count[st[m.id].state]++;
   }
   const picked = pick && st[pick.id];
+  const ticketOf = (id) => tickets.list.find((x) => x.id === id);
+  const closed = pick ? tickets.list.filter((x) => x.machineId === pick.id && x.state === 'closed').sort((a, b) => (b.closedAt || b.at) - (a.closedAt || a.at)) : [];
+  const mayConfirm = (b) => onConfirm && me && (me.supervisor || b.reporterId === me.id);
   return (
     <section class="jcsec mboard">
       <h3>🏭 {w('jcBoard')}</h3>
@@ -120,7 +176,7 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
           {picked.list.map((b) => (
             <div class={'repair' + (b.state === 'open' && b.urgent ? ' urgent' : '')} key={b.id}>
               <div class="row">
-                <b class="grow">{b.state === 'open' ? (b.urgent ? '🚨 ' : '🕒 ') : '✔ '}{b.typeName}</b>
+                <b class="grow">{b.state === 'open' ? (b.urgent ? '🚨 ' : '🕒 ') : '✔ '}{b.no ? '#' + b.no + ' · ' : ''}{b.typeName}</b>
                 <span class={'pill ' + (b.state === 'repaired' ? 'good' : b.urgent ? 'bad' : 'warn')}>
                   {b.state === 'repaired' ? w('jcCheckConfirm') : b.urgent ? w('jcStopped') : w('jcCanWait')}
                 </span>
@@ -130,13 +186,42 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
               {b.state === 'open' && b.startedAt > 0 && <div class="small">🔧 {w('jcOnItSince', { name: b.startedBy || '?', time: pendingFor(b.startedAt, now) })}</div>}
               {b.state === 'open' && b.stage === 'master' && b.passWhy && b.passWhy !== 'took' && <div class="small">🧑‍🔧 {w(b.passWhy === 'late' ? 'jcPassedLate' : 'jcPassedAsked')}</div>}
               {b.state === 'repaired' && <div class="small">🔧 {w('jcRepairedByAt', { name: b.repairedBy || '?', t: clock(b.repairedAt) })}</div>}
+              {b.state === 'repaired' && mayConfirm(b) && (
+                <div class="two">
+                  <button class="btn" onClick={() => onConfirm(b, true)}>👍 {w('jcYesWorking')}</button>
+                  <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcNotRepaired')}</button>
+                </div>
+              )}
               {card ? (
                 <MediaBtns t={w} drive={list.drive} card={card} of="breakdown" item={b} />
               ) : (b.photo || b.audio) ? (
                 <div class="small muted">{b.photo ? '📷 ' : ''}{b.audio ? '🎙️ ' : ''}{w('jcMediaInRepairs')}</div>
               ) : null}
+              <History w={w} t={ticketOf(b.id)} />
             </div>
           ))}
+          {tickets.ready && tickets.list.length > 0 && (
+            <div class="tclosed">
+              <h4>🎫 {w('jcClosedTickets')}</h4>
+              {!closed.length && <p class="small muted">{w('jcNoClosed')}</p>}
+              {closed.map((x) => {
+                const by = approvedBy(x);
+                return (
+                  <div class="repair done" key={x.id}>
+                    <div class="row">
+                      <b class="grow">✔ {x.no ? '#' + x.no + ' · ' : ''}{x.typeName}</b>
+                      <span class="small muted">{clock(x.closedAt || x.at)}</span>
+                    </div>
+                    <div class="small">{w('jcSentBy', { name: x.reporter })}{x.note ? ': ' + x.note : ''}</div>
+                    {x.repairedBy && <div class="small">🔧 {w('jhRepaired')} · {x.repairedBy}</div>}
+                    <div class="small">{by ? '✅ ' + w('jcApprovedBy', { name: by }) : '⚠️ ' + w('jcNotApproved')}</div>
+                    {card && <MediaBtns t={w} drive={list.drive} card={card} of="breakdown" item={x} />}
+                    <History w={w} t={x} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {(() => {
             const h = board.handover[pick.id];
             return (

@@ -687,6 +687,11 @@ export function boardId() {
   return sha256hex('cashbook-board');
 }
 
+// The repair tickets of the last 30 days, each with its history, kept by the Google script.
+export function ticketsId() {
+  return sha256hex('cashbook-tickets');
+}
+
 // A worker's own saree faults (and the ones a supervisor sent), kept by the Google script.
 export function faultsId(cardId) {
   return sha256hex('cashbook-faults:' + cardId);

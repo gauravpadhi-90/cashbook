@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 17;
+var VERSION = 18;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -90,6 +90,21 @@ var ACTIONS = {
   designChecked: designChecked,
 };
 
+// These change the repair board or the tickets. Two phones at the same moment would each read the
+// board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
+// so the worker's approve box went away). They run one at a time.
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, fault: 1, faultComing: 1, shiftCheck: 1 };
+
+function withLock(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('busy');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doGet() {
   return reply({ ok: true, version: VERSION });
 }
@@ -104,7 +119,7 @@ function doPost(e) {
   var fn = ACTIONS[req.action];
   if (!fn) return reply({ ok: false, error: 'unknown-action', version: VERSION });
   try {
-    var out = fn(req) || {};
+    var out = (ONE_AT_A_TIME[req.action] ? withLock(function () { return fn(req); }) : fn(req)) || {};
     out.ok = true;
     out.version = VERSION;
     return reply(out);
@@ -204,6 +219,7 @@ function ping(req) {
     var props = PropertiesService.getScriptProperties();
     timer.lastRun = Number(props.getProperty('ringTick')) || 0;
     timer.biramError = props.getProperty('biramError') || '';
+    timer.repairError = props.getProperty('repairError') || '';
   } catch (e) {
     timer.error = String((e && e.message) || e).slice(0, 200);
   }
@@ -1140,8 +1156,88 @@ function summary(d) {
     state: d.state, reporterId: d.reporterId, reporter: d.reporter, note: d.note || '', at: d.at, nextRing: d.nextRing || 0,
     repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
     stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
-    passedAt: d.passedAt || 0, passWhy: d.passWhy || '',
+    passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
   };
+}
+
+// ---- Tickets: every machine problem has a number and keeps its history ----
+//
+// A public record (like the board) lists the tickets of the last 30 days and every one still open,
+// each with its history: reported, started, passed to master, repaired, approved or sent back,
+// with who and when. The machine board shows them under each loom.
+var TICKET_DAYS = 30;
+var TICKET_NO = 'salary/jacquard/repairs/ticketNo';
+
+function ticketsPath() {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-tickets');
+}
+
+function ticketOf(d) {
+  var t = summary(d);
+  t.closedAt = d.closedAt || 0;
+  t.history = (d.history || []).slice(-30).map(function (h) {
+    return { at: h.at || 0, what: String(h.what || ''), by: String(h.by || ''), note: String(h.note || '').slice(0, 120) };
+  });
+  return t;
+}
+
+function keepTicket(t, now) {
+  return t.state !== 'closed' || (t.closedAt || t.at) > now - TICKET_DAYS * 24 * HOUR;
+}
+
+function writeTickets(list) {
+  var now = Date.now();
+  list = list.filter(function (t) { return keepTicket(t, now); }).sort(function (a, b) { return b.at - a.at; }).slice(0, 500);
+  ownWrite(ticketsPath(), { tickets: true, at: now, ver: VERSION, list: list });
+}
+
+// One ticket changed: put its new copy in the list.
+function saveTicket(d) {
+  var cur = ownRead(ticketsPath());
+  var list = ((cur && cur.list) || []).filter(function (t) { return t.id !== d.id; });
+  list.push(ticketOf(d));
+  writeTickets(list);
+}
+
+// Numbers every breakdown that has none yet (oldest first) and gives the next number. Run under
+// the lock, so two tickets never share a number.
+function numberTickets(all) {
+  var c = ownRead(TICKET_NO);
+  var next = (c && c.next) || 1;
+  all.forEach(function (d) {
+    if (d.no >= next) next = d.no + 1;
+  });
+  all
+    .filter(function (d) { return !d.no; })
+    .sort(function (a, b) { return (a.at || 0) - (b.at || 0); })
+    .forEach(function (d) {
+      d.no = next++;
+      var id = d.id;
+      delete d.id;
+      ownWrite('salary/jacquard/breakdowns/' + id, d);
+      d.id = id;
+    });
+  ownWrite(TICKET_NO, { next: next });
+  return next;
+}
+
+function nextTicketNo() {
+  var c = ownRead(TICKET_NO);
+  if (!c || !c.next) {
+    var next = numberTickets(listDocs('salary/jacquard/breakdowns'));
+    c = { next: next };
+  }
+  ownWrite(TICKET_NO, { next: c.next + 1 });
+  return c.next;
+}
+
+// The board and the tickets, made again from the breakdown records themselves, so a change that
+// a save lost comes back. The 15-minute timer runs it.
+function rebuildRepairs(b) {
+  var all = listDocs('salary/jacquard/breakdowns');
+  numberTickets(all);
+  b.open = all.filter(function (d) { return d.state !== 'closed'; }).map(summary).sort(function (x, y) { return x.at - y.at; });
+  writeTickets(all.map(ticketOf));
 }
 
 function bdReport(req) {
@@ -1168,11 +1264,13 @@ function bdReport(req) {
     photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
     history: [{ at: now, what: 'reported', by: w.name }],
+    no: nextTicketNo(),
   };
   ownWrite(path, d);
   d.id = id;
   b.open.push(summary(d));
   writeBoard(b, ps);
+  saveTicket(d);
   ensureRingTimer();
   var rang = ring(repairers(ps, t.id, w.id, 'first'), 'ring', id, bdTitle(d), bdBody(d), 'repairs');
   // The back-up (main master) hears of it once, without ringing.
@@ -1200,6 +1298,7 @@ function saveBd(x, b, ps) {
   b.open = b.open.filter(function (s) { return s.id !== id; });
   if (d.state !== 'closed') b.open.push(summary(d));
   writeBoard(b, ps);
+  saveTicket(d);
 }
 
 function bdRepaired(req) {
@@ -1738,27 +1837,45 @@ function designChecked(req) {
 // Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a
 // saree fault nobody answered (each 15 minutes, for 2 hours).
 function ringDue() {
-  var b = readBoard();
   var now = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('ringTick', String(now));
+  // The beam check reads many records, so it runs before the lock; its result is saved with it.
+  var biram = null;
+  if (!(readBoard().biramAt > now - HOUR)) {
+    try {
+      biram = {};
+      rebuildBiram(biram, now);
+      props.deleteProperty('biramError');
+    } catch (e) {
+      biram = null;
+      // try again next time; Check it works shows what went wrong
+      props.setProperty('biramError', String((e && e.message) || e).slice(0, 200));
+    }
+  }
+  return withLock(function () { return ringDueNow(now, biram, props); });
+}
+
+function ringDueNow(now, biram, props) {
+  var b = readBoard();
+  var was = JSON.stringify(b.open);
+  if (biram) {
+    b.biram = biram.biram;
+    b.biramAt = biram.biramAt;
+  }
+  try {
+    rebuildRepairs(b);
+    props.deleteProperty('repairError');
+  } catch (e) {
+    props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
+  }
+  var biramChanged = !!biram || JSON.stringify(b.open) !== was;
   var due = b.open.filter(function (s) { return s.state === 'open' && s.nextRing <= now; });
   // Nobody started it in time: it goes to the back-up (main master).
   var late = b.open.filter(function (s) {
     return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
   });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
-  var props = PropertiesService.getScriptProperties();
-  props.setProperty('ringTick', String(now));
-  var biramChanged = false;
-  if (!(b.biramAt > now - HOUR)) {
-    try {
-      rebuildBiram(b, now);
-      biramChanged = true;
-      props.deleteProperty('biramError');
-    } catch (e) {
-      // try again next time; Check it works shows what went wrong
-      props.setProperty('biramError', String((e && e.message) || e).slice(0, 200));
-    }
-  }
   if (!due.length && !calls.length && !late.length) {
     if (biramChanged) writeBoard(b, people());
     return { rang: 0 };

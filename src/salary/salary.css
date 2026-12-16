@@ -489,3 +489,9 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .cardpic.big { cursor: zoom-out; }
 .cardpic.big img { height: 72vh; }
 .cardpic.wait { height: 32vh; display: flex; align-items: center; justify-content: center; font-size: 28px; }
+/* Repair tickets on the machine board: closed ones and each ticket's history */
+.repair.done { border-color: var(--good, #2e7d32); border-style: dashed; }
+.tclosed h4 { margin: 14px 0 8px; }
+.thist { margin-top: 6px; }
+.thist ol { margin: 6px 0 0; padding-left: 20px; }
+.thist li { margin: 3px 0; }

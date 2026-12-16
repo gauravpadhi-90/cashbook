@@ -222,6 +222,7 @@ function world(source) {
         getProperties: () => ({ ...props }),
       }),
     },
+    LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, waitLock: () => {}, releaseLock: () => {} }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => (cache[k] = v) }) },
     ContentService: { createTextOutput: (text) => ({ text, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'other@gmail.com' }) },
@@ -726,7 +727,8 @@ test('breakdowns: the 15-minute timer rings again what is due, each hour or 6 ho
   assert.equal(w.ctx.ringDue().rang, 0); // nothing due yet
   // An hour on: the urgent one is due.
   const board = w.docs[BOARD];
-  board.open.find((x) => x.id === a).nextRing = Date.now() - 1000;
+  // (the timer makes the board again from the records, so the record says what is due)
+  w.docs['salary/jacquard/breakdowns/' + a].nextRing = Date.now() - 1000;
   const out = w.ctx.ringDue();
   assert.equal(out.rang, 2); // the fitter and the supervisor
   assert.match(w.sent[0].body.message.data.title, /M3/);
@@ -934,4 +936,46 @@ test('designs: the office sends one to a loom, its workers copy it and send a ph
   assert.equal(d.tests[0].version.kind, 'bmp');
   assert.equal(Buffer.from(w.post({ action: 'designGet', card: cardOf('1111'), versionId: 'verBBBB2222' }).data, 'base64').toString(), 'BM');
   assert.equal(w.post({ action: 'designGet', card: cardOf('4444'), versionId: 'verBBBB2222' }).error, 'not-allowed');
+});
+
+const TICKETS = 'salary/jacquard/cards/' + sha('cashbook-tickets');
+
+test('tickets: each problem is numbered and keeps its history, approved or not', () => {
+  const { w } = factory();
+  // A breakdown from before tickets, with no number yet.
+  w.docs['salary/jacquard/breakdowns/oldoldoldold1'] = { machineId: 'm3', machineName: 'M3', type: 'loom', typeName: 'Loom fitter', state: 'closed', at: Date.now() - 86400000, closedAt: Date.now() - 80000000, reporterId: 'w1', reporter: 'Ramesh', history: [{ at: 1, what: 'reported', by: 'Ramesh' }] };
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true, note: 'Shaft' });
+  assert.equal(w.docs['salary/jacquard/breakdowns/oldoldoldold1'].no, 1);
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].no, 2);
+  assert.equal(w.docs[BOARD].open[0].no, 2);
+  const r2 = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'elec' });
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + r2.id].no, 3);
+  assert.equal(w.docs[TICKETS].list.find((t) => t.id === r.id).history[0].what, 'reported');
+
+  // Repaired; the supervisor (not the reporter) approves it: the ticket says who.
+  w.post({ action: 'bdRepaired', card: cardOf('2222'), id: r.id });
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('3333'), id: r.id, ok: true }).state, 'closed');
+  const t = w.docs[TICKETS].list.find((x) => x.id === r.id);
+  assert.equal(t.state, 'closed');
+  assert.deepEqual(t.history.map((h) => h.what + ':' + h.by), ['reported:Ramesh', 'repaired:Fitter Ravi', 'confirmed:Sup Anil']);
+  assert.ok(t.closedAt > 0);
+  assert.equal(w.docs[BOARD].open.length, 1);
+  // The timer numbers the old one into the list too.
+  w.ctx.ringDue();
+  assert.deepEqual(w.docs[TICKETS].list.map((x) => x.no).sort(), [1, 2, 3]);
+});
+
+test('tickets: a Repaired that a save lost comes back on the board; busy phones wait their turn', () => {
+  const { w } = factory();
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true });
+  w.post({ action: 'bdRepaired', card: cardOf('2222'), id: r.id });
+  // An older copy of the board saved over it (as two phones at once did before).
+  w.docs[BOARD].open[0].state = 'open';
+  w.ctx.ringDue();
+  assert.equal(w.docs[BOARD].open[0].state, 'repaired');
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('1111'), id: r.id, ok: true }).state, 'closed');
+  // While another change is saving, the next one waits; if it waits too long it says busy.
+  w.state.locked = true;
+  assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom' }).error, 'busy');
+  assert.ok(w.post({ action: 'me', card: cardOf('1111') }).ok);
 });
