@@ -11,6 +11,7 @@ import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
 import { UpadView } from './Upad.jsx';
 import { ChallanView } from './Challans.jsx';
+import { DesignsView } from './Designs.jsx';
 import { MoreView } from './More.jsx';
 import { useAccess } from '../app/useAccess.js';
 import { TodayView } from './Today.jsx';
@@ -55,6 +56,7 @@ const TAB = {
   meter: { id: 'meter', icon: '⚡', word: 'tabMeter' },
   beams: { id: 'beams', icon: '🧵', word: 'tabBeams' },
   challan: { id: 'challan', icon: '🚚', word: 'tabChallan' },
+  designs: { id: 'designs', icon: '🎨', word: 'tabDesigns' },
   pay: { id: 'pay', icon: '💰', word: 'tabPay' },
   upad: { id: 'upad', icon: '💸', word: 'tabUpad' },
   more: { id: 'more', icon: '⚙️', word: 'tabMore' },
@@ -99,6 +101,11 @@ function Main({ user, production }) {
   const seesChallans = access.can('sal_challan') || billing;
   const challans = useCol('challans', on && seesChallans);
   const invoices = useCol('invoices', on && billing);
+  // The design library: on the Production link only (the Salary app keeps its seven tabs).
+  const seesDesigns = production && access.can('sal_design');
+  const designLib = useCol('designLib', on && seesDesigns);
+  const designFiles = useCol('designFiles', on && seesDesigns);
+  const designJobs = useCol('designJobs', on && seesDesigns);
   const [prices, setPrices] = useState({ ready: false, data: null });
   useEffect(() => {
     if (!(on && billing)) {
@@ -272,19 +279,21 @@ function Main({ user, production }) {
 
   const cols = [workers, machines, days, workerPay, designs, advances, pays];
   const beamCols = [beams, beamQualities, beamReports];
-  const ready = cols.concat(beamCols, [challans, invoices, prices]).every((c) => c.ready);
+  const designCols = [designLib, designFiles, designJobs];
+  const ready = cols.concat(beamCols, designCols, [challans, invoices, prices]).every((c) => c.ready);
+  const designData = { lib: designLib.items, files: designFiles.items, jobs: designJobs.items, error: designCols.some((c) => c.error) };
   // Until the new safety rules are pasted the beams (or the challans) can't be read: the rest still works.
   const err = cols.find((c) => c.error);
   const beamsRefused = beamCols.some((c) => c.error);
   const challansRefused = !!challans.error;
   const billingRefused = billing && !!(invoices.error || prices.error);
   const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused, t, lang, goTab: setTab };
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused, designData, t, lang, goTab: setTab };
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
   // Today (the daily checklist) is for whoever fills the sheet without seeing money: the supervisor.
   // The owner opens it on the Production link, so the Salary app keeps its seven tabs.
-  const tabs = [seesSheet && !seesPay && TAB.today, seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
+  const tabs = [seesSheet && !seesPay && TAB.today, seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesDesigns && TAB.designs, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
   const current = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
 
   let body;
@@ -295,6 +304,7 @@ function Main({ user, production }) {
   else if (current === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
   else if (current === 'beams') body = <BeamsView ctx={ctx} />;
   else if (current === 'challan') body = <ChallanView ctx={ctx} />;
+  else if (current === 'designs') body = <DesignsView ctx={ctx} />;
   else if (current === 'pay') body = <PayView ctx={ctx} />;
   else if (current === 'upad') body = <UpadView ctx={ctx} />;
   else body = <MoreView ctx={ctx} />;

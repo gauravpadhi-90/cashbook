@@ -18,6 +18,7 @@ export const AREAS = [
   { id: 'sal_challan', name: 'Salary · challans', short: 'Challans', what: 'Delivery challans for job work, with their photos: no money' },
   { id: 'sal_bill', name: 'Salary · invoices', short: 'Invoices', what: 'Invoice no. and date on the challans, with the party prices and amounts, checked against Vyapar. Seeing it also shows the challans; only the master sets prices' },
   { id: 'sal_pay', name: 'Salary · pay', short: 'Salary pay', what: 'Salaries, PINs, design rates, pessing charges, pay, upad' },
+  { id: 'sal_design', name: 'Salary · designs', short: 'Designs', what: 'The design library: saree design files, versions, voice notes, sending a design to looms. Seeing it also shows the machines' },
   { id: 'pnl', name: 'P&L & loans', short: 'P&L', what: 'P&L, loans, links, the P&L setup. Seeing it also reads the jacquard cashbook, passbook and salaries it is worked out from' },
 ];
 export const AREA_IDS = AREAS.map((a) => a.id);

@@ -14,9 +14,11 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 13;
+var VERSION = 14;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
+// A full saree design file (BMP or EP) can be bigger than a photo.
+var DESIGN_BYTES = 25 * 1024 * 1024;
 var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
 // The Google permissions this script has (the same list as appsscript.json). An update that needs
 // more can't be done from the app: it is pasted once more by hand, so Google can ask.
@@ -43,6 +45,10 @@ var PATHS = {
   breakdownAudio: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
   fault: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
   faultAudio: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
+  designFile: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
+  designAudio: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
+  designPhoto: /^salary\/jacquard\/designLib\/[A-Za-z0-9]{8,40}$/,
+  designJob: /^salary\/jacquard\/designJobs\/[A-Za-z0-9]{8,40}$/,
 };
 
 var ACTIONS = {
@@ -75,6 +81,10 @@ var ACTIONS = {
   faultComing: faultComing,
   shiftCheck: shiftCheck,
   media: media,
+  designAssign: designAssign,
+  designs: designs,
+  designGet: designGet,
+  designLoaded: designLoaded,
 };
 
 function doGet() {
@@ -158,7 +168,11 @@ function checkPath(kind, path) {
 // A beam keeps its card photo in "photo", a delivery challan its challan photo in "photo", a bank
 // upload its statement file in "drive".
 function fileRef(doc, kind) {
-  if (kind === 'breakdownAudio' || kind === 'faultAudio') return (doc && doc.audio) || {};
+  if (kind === 'breakdownAudio' || kind === 'faultAudio' || kind === 'designAudio') return (doc && doc.audio) || {};
+  // A design version keeps its saree file in "file"; a design the woven saree's photo, a loom's
+  // design job the photo of the loaded design, in "photo".
+  if (kind === 'designFile') return (doc && doc.file) || {};
+  if (kind === 'designPhoto' || kind === 'designJob') return (doc && doc.photo) || {};
   return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' || kind === 'breakdown' || kind === 'fault' ? doc.photo : doc.drive)) || {};
 }
 
@@ -191,7 +205,7 @@ function filePut(req) {
   if (ref.state !== 'sending' || String(ref.email || '').toLowerCase() !== tokenEmail(req.token)) throw new Error('not-allowed');
   if (!(ref.at > Date.now() - 24 * 3600 * 1000)) throw new Error('too-late');
   var bytes = Utilities.base64Decode(String(req.data || ''));
-  if (!bytes.length || bytes.length > MAX_BYTES) throw new Error('bad-size');
+  if (!bytes.length || bytes.length > (req.kind === 'designFile' ? DESIGN_BYTES : MAX_BYTES)) throw new Error('bad-size');
   var file = folderFor(req.folders).createFile(Utilities.newBlob(bytes, cleanMime(req.mime), cleanName(req.name) || 'file'));
   file.setDescription('tashi:' + req.path);
   return { id: file.getId(), size: bytes.length };
@@ -1410,6 +1424,196 @@ function media(req) {
   if (!ref.id) throw new Error('not-found');
   var blob = ourFile(ref.id, path).getBlob();
   return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ---- Designs: the office sends a saree design to looms; the loom's workers copy it to the
+// pendrive from the job card, load it on the loom and send a photo ----
+
+var DESIGN_JOBS = 'salary/jacquard/designJobs';
+
+function activeLooms() {
+  return listDocs('salary/jacquard/machines')
+    .filter(function (m) { return m.active !== false && m.name; })
+    .map(function (m) { return { id: m.id, name: String(m.name) }; })
+    .sort(byName);
+}
+
+// The looms of a worker: those he wove on in the last 10 days (his job card's days); a supervisor: all.
+function hisLooms(w, card, all) {
+  if (w.supervisor) return all;
+  var c = ownRead('salary/jacquard/cards/' + card) || {};
+  var since = istDate(-10);
+  var names = {};
+  for (var date in c.days || {}) {
+    if (date < since) continue;
+    ((c.days[date] && c.days[date].m) || []).forEach(function (x) {
+      names[Object.prototype.toString.call(x) === '[object Array]' ? x[0] : x && x.n] = true;
+    });
+  }
+  return all.filter(function (m) { return names[m.name]; });
+}
+
+// Who wove on each loom in the last 10 days: { machineId: [workerId] }.
+function loomWorkers(machineIds) {
+  var want = {};
+  machineIds.forEach(function (id) { want[id] = true; });
+  var who = {};
+  for (var n = 0; n < 10; n++) {
+    var meters = (ownRead('salary/jacquard/days/' + istDate(-n)) || {}).meters || {};
+    for (var mid in meters) {
+      if (!want[mid]) continue;
+      for (var wid in meters[mid]) if (meterValue(meters[mid][wid]) > 0) (who[mid] = who[mid] || {})[wid] = true;
+    }
+  }
+  var out = {};
+  for (var k in who) out[k] = Object.keys(who[k]);
+  return out;
+}
+
+// The office sent a design to looms (its login just made the jobs): the looms' workers and the
+// supervisors are told, one notification per loom.
+function designAssign(req) {
+  var ids = (req.ids || []).slice(0, 60);
+  if (!ids.length) throw new Error('bad-id');
+  var jobs = [];
+  ids.forEach(function (id) {
+    if (!/^[A-Za-z0-9]{8,40}$/.test(String(id || ''))) throw new Error('bad-id');
+    var j = readDoc(DESIGN_JOBS + '/' + id, req.token);
+    if (!j) throw new Error('not-found');
+    if (j.state !== 'sent' || String(j.email || '').toLowerCase() !== tokenEmail(req.token) || !(j.at > Date.now() - HOUR)) throw new Error('not-allowed');
+    j.id = id;
+    jobs.push(j);
+  });
+  var ps = people();
+  var by = loomWorkers(jobs.map(function (j) { return j.machineId; }));
+  var sups = supervisors(ps);
+  var rang = 0;
+  jobs.forEach(function (j) {
+    var who = (by[j.machineId] || []).concat(sups).filter(function (id, i, a) { return ps.byId[id] && a.indexOf(id) === i; });
+    rang += ring(who, 'ring', 'design-' + j.machineId, '🎨 New design for ' + j.machineName,
+      'Design ' + j.designNo + ' (v' + j.n + '): copy it to the pendrive, load it on the loom, then send a photo.', 'designs');
+  });
+  return { rang: rang };
+}
+
+function versionInfo(id) {
+  var v = id ? ownRead('salary/jacquard/designFiles/' + id) : null;
+  if (!v) return null;
+  return {
+    id: id, n: v.n, kind: v.kind, name: v.name || '', picks: v.picks || 0, feeders: v.feeders || '', remarks: v.remarks || '',
+    ready: !!(v.file && v.file.state === 'kept'), audio: !!(v.audio && v.audio.state === 'kept'),
+  };
+}
+
+function jobInfo(j) {
+  return {
+    id: j.id, designId: j.designId, designNo: j.designNo, versionId: j.versionId, n: j.n, machineId: j.machineId, machineName: j.machineName,
+    state: j.state, at: j.at || 0, by: j.by || '', loadedAt: j.loadedAt || 0, loadedBy: j.loadedBy || '',
+  };
+}
+
+// For the job card: his looms with the design on each, the designs waiting to be loaded, and the
+// test files kept on his looms.
+function designs(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var mine = hisLooms(w, req.card, activeLooms());
+  var ids = {};
+  mine.forEach(function (m) { ids[m.id] = true; });
+  var lib = {};
+  listDocs('salary/jacquard/designLib').forEach(function (d) { lib[d.id] = d; });
+  var now = {};
+  listDocs(DESIGN_JOBS).forEach(function (j) {
+    if (!ids[j.machineId]) return;
+    var m = now[j.machineId] || (now[j.machineId] = { current: null, pending: null });
+    if (j.state === 'loaded' && (!m.current || j.loadedAt > m.current.loadedAt)) m.current = j;
+    if (j.state === 'sent' && (!m.pending || j.at > m.pending.at)) m.pending = j;
+  });
+  var vcache = {};
+  var ver = function (id) {
+    if (!(id in vcache)) vcache[id] = versionInfo(id);
+    return vcache[id];
+  };
+  var looms = mine.map(function (m) {
+    var x = now[m.id] || {};
+    var cur = x.current;
+    var pend = x.pending && !(cur && cur.loadedAt > x.pending.at) ? x.pending : null;
+    var out = { id: m.id, name: m.name, current: cur ? jobInfo(cur) : null, pending: pend ? jobInfo(pend) : null };
+    if (out.current) {
+      var d = lib[cur.designId];
+      out.current.latestN = d && d.latest ? d.latest.n || 0 : 0;
+    }
+    if (out.pending) out.pending.version = ver(pend.versionId);
+    return out;
+  });
+  var tests = [];
+  for (var id in lib) {
+    var d = lib[id];
+    if (d.kind !== 'test' || !d.latest || !d.latest.id) continue;
+    var on = (d.machines || []).filter(function (mid) { return ids[mid]; });
+    if (!on.length) continue;
+    tests.push({ id: id, no: d.no || '', name: d.name || '', machines: on, version: ver(d.latest.id) });
+  }
+  tests.sort(function (a, b) { return String(a.no).localeCompare(String(b.no), 'en', { numeric: true }); });
+  return { looms: looms, tests: tests, supervisor: !!w.supervisor };
+}
+
+// May this card open that version? A supervisor: any. A worker: a design sent to (or running on)
+// one of his looms, or a test file kept on one of them.
+function mayOpenVersion(w, card, v, vid) {
+  if (w.supervisor) return true;
+  var mine = hisLooms(w, card, activeLooms());
+  var ids = {};
+  mine.forEach(function (m) { ids[m.id] = true; });
+  var d = ownRead('salary/jacquard/designLib/' + v.designId);
+  if (d && d.kind === 'test' && (d.machines || []).some(function (mid) { return ids[mid]; })) return true;
+  return listDocs(DESIGN_JOBS).some(function (j) {
+    return j.versionId === vid && ids[j.machineId] && (j.state === 'sent' || j.state === 'loaded');
+  });
+}
+
+function designGet(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var vid = String(req.versionId || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(vid)) throw new Error('bad-id');
+  var path = 'salary/jacquard/designFiles/' + vid;
+  var v = ownRead(path);
+  if (!v) throw new Error('not-found');
+  if (!mayOpenVersion(w, req.card, v, vid)) throw new Error('not-allowed');
+  var ref = (req.what === 'audio' ? v.audio : v.file) || {};
+  if (ref.state !== 'kept' || !ref.id) throw new Error('not-found');
+  var file = ourFile(ref.id, path);
+  var blob = file.getBlob();
+  return { name: v.name || file.getName(), kind: v.kind || '', mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// The design is on the loom: the job is done, with the worker's photo of the loom's screen.
+function designLoaded(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j) throw new Error('not-found');
+  if (j.state === 'loaded') return { state: 'loaded', already: true };
+  if (j.state !== 'sent') throw new Error('not-open');
+  var mine = hisLooms(w, req.card, activeLooms());
+  if (!mine.some(function (m) { return m.id === j.machineId; })) throw new Error('not-allowed');
+  if (!req.photo) throw new Error('no-photo');
+  var now = Date.now();
+  j.photo = keepMedia(path, ['Designs', 'Loaded', j.machineName || 'Loom'], istDate(0) + ' ' + cleanName(j.machineName || 'Loom') + ' ' + cleanName(j.designNo || '') + '.jpg', req.photo, 'image/jpeg');
+  j.state = 'loaded';
+  j.loadedAt = now;
+  j.loadedBy = w.name;
+  j.loadedById = w.id;
+  ownWrite(path, j);
+  var who = (loomWorkers([j.machineId])[j.machineId] || []).concat(supervisors(ps));
+  ring(who.filter(function (x) { return x !== w.id; }), 'stop', 'design-' + j.machineId, '', '', 'designs');
+  ring(supervisors(ps).filter(function (x) { return x !== w.id; }), 'note', 'loaded-' + j.machineId,
+    '✅ ' + j.machineName + ': design ' + j.designNo + ' loaded', 'By ' + w.name + '.', 'designs');
+  return { state: 'loaded' };
 }
 
 // Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a

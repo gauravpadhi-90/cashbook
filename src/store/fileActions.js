@@ -69,6 +69,13 @@ export function makeFileStore(backend) {
     async alertTest(url) {
       return call(url, { action: 'alertTest', token: await token() });
     },
+    // A design was just sent to looms (by this login): the script tells the looms' workers.
+    async designAssign(url, ids) {
+      if (trial) return { rang: 0 };
+      const no = guardSend();
+      if (no) throw no;
+      return call(url, { action: 'designAssign', token: await token(), ids });
+    },
     // From the job card, without a login: the script checks the report itself.
     notify(url, report) {
       if (guardSend()) return Promise.resolve({ sent: 0 });
@@ -79,7 +86,8 @@ export function makeFileStore(backend) {
     jobcard(url, body) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
-      if (!body || (body.action !== 'me' && body.action !== 'media' && body.action !== 'repairReport')) {
+      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet'];
+      if (!body || !reads.includes(body.action)) {
         const no = guardSend();
         if (no) return Promise.reject(no);
       }

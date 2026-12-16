@@ -72,6 +72,7 @@ export const MENU = [
       { id: 'sheet', icon: '📒', label: 'Daily sheet', page: 'production', tab: 'sheet', need: (a) => a.can('sal_sheet') },
       { id: 'meter', icon: '🔌', label: 'Meter reading', page: 'production', tab: 'meter', need: (a) => a.can('sal_sheet') },
       { id: 'beams', icon: '🪢', label: 'Beam pessing', page: 'production', tab: 'beams', need: (a) => a.can('sal_beam') },
+      { id: 'designs', icon: '🎨', label: 'Designs', page: 'production', tab: 'designs', need: (a) => a.can('sal_design') },
       { id: 'challan', icon: '🚚', label: 'Challan entry', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
       { id: 'pay', icon: '💰', label: 'Pay salary', page: 'salary', tab: 'pay', need: (a) => a.can('sal_pay') },
       { id: 'upad', icon: '💸', label: 'Upad', page: 'salary', tab: 'upad', need: (a) => a.can('sal_pay') },

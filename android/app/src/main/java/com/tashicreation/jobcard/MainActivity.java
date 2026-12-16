@@ -7,12 +7,16 @@ import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ContentResolver;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.database.Cursor;
+import android.util.Base64;
 import android.os.PowerManager;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
@@ -29,6 +33,7 @@ import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.File;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Scanner;
@@ -41,12 +46,16 @@ import java.lang.ref.WeakReference;
 public class MainActivity extends Activity {
     private static final int FILES = 1;
     private static final int PERMS = 2;
+    private static final int PENDRIVE = 3;
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
 
     private WebView web;
     private ValueCallback<Uri[]> filesBack;
     private Uri photoUri;
     private PermissionRequest micAsk;
+    // A design waiting to be written to the pendrive while the worker picks it.
+    private byte[] pendBytes;
+    private String pendName;
 
     static void sendToken(String token) {
         MainActivity a = current.get();
@@ -172,15 +181,18 @@ public class MainActivity extends Activity {
 
     private static String hashFor(Intent i) {
         String page = i == null ? null : i.getStringExtra("page");
-        return "repairs".equals(page) ? "#repairs" : "";
+        if ("repairs".equals(page)) return "#repairs";
+        if ("designs".equals(page)) return "#designs";
+        return "";
     }
 
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         setIntent(i);
-        if ("repairs".equals(i.getStringExtra("page"))) {
-            web.evaluateJavascript("location.hash='repairs';var e=document.getElementById('repairs');if(e)e.scrollIntoView();", null);
+        String page = i.getStringExtra("page");
+        if ("repairs".equals(page) || "designs".equals(page)) {
+            web.evaluateJavascript("location.hash='" + page + "';var e=document.getElementById('" + page + "');if(e)e.scrollIntoView();", null);
         }
     }
 
@@ -279,9 +291,115 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---- The design file to the pendrive (USB OTG) ----
+    // The first time the worker picks the pendrive (Android's own file picker); the app keeps that
+    // choice, so later designs go straight on it. A file with the same name is written over.
+
+    private void pendrive(String name, byte[] bytes) {
+        pendName = name;
+        pendBytes = bytes;
+        String tree = getSharedPreferences(RingService.PREFS, MODE_PRIVATE).getString("pendrive", "");
+        if (tree != null && !tree.isEmpty()) {
+            Uri t = Uri.parse(tree);
+            new Thread(() -> {
+                String err = writeTo(t, name, bytes);
+                runOnUiThread(() -> {
+                    if (err == null) pendDone(true, "");
+                    else askPendrive(); // the pendrive is not there, or another one: pick it again
+                });
+            }).start();
+        } else {
+            askPendrive();
+        }
+    }
+
+    private void askPendrive() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, PENDRIVE);
+        } catch (Exception e) {
+            pendDone(false, "no-picker");
+        }
+    }
+
+    private void pendPicked(int res, Intent data) {
+        Uri tree = res == RESULT_OK && data != null ? data.getData() : null;
+        if (tree == null) {
+            pendDone(false, "cancelled");
+            return;
+        }
+        String id;
+        try {
+            id = DocumentsContract.getTreeDocumentId(tree);
+        } catch (Exception e) {
+            pendDone(false, "write");
+            return;
+        }
+        // The phone's own memory is called primary: the design must go on the pendrive.
+        if (id == null || id.startsWith("primary") || !"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+            pendDone(false, "phone");
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            // kept for this time only
+        }
+        getSharedPreferences(RingService.PREFS, MODE_PRIVATE).edit().putString("pendrive", tree.toString()).apply();
+        String name = pendName;
+        byte[] bytes = pendBytes;
+        new Thread(() -> {
+            String err = writeTo(tree, name, bytes);
+            runOnUiThread(() -> pendDone(err == null, err == null ? "" : err));
+        }).start();
+    }
+
+    // null when written; else why not.
+    private String writeTo(Uri tree, String name, byte[] bytes) {
+        if (name == null || bytes == null) return "write";
+        ContentResolver cr = getContentResolver();
+        try {
+            String rootId = DocumentsContract.getTreeDocumentId(tree);
+            Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+            Uri file = null;
+            Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId);
+            try (Cursor c = cr.query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                while (c != null && c.moveToNext()) {
+                    if (name.equalsIgnoreCase(c.getString(1))) {
+                        file = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                        break;
+                    }
+                }
+            }
+            if (file == null) file = DocumentsContract.createDocument(cr, parent, "application/octet-stream", name);
+            if (file == null) return "write";
+            try (OutputStream out = cr.openOutputStream(file, "wt")) {
+                if (out == null) return "write";
+                out.write(bytes);
+                out.flush();
+            }
+            return null;
+        } catch (Exception e) {
+            return "write";
+        }
+    }
+
+    private void pendDone(boolean ok, String error) {
+        String name = pendName == null ? "" : pendName.replaceAll("[^A-Za-z0-9._ ]", "");
+        pendName = null;
+        pendBytes = null;
+        if (web == null) return;
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('tashipendrive',{detail:{ok:" + ok + ",name:'" + name + "',error:'" + error.replaceAll("[^a-z\\-]", "") + "'}}))", null);
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PENDRIVE) {
+            pendPicked(res, data);
+            return;
+        }
         if (req != FILES || filesBack == null) return;
         Uri[] out = null;
         if (res == RESULT_OK) {
@@ -318,6 +436,29 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String version() {
             return BuildConfig.VERSION_NAME;
+        }
+
+        // A design for the loom: name like D1024.EP, data in base64. The answer comes back as the
+        // page's tashipendrive event.
+        @JavascriptInterface
+        public void pendrive(String name, String data) {
+            String n = name == null ? "" : name.trim();
+            if (!n.matches("[A-Za-z0-9_\\-]{1,8}\\.(EP|ep|BMP|bmp)")) {
+                runOnUiThread(() -> { pendName = n; pendBytes = null; pendDone(false, "bad-name"); });
+                return;
+            }
+            byte[] bytes;
+            try {
+                bytes = Base64.decode(data == null ? "" : data, Base64.DEFAULT);
+            } catch (Exception e) {
+                bytes = new byte[0];
+            }
+            if (bytes.length == 0) {
+                runOnUiThread(() -> { pendName = n; pendBytes = null; pendDone(false, "write"); });
+                return;
+            }
+            byte[] b = bytes;
+            runOnUiThread(() -> pendrive(n, b));
         }
     }
 }

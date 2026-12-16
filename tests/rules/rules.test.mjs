@@ -519,3 +519,55 @@ test('breakdowns, faults and shift checks: the script writes them, the office re
   await assertFails(setDoc(doc(as(ME), 'salary/jacquard/repairs/setup'), { ...setup, extra: 1 }));
   await assertSucceeds(getDoc(doc(as(see), 'salary/jacquard/repairs/setup')));
 });
+
+test('design library: the Designs tick; files after their record; jobs only sent or cancelled', async () => {
+  const L = 'salary/jacquard/designLib/';
+  const F = 'salary/jacquard/designFiles/';
+  const J = 'salary/jacquard/designJobs/';
+  const VIEW = 'view@test.app';
+  const ADD = 'add@test.app';
+  await give(VIEW, { sal_design: ['see'] });
+  await give(ADD, { sal_design: ['see', 'add'] });
+  const design = (x = {}) => ({ no: 'D-102', kind: 'design', name: '', quality: '', party: 'Ram', border: '', colours: '', status: 'new', machines: [], by: 'x', at: serverTimestamp(), ...x });
+  const version = (email, x = {}) => ({ designId: 'L1', n: 1, kind: 'ep', name: 'D102.EP', size: 9, picks: 100, hooks: 1400, repeat: 100, feeders: '1,3', remarks: '', file: { state: 'sending', email, at: serverTimestamp() }, by: 'x', at: serverTimestamp(), ...x });
+
+  // Nobody without the tick; see only reads.
+  await assertFails(getDoc(doc(as(SUP), L + 'L1')));
+  await assertFails(setDoc(doc(as(VIEW), L + 'L1'), design()));
+  const add = as(ADD);
+  await assertFails(setDoc(doc(add, L + 'L1'), design({ status: 'great' })));
+  await assertFails(setDoc(doc(add, L + 'L1'), design({ latest: { id: 'x' } })));
+  await assertSucceeds(setDoc(doc(add, L + 'L1'), design()));
+  await assertSucceeds(getDoc(doc(as(VIEW), L + 'L1')));
+  // The design's details need Edit; its latest version and photo, Add.
+  await assertFails(updateDoc(doc(add, L + 'L1'), { status: 'approved', editedBy: 'x', editedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(as(ME), L + 'L1'), { status: 'approved', editedBy: 'x', editedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(add, L + 'L1'), { photo: { state: 'sending', email: ADD, at: serverTimestamp() } }));
+  await assertFails(updateDoc(doc(add, L + 'L1'), { photo: { state: 'sending', email: ME, at: serverTimestamp() } }));
+
+  // A version: its file marked sending by this login; the design must be there.
+  await assertFails(setDoc(doc(add, F + 'V1'), version(ME)));
+  await assertFails(setDoc(doc(add, F + 'V1'), version(ADD, { designId: 'nope' })));
+  await assertSucceeds(setDoc(doc(add, F + 'V1'), version(ADD)));
+  await assertSucceeds(updateDoc(doc(add, F + 'V1'), { file: { state: 'kept', id: 'drive1', size: 9, email: ADD, at: serverTimestamp() } }));
+  await assertSucceeds(updateDoc(doc(add, F + 'V1'), { audio: { state: 'sending', email: ADD, at: serverTimestamp() } }));
+  await assertFails(updateDoc(doc(add, F + 'V1'), { picks: 5 }));
+  await assertFails(updateDoc(doc(add, F + 'V1'), { remarks: 'new' }));
+  await assertSucceeds(updateDoc(doc(add, L + 'L1'), { latest: { id: 'V1', n: 1 } }));
+  await assertFails(deleteDoc(doc(add, F + 'V1'))); // its file went: only Delete takes it away
+
+  // A job: sent by this login, for a version of that design; then only cancelled.
+  const job = (x = {}) => ({ designId: 'L1', designNo: 'D-102', versionId: 'V1', n: 1, machineId: 'm1', machineName: 'M1', state: 'sent', email: ADD, by: 'x', at: serverTimestamp(), ...x });
+  await assertFails(setDoc(doc(add, J + 'J1'), job({ state: 'loaded' })));
+  await assertFails(setDoc(doc(add, J + 'J1'), job({ email: ME })));
+  await assertFails(setDoc(doc(add, J + 'J1'), job({ designId: 'L2' })));
+  await assertFails(setDoc(doc(as(VIEW), J + 'J1'), job({ email: VIEW })));
+  await assertSucceeds(setDoc(doc(add, J + 'J1'), job()));
+  await assertFails(updateDoc(doc(add, J + 'J1'), { state: 'loaded' }));
+  await assertSucceeds(updateDoc(doc(add, J + 'J1'), { state: 'cancelled', cancelledBy: 'x', cancelledAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(as(ME), J + 'J1')));
+  await assertFails(deleteDoc(doc(add, L + 'L1')));
+  await assertSucceeds(deleteDoc(doc(as(ME), L + 'L1')));
+  // The Designs tick also opens the machines, for sending a design to a loom.
+  await assertSucceeds(getDoc(doc(as(VIEW), 'salary/jacquard/machines/m1')));
+});

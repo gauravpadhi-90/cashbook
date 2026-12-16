@@ -51,6 +51,7 @@ function world(source) {
     if (path.startsWith('salary/jacquard/beams/') || path === 'salary/jacquard/beamReports') return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('salary/jacquard/challans/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('bank/personal/')) return false;
+    if (/^salary\/jacquard\/design(Lib|Files|Jobs)\//.test(path)) return ['sup@example.com', 'see@example.com'].includes(email);
     return false;
   };
   const sent = [];
@@ -813,4 +814,79 @@ test('a Shift end report is the next worker\'s shift start on that loom', () => 
   assert.equal(h.m3.worker, 'Ramesh');
   assert.equal(h.m3.state, 'ok');
   assert.equal(h.m4.state, 'problem');
+});
+
+test('designs: the office sends one to a loom, its workers copy it and send a photo when loaded', () => {
+  const { w, phone } = factory();
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  w.docs['salary/jacquard/machines/m4'] = { name: 'M4', active: true };
+  w.docs['salary/jacquard/days/' + today] = { meters: { m3: { w1: 20 }, m4: { w4: 0 } } };
+  w.docs['salary/jacquard/cards/' + cardOf('1111')] = { name: 'Ramesh', days: { [today]: { m: [['M3', 20]] } } };
+  for (const [pin, tag] of [['1111', 'r1'], ['2222', 'f2'], ['3333', 's3'], ['4444', 'e4']]) phone(pin, tag);
+
+  // The saree file: kept for its version once the office marked it sending (bigger than a photo may be).
+  const V = 'salary/jacquard/designFiles/verAAAA1111';
+  w.docs['salary/jacquard/designLib/libAAAA1111'] = { no: 'D-102', kind: 'design', latest: { id: 'verAAAA1111', n: 2 } };
+  w.docs[V] = { designId: 'libAAAA1111', n: 2, kind: 'ep', name: 'D102.EP', remarks: 'New border', file: { state: 'sending', email: 'sup@example.com', at: Date.now() } };
+  const ep = Buffer.from('EPDATA').toString('base64');
+  assert.equal(w.post({ action: 'put', token: NOBODY, kind: 'designFile', path: V, data: ep, name: 'D102.EP' }).error, 'not-allowed');
+  const put = w.post({ action: 'put', token: SUP, kind: 'designFile', path: V, folders: ['Designs', 'D-102'], data: ep, name: 'D102.EP', mime: 'application/octet-stream' });
+  assert.ok(put.ok && put.id, JSON.stringify(put));
+  w.docs[V].file = { state: 'kept', id: put.id, size: put.size, email: 'sup@example.com', at: Date.now() };
+  assert.equal(Buffer.from(w.post({ action: 'get', token: SEE, kind: 'designFile', path: V, id: put.id }).data, 'base64').toString(), 'EPDATA');
+
+  // The job: only the login that made it (just now) can ring for it.
+  const J = 'salary/jacquard/designJobs/jobAAAA1111';
+  w.docs[J] = { designId: 'libAAAA1111', designNo: 'D-102', versionId: 'verAAAA1111', n: 2, machineId: 'm3', machineName: 'M3', state: 'sent', email: 'sup@example.com', by: 'Office', at: Date.now() };
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'designAssign', token: SEE, ids: ['jobAAAA1111'] }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'designAssign', token: NOBODY, ids: ['jobAAAA1111'] }).error, 'not-allowed');
+  const a = w.post({ action: 'designAssign', token: SUP, ids: ['jobAAAA1111'] });
+  assert.equal(a.rang, 2, JSON.stringify(a));
+  assert.deepEqual(tokensTo(w).sort(), ['r1', 's3']); // the loom's worker and the supervisor
+  assert.equal(w.sent[0].body.message.data.page, 'designs');
+  assert.equal(w.sent[0].body.message.data.title, '🎨 New design for M3');
+
+  // His job card: his loom, the design waiting, with its remarks.
+  let d = w.post({ action: 'designs', card: cardOf('1111') });
+  assert.deepEqual(d.looms.map((l) => l.name), ['M3']);
+  assert.equal(d.looms[0].pending.designNo, 'D-102');
+  assert.equal(d.looms[0].pending.version.remarks, 'New border');
+  assert.equal(d.looms[0].pending.version.ready, true);
+  assert.equal(w.post({ action: 'designs', card: cardOf('2222') }).looms.length, 0);
+  assert.equal(w.post({ action: 'designs', card: cardOf('3333') }).looms.length, 2); // the supervisor: every loom
+
+  // The file: for his loom's workers and the supervisors only.
+  assert.equal(Buffer.from(w.post({ action: 'designGet', card: cardOf('1111'), versionId: 'verAAAA1111' }).data, 'base64').toString(), 'EPDATA');
+  assert.equal(w.post({ action: 'designGet', card: cardOf('2222'), versionId: 'verAAAA1111' }).error, 'not-allowed');
+  assert.ok(w.post({ action: 'designGet', card: cardOf('3333'), versionId: 'verAAAA1111' }).data);
+
+  // Loaded: a photo is needed; the ringing stops; the supervisor hears.
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('2222'), id: 'jobAAAA1111', photo: 'eA==' }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111' }).error, 'no-photo');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: Buffer.from('jpeg').toString('base64') }).state, 'loaded');
+  const kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
+  assert.deepEqual(kinds, ['s3:note', 's3:stop']);
+  assert.equal(w.docs[J].state, 'loaded');
+  assert.equal(w.docs[J].loadedBy, 'Ramesh');
+  assert.ok(w.docs[J].photo.id);
+  assert.equal(Buffer.from(w.post({ action: 'get', token: SEE, kind: 'designJob', path: J, id: w.docs[J].photo.id }).data, 'base64').toString(), 'jpeg');
+  d = w.post({ action: 'designs', card: cardOf('1111') });
+  assert.equal(d.looms[0].current.designNo, 'D-102');
+  assert.equal(d.looms[0].current.loadedBy, 'Ramesh');
+  assert.equal(d.looms[0].pending, null);
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: 'eA==' }).already, true);
+
+  // A test file kept on M3: always there for its workers, any time.
+  w.docs['salary/jacquard/designLib/tstAAAA1111'] = { no: 'T-1', kind: 'test', machines: ['m3'], latest: { id: 'verBBBB2222', n: 1 } };
+  const T = 'salary/jacquard/designFiles/verBBBB2222';
+  w.docs[T] = { designId: 'tstAAAA1111', n: 1, kind: 'bmp', name: 'T1.BMP', file: { state: 'sending', email: 'sup@example.com', at: Date.now() } };
+  const tp = w.post({ action: 'put', token: SUP, kind: 'designFile', path: T, data: Buffer.from('BM').toString('base64'), name: 'T1.BMP' });
+  w.docs[T].file = { state: 'kept', id: tp.id };
+  d = w.post({ action: 'designs', card: cardOf('1111') });
+  assert.deepEqual(d.tests.map((t) => t.no), ['T-1']);
+  assert.equal(d.tests[0].version.kind, 'bmp');
+  assert.equal(Buffer.from(w.post({ action: 'designGet', card: cardOf('1111'), versionId: 'verBBBB2222' }).data, 'base64').toString(), 'BM');
+  assert.equal(w.post({ action: 'designGet', card: cardOf('4444'), versionId: 'verBBBB2222' }).error, 'not-allowed');
 });

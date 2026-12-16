@@ -450,3 +450,34 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .paysum .pl.out b { color: var(--bad, #c0392b); }
 .card.pascard { display: flex; color: var(--ink); border: 1px solid var(--line); margin-bottom: 12px; padding: 12px; }
 .card.pascard span:first-child { color: var(--ink); }
+
+/* ---- Design library (Production › Designs) and the job card's designs ---- */
+.feeders { display: inline-flex; gap: 3px; vertical-align: middle; }
+.feeder { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 800; text-shadow: 0 0 2px rgba(0,0,0,.6); }
+.dpreview { margin-top: 8px; max-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.dpreview canvas { display: block; width: 100%; image-rendering: pixelated; }
+.dpreview p { margin: 6px 8px; }
+.dside { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.dphoto { width: 100%; border-radius: 10px; cursor: zoom-in; }
+.vrow { border-top: 1px solid var(--line); padding: 10px 0; }
+.vrow:first-of-type { border-top: 0; }
+.vrow.latest .vhead b { color: var(--primary); }
+.vhead { display: flex; align-items: center; gap: 8px; }
+.vremarks { background: var(--soft); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 14px; white-space: pre-wrap; }
+.vbtns { margin: 8px 0 4px; }
+.vrow textarea, .card textarea { width: 100%; box-sizing: border-box; }
+.loomtick { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.loomtick input { width: 22px; height: 22px; }
+.loomcard { padding: 10px 12px; margin-bottom: 8px; }
+.loomname { font-size: 17px; }
+.pendrow { display: flex; align-items: center; gap: 8px; background: #fff1d6; border-radius: 10px; padding: 6px 10px; margin-top: 6px; }
+.drow { align-items: center; gap: 8px; }
+.dcol { display: flex; flex-direction: column; align-items: flex-start; color: var(--ink) !important; gap: 2px; }
+input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 16px; }
+.jdstep { font-weight: 700; margin: 12px 0 6px; }
+.jdtest { border-top: 1px solid var(--line); padding: 10px 0; }
+.jdtest p { margin: 0 0 6px; }
+.small.good { color: var(--good); }
+@media (max-width: 420px) { .dside { grid-template-columns: 1fr; } }
+.pendrow .xbtn { border: 0; background: transparent; color: var(--bad); font-weight: 800; font-size: 16px; padding: 2px 6px; }
+.alertbox.warn { border-color: #e0a100; background: #fffaf0; }
