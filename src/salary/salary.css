@@ -50,7 +50,7 @@ table.sgrid .dcol { position: sticky; left: 0; z-index: 1; width: 40px; min-widt
 table.sgrid th.dcol { z-index: 3; font-size: 12px; }
 table.sgrid td { height: 42px; padding: 0 6px; }
 table.sgrid td.cell { cursor: pointer; }
-table.sgrid .qcol { min-width: 64px; max-width: 84px; padding: 0 4px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+table.sgrid .qcol { width: 48px; min-width: 48px; max-width: 56px; padding: 0 2px; white-space: normal; line-height: 1.15; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 table.sgrid th.qcol { font-size: 12px; }
 table.sgrid td.qcol.mark { color: var(--primary); font-weight: 800; }
 table.sgrid td.qcol.none { color: var(--bad); }
@@ -473,7 +473,7 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .loomname { font-size: 17px; }
 .pendrow { display: flex; align-items: center; gap: 8px; background: #fff1d6; border-radius: 10px; padding: 6px 10px; margin-top: 6px; }
 .drow { align-items: center; gap: 8px; }
-.dcol { display: flex; flex-direction: column; align-items: flex-start; color: var(--ink) !important; gap: 2px; }
+span.dcol { display: flex; flex-direction: column; align-items: flex-start; color: var(--ink) !important; gap: 2px; }
 input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 16px; }
 .jdstep { font-weight: 700; margin: 12px 0 6px; }
 .jdtest { border-top: 1px solid var(--line); padding: 10px 0; }
