@@ -31,6 +31,9 @@ const jacqOf = (x) => (x && x.jacquard) || 1408;
 // EP is kept as it is (no picture, no BMP from it).
 const canBmp = (v) => v.kind === 'bmp' || jacqOf(v) === 1408;
 const canEp = (v) => v.kind === 'ep' || jacqOf(v) === 1408;
+// What can go to looms: an EP (or a 1408 BMP, made EP on the worker's phone), or a 960 BMP, which
+// the 960 loom reads from the pendrive as a black and white BMP.
+const canSend = (v) => canEp(v) || (v.kind === 'bmp' && jacqOf(v) === 960);
 // A loom with no size set counts as 1408, as all looms did before.
 const loomJacq = (m) => (m && m.jacquard) || 1408;
 // A 960 file goes only to a 960 loom with the same hook layout (the loom's "New hook layout" tick).
@@ -255,7 +258,8 @@ function VersionUpload({ ctx, design, onClose }) {
               <div class="pl"><span>Hooks used</span><b>{s.hooks ? s.firstHook + ' to ' + s.lastHook : 'None'}</b></div>
               <div class="pl"><span>Repeat</span><b>{s.repeat ? s.repeat + ' picks' : 'No repeat'}</b></div>
               {jacq === 1408 && <div class="pl"><span>Feeders</span><Feeders text={s.feeders.join(',')} /></div>}
-              {jacq !== 1408 && <p class="small muted">The loom takes EP. Until the EP for {jacq} jacquards can be made here, upload the EP file too, as the next version, to send it to looms.</p>}
+              {jacq === 960 && <p class="small muted">The 960 loom takes this BMP from the pendrive, black and white.</p>}
+              {jacq === 1056 && <p class="small muted">The loom takes EP. Until the EP for {jacq} jacquards can be made here, upload the EP file too, as the next version, to send it to looms.</p>}
               <Preview design={file.design} layout={jacq === 960 && newLayout ? NEW_LAYOUT : ''} />
             </>
           )}
@@ -445,7 +449,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
         {ready && canEp(v) && <button disabled={!!busy} onClick={() => doIt('ep', () => exportVersion(ctx, design, v, 'ep'))}>{busy === 'ep' ? '…' : '⬇️ EP'}</button>}
         {v.audio && v.audio.state === 'kept' && !audio && <button disabled={!!busy} onClick={play}>{busy === 'audio' ? '…' : '▶ Voice note'}</button>}
         {canEdit && editRemarks === null && <button onClick={() => setEditRemarks(v.remarks || '')}>✏️ Remarks</button>}
-        {ready && canEp(v) && design.kind !== 'test' && ctx.can('sal_design', 'add') && <button class="on" onClick={() => onSend(v)}>📤 Send to looms</button>}
+        {ready && canSend(v) && design.kind !== 'test' && ctx.can('sal_design', 'add') && <button class="on" onClick={() => onSend(v)}>📤 Send to looms</button>}
         {ready && v.kind === 'bmp' && jacqOf(v) === 960 && !isNew(v) && canAdd && <button onClick={() => setConvert(true)}>🔀 New hook layout</button>}
       </div>
       {convert && <ConvertSheet ctx={ctx} design={design} v={v} onClose={() => setConvert(false)} />}

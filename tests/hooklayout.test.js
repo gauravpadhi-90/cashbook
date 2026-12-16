@@ -62,3 +62,10 @@ test('a file already changed, or not an old 960 file, is refused', () => {
   on(bad.rows, 1, 2); // hooks 1-4 no longer the same
   assert.equal(checkOld960(bad).ok, false);
 });
+
+test('a 960 BMP is written black and white, as the 960 loom reads it', () => {
+  const b = writeBmp(toNew960(oldFile(8)));
+  assert.deepEqual([...b.slice(54, 62)], [0, 0, 0, 0, 255, 255, 255, 0]);
+  assert.equal(new DataView(b.buffer).getInt32(18, true), 960);
+  assert.equal(new DataView(b.buffer).getUint16(28, true), 1); // 1 bit a pixel
+});

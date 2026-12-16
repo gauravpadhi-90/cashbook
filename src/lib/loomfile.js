@@ -138,9 +138,12 @@ export function readBmp(input) {
 }
 
 // A 1-bit monochrome BMP in pick order: palette 0 = woven (red), 1 = white, as the BMP Shifter writes.
+// A 960 file is written black and white at 4323 pixels a metre, as the owner's files that the 960
+// loom reads from the pendrive (Dec 16, 2026).
 export function writeBmp(design) {
   const h = design.picks;
   const w = design.width || HOOKS;
+  const mono = w === 960;
   const PER_PICK = w / 8;
   const stride = Math.floor((w + 31) / 32) * 4;
   const off = 14 + 40 + 8;
@@ -158,11 +161,11 @@ export function writeBmp(design) {
   dv.setUint16(28, 1, true);
   dv.setUint32(30, 0, true);
   dv.setUint32(34, stride * h, true);
-  dv.setInt32(38, 3780, true);
-  dv.setInt32(42, 3780, true);
+  dv.setInt32(38, mono ? 4323 : 3780, true);
+  dv.setInt32(42, mono ? 4323 : 3780, true);
   dv.setUint32(46, 2, true);
-  dv.setUint32(50, 0, true);
-  out.set([0, 0, 255, 0, 255, 255, 255, 0], off - 8);
+  dv.setUint32(50, mono ? 2 : 0, true);
+  out.set(mono ? [0, 0, 0, 0, 255, 255, 255, 0] : [0, 0, 255, 0, 255, 255, 255, 0], off - 8);
   for (let i = 0; i < h; i++) out.set(design.rows.subarray(i * PER_PICK, (i + 1) * PER_PICK), off + i * stride);
   return out;
 }

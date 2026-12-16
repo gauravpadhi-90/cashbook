@@ -8,7 +8,7 @@ import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
 import { todayIST } from '../lib/dates.js';
 import { shareOrDownload } from '../lib/share.js';
-import { readDesign, writeEp, writeBmp, loomName, FEEDER_COLOURS, LoomFileError } from '../lib/loomfile.js';
+import { readDesign, writeEp, writeBmp, loomName, jacquardOf, FEEDER_COLOURS, LoomFileError } from '../lib/loomfile.js';
 import { pendriveName, feedersList } from '../lib/designs.js';
 
 // The job card's home page: the looms and beam reports of this worker, his repairs and saree
@@ -830,6 +830,11 @@ async function loomFile(drive, card, versionId, no, to) {
   const r = await files.jobcard(drive, { card, action: 'designGet', versionId, what: 'file' });
   const bytes = bytesOf(r.data);
   const base = loomName(no);
+  // A 960 loom reads a black and white BMP from the pendrive: every button gives that.
+  if (r.kind === 'bmp') {
+    const d = readDesign(bytes, r.name);
+    if (jacquardOf(d) === 960) return { name: base + '.bmp', bytes: writeBmp(d), mime: 'image/bmp' };
+  }
   if (to === 'bmp') {
     if (r.kind === 'bmp') return { name: base + '.bmp', bytes, mime: 'image/bmp' };
     const d = readDesign(bytes, r.name);
