@@ -27,7 +27,8 @@ test('the new layout has 12 machine hooks a side and 936 design hooks', () => {
   const kinds = NEW_960_KIND.slice(1);
   assert.equal(kinds.filter((k) => k === 'design').length, 936);
   assert.equal(kinds.filter((k) => k === 'frame').length, 16);
-  assert.deepEqual([1, 2, 3, 11, 12, 865, 866, 867, 875, 876].map((h) => NEW_960_KIND[h]), ['overpick', 'empty', 'empty', 'signal', 'frame', 'overpick', 'empty', 'empty', 'signal', 'frame']);
+  assert.deepEqual([1, 2, 3, 11, 12, 876, 948, 949, 950, 951, 959, 960].map((h) => NEW_960_KIND[h]), ['overpick', 'empty', 'empty', 'signal', 'frame', 'frame', 'frame', 'overpick', 'empty', 'empty', 'signal', 'frame']);
+  assert.deepEqual([865, 866, 867, 875, 952, 958].map((h) => NEW_960_KIND[h]), ['design', 'design', 'design', 'design', 'design', 'design']);
   assert.equal(newLayoutColours().filter(Boolean).length, 24);
 });
 
@@ -38,15 +39,15 @@ test('an old file is changed: hooks move, picks stay', () => {
   assert.equal(n.picks, d.picks);
   for (let p = 0; p < 10; p++) {
     assert.equal(woven(n, p, 1), woven(d, p, 11)); // over-pick
-    assert.equal(woven(n, p, 865), woven(d, p, 11));
+    assert.equal(woven(n, p, 949), woven(d, p, 11));
     assert.equal(woven(n, p, 12), woven(d, p, 1)); // frame 1
     assert.equal(woven(n, p, 24), woven(d, p, 6)); // frame 6
     assert.equal(woven(n, p, 876), woven(d, p, 949)); // right frame 1
     assert.equal(woven(n, p, 2), false);
   }
-  assert.ok(woven(n, 100, 11) && woven(n, 104, 875) && !woven(n, 105, 11)); // signal
-  // The first design hook is old 13 at new 4; the last is old 948 at new 959 (960 is frame).
-  assert.ok(woven(n, 13, 4) && woven(n, 948 % 400, 959) && NEW_960_KIND[960] === 'frame');
+  assert.ok(woven(n, 100, 11) && woven(n, 104, 959) && !woven(n, 105, 11)); // signal
+  // The first design hook is old 13 at new 4; the last is old 948 at new 958 (959 signal, 960 frame).
+  assert.ok(woven(n, 13, 4) && woven(n, 948 % 400, 958) && NEW_960_KIND[960] === 'frame');
   // Saved and read back as a BMP, it is the same.
   assert.deepEqual(readBmp(writeBmp(n)).rows, n.rows);
   assert.ok(looksNew960(n));

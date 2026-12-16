@@ -356,9 +356,9 @@ function ConvertSheet({ ctx, design, v, onClose }) {
         <>
           <div class="card">
             <div class="pl"><span>Picks</span><b>{st.out.picks}</b></div>
-            <div class="pl"><span>Over-pick</span><b>hooks 1 and 865</b></div>
-            <div class="pl"><span>Signal</span><b>hooks 11 and 875</b></div>
-            <div class="pl"><span>Empty</span><b>2, 3, 866, 867</b></div>
+            <div class="pl"><span>Over-pick</span><b>hooks 1 and 949</b></div>
+            <div class="pl"><span>Signal</span><b>hooks 11 and 959</b></div>
+            <div class="pl"><span>Empty</span><b>2, 3, 950, 951</b></div>
           </div>
           <Preview design={st.out} layout={NEW_LAYOUT} />
           <label class="f" style="margin-top:12px">Remarks

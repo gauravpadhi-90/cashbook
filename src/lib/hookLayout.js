@@ -1,11 +1,12 @@
 // The new hook layout for 960 jacquards (Dec 16, 2026, from the owner's diary pages, tested on the
-// loom with ch1 and ch2). Each side of the machine has 12 machine hooks; the right side is the left
-// side + 864. Per side:
+// loom with ch1 and ch2). Each side of the machine has 12 machine hooks. Left side:
 //   1      over-pick (old hook 11, 2 picks on, 2 off)
 //   2, 3   empty (kept for a later machine upgrade)
 //   11     5-pick signal (old hook 959)
 //   12, 60, 36, 84   frame (old hooks 1, 2, 3, 4)
 //   24, 72, 48, 96   frame (old hooks 6, 7, 8, 9)
+// Right side (owner, Dec 16, 4 PM): frame at left + 864 (876, 924, 900, 948 from old 949-952; 888,
+// 936, 912, 960 from old 954-957); over-pick 949, empty 950 and 951, signal 959.
 // The 936 design hooks of the old file (old 13 to 948) fill every other hook, in the same order.
 // Old hooks 5, 10, 12 and 960 are not used. The right side's frame comes from the old right side
 // (old hook + 948). The picks are not changed: only hooks move.
@@ -17,31 +18,28 @@ const PER = W / 8;
 const RIGHT = 864;
 // new position -> old hook, left side (the right side takes old + 948 for the frame).
 const FRAME = { 12: 1, 60: 2, 36: 3, 84: 4, 24: 6, 72: 7, 48: 8, 96: 9 };
-const OVERPICK = 1; // from old hook 11 on both sides
-const SIGNAL = 11; // from old hook 959 on both sides
-const EMPTY = [2, 3];
+// [left, right] hooks; the over-pick comes from old hook 11 and the signal from old 959 on both sides.
+const OVERPICK = [1, 949];
+const SIGNAL = [11, 959];
+const EMPTY = [2, 3, 950, 951];
 
 // What each hook of the new layout is, 1-based: 'overpick' | 'signal' | 'frame' | 'empty' | 'design'.
 export const NEW_960_KIND = (() => {
   const k = new Array(W + 1).fill('design');
   k[0] = '';
-  for (const side of [0, RIGHT]) {
-    k[OVERPICK + side] = 'overpick';
-    k[SIGNAL + side] = 'signal';
-    for (const p of Object.keys(FRAME)) k[Number(p) + side] = 'frame';
-    for (const e of EMPTY) k[e + side] = 'empty';
-  }
+  for (const side of [0, RIGHT]) for (const p of Object.keys(FRAME)) k[Number(p) + side] = 'frame';
+  for (const h of OVERPICK) k[h] = 'overpick';
+  for (const h of SIGNAL) k[h] = 'signal';
+  for (const h of EMPTY) k[h] = 'empty';
   return k;
 })();
 
 // new hook -> old hook (0 = empty), 1-based.
 const SOURCE = (() => {
   const src = new Array(W + 1).fill(0);
-  for (const side of [0, RIGHT]) {
-    src[OVERPICK + side] = 11;
-    src[SIGNAL + side] = 959;
-    for (const [p, old] of Object.entries(FRAME)) src[Number(p) + side] = side ? old + 948 : old;
-  }
+  for (const side of [0, RIGHT]) for (const [p, old] of Object.entries(FRAME)) src[Number(p) + side] = side ? old + 948 : old;
+  for (const h of OVERPICK) src[h] = 11;
+  for (const h of SIGNAL) src[h] = 959;
   let old = 13;
   for (let h = 1; h <= W; h++) if (NEW_960_KIND[h] === 'design') src[h] = old++;
   if (old !== 949) throw new Error('hook layout: ' + (old - 13) + ' design hooks');
@@ -111,13 +109,13 @@ export function newLayoutColours() {
 }
 export const NEW_LAYOUT = 'new960';
 
-// Whether a 960 BMP already has the new layout: hooks 2, 3, 866 and 867 empty, and the over-pick
-// (1, 865) and the signal (11, 875) used. Used to mark an uploaded file; the person can change it.
+// Whether a 960 BMP already has the new layout: hooks 2, 3, 950 and 951 empty, and the over-pick
+// (1, 949) and the signal (11, 959) used. Used to mark an uploaded file; the person can change it.
 export function looksNew960(design) {
   if (!design || design.raw || design.width !== W) return false;
   const { rows, picks } = design;
   const n = (h) => count(column(rows, picks, h));
-  if ([2, 3, 2 + RIGHT, 3 + RIGHT].some((h) => n(h))) return false;
-  const sig = n(SIGNAL);
-  return n(OVERPICK) > 0 && sig > 0 && sig <= picks * 0.02;
+  if (EMPTY.some((h) => n(h))) return false;
+  const sig = n(SIGNAL[0]);
+  return n(OVERPICK[0]) > 0 && sig > 0 && sig <= picks * 0.02;
 }
