@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 15;
+var VERSION = 16;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -192,7 +192,19 @@ function photoOwner(doc, kind, path, id, token) {
 
 function ping(req) {
   readDoc('settings/drive', req.token); // any real app login may read it
-  return { email: Session.getEffectiveUser().getEmail(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit(), canUpdate: true };
+  // Check it works also makes sure the 15-minute repairs timer is there, and says when it last ran.
+  var timer = { made: false, lastRun: 0, biramError: '' };
+  try {
+    var had = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === RING_FN; });
+    ensureRingTimer();
+    timer.made = !had;
+    var props = PropertiesService.getScriptProperties();
+    timer.lastRun = Number(props.getProperty('ringTick')) || 0;
+    timer.biramError = props.getProperty('biramError') || '';
+  } catch (e) {
+    timer.error = String((e && e.message) || e).slice(0, 200);
+  }
+  return { email: Session.getEffectiveUser().getEmail(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit(), canUpdate: true, timer: timer };
 }
 
 function filePut(req) {
@@ -1038,6 +1050,7 @@ function writeBoard(b, ps) {
   ownWrite(boardPath(), {
     board: true,
     at: Date.now(),
+    ver: VERSION,
     types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
     open: b.open,
     faults: [],
@@ -1644,13 +1657,17 @@ function ringDue() {
     return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
   });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('ringTick', String(now));
   var biramChanged = false;
   if (!(b.biramAt > now - HOUR)) {
     try {
       rebuildBiram(b, now);
       biramChanged = true;
+      props.deleteProperty('biramError');
     } catch (e) {
-      // try again next time
+      // try again next time; Check it works shows what went wrong
+      props.setProperty('biramError', String((e && e.message) || e).slice(0, 200));
     }
   }
   if (!due.length && !calls.length && !late.length) {

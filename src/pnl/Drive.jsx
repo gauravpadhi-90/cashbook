@@ -103,6 +103,7 @@ export function DriveSheet({ ctx, onClose }) {
             ✓ Working. It keeps files in <b>{check.email}</b>'s Drive: {sizeText(check.used)} of {sizeText(check.limit)} used (shared with that Gmail's mail and Photos).
           </p>
         )}
+        {check && !check.error && check.timer && <TimerLine timer={check.timer} />}
         {old && check.canUpdate && (
           <div class="warn" style="margin:10px 0 0">
             A newer script is ready.
@@ -154,5 +155,18 @@ export function DriveSheet({ ctx, onClose }) {
         <p class="small muted" style="margin-bottom:0">Later updates: tap <b>Update script</b> when it shows here. Only when an update needs a new Google permission, the app says so: then paste the script and settings again and deploy a new version (Deploy › Manage deployments › ✏️ › Version: New version › Deploy). The link stays the same.</p>
       </div>
     </Sheet>
+  );
+}
+
+// The script's 15-minute timer rings repairs and keeps the machine board up to date.
+function TimerLine({ timer }) {
+  if (timer.error) return <div class="warn" style="margin:10px 0 0">The repairs timer could not be checked: {timer.error}</div>;
+  const mins = timer.lastRun ? Math.round((Date.now() - timer.lastRun) / 60000) : -1;
+  if (timer.made || mins < 0) return <div class="warn" style="margin:10px 0 0">The repairs timer was off. It is on now: tap Check it works again in 20 minutes.</div>;
+  if (mins > 30) return <div class="warn" style="margin:10px 0 0">The repairs timer last ran {mins} minutes ago. It should run every 15 minutes.</div>;
+  return (
+    <p class="small" style="margin:6px 0 0">
+      ✓ Repairs timer ran {mins < 1 ? 'just now' : mins + ' min ago'}.{timer.biramError ? ' Purple board problem: ' + timer.biramError : ''}
+    </p>
   );
 }
