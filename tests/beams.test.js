@@ -342,3 +342,12 @@ test('purple comes from the app right away: office beran, worker beran, and pess
   assert.equal(purpleOn(p, now, { m9: { at: now - 1000 } }, 'm9'), null);
   assert.ok(purpleOn(p, now, {}, 'm2'));
 });
+
+test('a pessing saved in the office after a worker sent Beam beran clears the purple', async () => {
+  const { purpleNow } = await import('../src/lib/machineBoard.js');
+  const now = Date.parse('2026-12-16T05:00:00Z');
+  const rep = { machineId: 'm8', kind: 'finish', at: Date.parse('2026-12-11T09:31:00Z'), worker: 'Mitu', state: 'new' };
+  assert.ok(purpleNow([{ machineId: 'm8', slot: 1, date: '2026-12-01', at: 1 }], [rep], now).m8);
+  assert.equal(purpleNow([{ machineId: 'm8', slot: 1, date: '2026-12-12', at: 1 }], [rep], now).m8, undefined);
+  assert.equal(purpleNow([{ machineId: 'm8', slot: 1, date: '2026-12-11', at: Date.parse('2026-12-11T12:00:00Z') }], [rep], now).m8, undefined);
+});

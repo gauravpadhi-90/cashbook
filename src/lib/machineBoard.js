@@ -91,6 +91,7 @@ export function waitingPasrami(machines, beams) {
     .sort();
 }
 
+const istDay = (t) => new Date(t + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 const ms = (v) => (typeof v === 'number' ? v : v && typeof v.toMillis === 'function' ? v.toMillis() : v && v.seconds ? v.seconds * 1000 : 0);
 
 // Which looms show purple (Beam beran) now, worked out by the Salary app from the beams and the
@@ -105,10 +106,13 @@ export function purpleNow(beams, reports, now) {
     if (!r.machineId || !(at > since) || r.state === 'no') continue;
     if (!latest[r.machineId] || at > latest[r.machineId].at) latest[r.machineId] = { ...r, at };
   }
+  // A Beam pessing (or pasrami) saved in the office after a worker's Beam beran clears it too.
   const out = {};
   for (const mid in latest) {
     const r = latest[mid];
-    if (r.kind !== 'pass') out[mid] = { at: r.at, worker: String(r.worker || ''), slots: r.slots || [] };
+    if (r.kind === 'pass') continue;
+    const saved = (beams || []).some((x) => x.machineId === mid && (ms(x.at) > r.at || (x.date && x.date > istDay(r.at))));
+    if (!saved) out[mid] = { at: r.at, worker: String(r.worker || ''), slots: r.slots || [] };
   }
   const cur = {};
   for (const x of beams || []) {
