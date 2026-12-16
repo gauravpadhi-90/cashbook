@@ -807,6 +807,20 @@ test('the hourly check finds Beam beran sent before the script knew', () => {
   assert.deepEqual(Object.keys(w.docs[BOARD].biram), ['m3']);
 });
 
+test('a beam marked beran in the office is purple too, until its Beam pessing', () => {
+  const { w } = factory();
+  const now = Date.now();
+  // m2: beran marked in the Beams tab, no pessing after it. m6: a newer beam joined since. m7: the worker sent Beam pessing.
+  w.docs['salary/jacquard/beams/b1'] = { machineId: 'm2', slot: 1, date: '2026-12-01', at: 1, finished: { date: '2026-12-15', by: 'Anand', at: now - 3600000 } };
+  w.docs['salary/jacquard/beams/b2'] = { machineId: 'm6', slot: 1, date: '2026-12-01', at: 1, finished: { date: '2026-12-10', by: 'Anand', at: now - 9000000 } };
+  w.docs['salary/jacquard/beams/b3'] = { machineId: 'm6', slot: 1, date: '2026-12-11', at: 2 };
+  w.docs['salary/jacquard/beams/b4'] = { machineId: 'm7', slot: 2, date: '2026-12-01', at: 1, finished: { date: '2026-12-15', by: 'Anand', at: now - 7200000 } };
+  w.docs['salary/jacquard/beamReports/p7aaaaaaaaaa'] = { kind: 'pass', machineId: 'm7', machineName: 'M7', slots: [], worker: 'Mitu', state: 'new', at: now - 3600000 };
+  w.ctx.ringDue();
+  assert.deepEqual(Object.keys(w.docs[BOARD].biram), ['m2']);
+  assert.equal(w.docs[BOARD].biram.m2.worker, 'Anand');
+});
+
 test('a Shift end report is the next worker\'s shift start on that loom', () => {
   const { w } = factory();
   assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'ok', m4: 'bad' } }).saved);

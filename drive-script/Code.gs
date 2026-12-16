@@ -374,6 +374,23 @@ function rebuildBiram(b, now) {
     var r = latest[mid];
     if (r.kind !== 'pass') out[mid] = { report: r.id, at: r.at, worker: cleanName(r.worker || ''), slots: r.slots || [] };
   }
+  // A beam marked beran in the office (Beams tab), with no Beam pessing saved after it, is purple
+  // too, unless a worker has since sent Beam pessing for that loom.
+  var cur = {};
+  listDocs('salary/jacquard/beams').forEach(function (x) {
+    if (!x.machineId) return;
+    var k = x.machineId + ':' + x.slot;
+    var c = cur[k];
+    if (!c || x.date > c.date || (x.date === c.date && (x.at || 0) > (c.at || 0))) cur[k] = x;
+  });
+  for (var key in cur) {
+    var bm = cur[key];
+    if (!bm.finished || !bm.finished.date || out[bm.machineId]) continue;
+    var finAt = bm.finished.at || Date.parse(bm.finished.date + 'T00:00:00+05:30') || 0;
+    var lr = latest[bm.machineId];
+    if (lr && lr.kind === 'pass' && lr.at > finAt) continue;
+    out[bm.machineId] = { report: '', at: finAt, worker: cleanName(bm.finished.sentBy || bm.finished.by || ''), slots: [bm.slot] };
+  }
   b.biram = out;
   b.biramAt = now;
 }
