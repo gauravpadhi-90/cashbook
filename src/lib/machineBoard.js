@@ -9,10 +9,10 @@ export function openOn(open, machineId) {
 
 // 'stopped' | 'biram' | 'waiting' | 'running'; repaired = fixed, the worker still to check it.
 // biram: Beam beran sent and its Beam pessing not yet (purple). biram map: { machineId: { at, worker } }.
-export function machineStatus(open, machineId, biram, grey) {
+export function machineStatus(open, machineId, biram, grey, app) {
   const list = openOn(open, machineId);
   const notFixed = list.filter((b) => b.state === 'open');
-  const beam = (biram && biram[machineId]) || null;
+  const beam = app && app.biram ? purpleOn(app.biram, app.biramAt, biram, machineId) : (biram && biram[machineId]) || null;
   const state = notFixed.some((b) => b.urgent) ? 'stopped' : beam ? 'biram' : notFixed.length ? 'waiting' : grey && grey.includes(machineId) ? 'grey' : 'running';
   return { state, list, repaired: list.some((b) => b.state === 'repaired'), beam };
 }
@@ -89,4 +89,51 @@ export function waitingPasrami(machines, beams) {
     })
     .map((m) => m.id)
     .sort();
+}
+
+const ms = (v) => (typeof v === 'number' ? v : v && typeof v.toMillis === 'function' ? v.toMillis() : v && v.seconds ? v.seconds * 1000 : 0);
+
+// Which looms show purple (Beam beran) now, worked out by the Salary app from the beams and the
+// job card reports, the same way the Google script does: a loom whose newest report of the last
+// 7 days is Beam beran, or whose current beam is marked beran in the office with no Beam pessing
+// sent after it. Beam pessing clears it. { machineId: { at, worker, slots } }
+export function purpleNow(beams, reports, now) {
+  const since = now - 7 * 24 * 3600 * 1000;
+  const latest = {};
+  for (const r of reports || []) {
+    const at = ms(r.at);
+    if (!r.machineId || !(at > since) || r.state === 'no') continue;
+    if (!latest[r.machineId] || at > latest[r.machineId].at) latest[r.machineId] = { ...r, at };
+  }
+  const out = {};
+  for (const mid in latest) {
+    const r = latest[mid];
+    if (r.kind !== 'pass') out[mid] = { at: r.at, worker: String(r.worker || ''), slots: r.slots || [] };
+  }
+  const cur = {};
+  for (const x of beams || []) {
+    if (!x.machineId) continue;
+    const k = x.machineId + ':' + x.slot;
+    const c = cur[k];
+    if (!c || x.date > c.date || (x.date === c.date && ms(x.at) > ms(c.at))) cur[k] = x;
+  }
+  for (const k in cur) {
+    const b = cur[k];
+    if (!b.finished || !b.finished.date || out[b.machineId]) continue;
+    const finAt = ms(b.finished.at) || Date.parse(b.finished.date + 'T00:00:00+05:30') || 0;
+    const lr = latest[b.machineId];
+    if (lr && lr.kind === 'pass' && lr.at > finAt) continue;
+    out[b.machineId] = { at: finAt, worker: String(b.finished.sentBy || b.finished.by || ''), slots: [b.slot] };
+  }
+  return out;
+}
+
+// The board's purple: the app's own list (kept up to date each time the Salary app is open) and,
+// for a Beam beran a worker sent after that list was made, the Google script's.
+export function purpleOn(appList, appAt, scriptList, machineId) {
+  const a = appList && appList[machineId];
+  if (a) return a;
+  const s = scriptList && scriptList[machineId];
+  if (s && !(appAt > (s.at || 0))) return s;
+  return null;
 }

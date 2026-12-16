@@ -319,3 +319,26 @@ test('new looms 9 to 20 stay grey until their first Beam pasrami', async () => {
   assert.equal(machineStatus([], 'c', {}, grey).state, 'running');
   assert.equal(machineStatus([{ machineId: 'b', state: 'open', urgent: true }], 'b', {}, grey).state, 'stopped');
 });
+
+test('purple comes from the app right away: office beran, worker beran, and pessing clears it', async () => {
+  const { purpleNow, purpleOn } = await import('../src/lib/machineBoard.js');
+  const now = Date.parse('2026-12-16T05:00:00Z');
+  const beams = [
+    { machineId: 'm2', slot: 1, date: '2026-12-01', at: 1, finished: { date: '2026-12-15', at: now - 3600e3, by: 'Office' } },
+    { machineId: 'm3', slot: 1, date: '2026-12-01', at: 1, finished: { date: '2026-12-14' } },
+    { machineId: 'm3', slot: 1, date: '2026-12-15', at: 2 },
+  ];
+  const reports = [
+    { machineId: 'm5', kind: 'finish', at: now - 600e3, worker: 'Mitu', slots: [1], state: 'new' },
+    { machineId: 'm6', kind: 'finish', at: now - 900e3, state: 'new' },
+    { machineId: 'm6', kind: 'pass', at: now - 300e3, state: 'new' },
+    { machineId: 'm7', kind: 'finish', at: now - 300e3, state: 'no' },
+  ];
+  const p = purpleNow(beams, reports, now);
+  assert.deepEqual(Object.keys(p).sort(), ['m2', 'm5']);
+  assert.equal(p.m5.worker, 'Mitu');
+  // A worker's beran sent after the app's list still shows from the script; an older one does not.
+  assert.ok(purpleOn(p, now, { m9: { at: now + 1000 } }, 'm9'));
+  assert.equal(purpleOn(p, now, { m9: { at: now - 1000 } }, 'm9'), null);
+  assert.ok(purpleOn(p, now, {}, 'm2'));
+});

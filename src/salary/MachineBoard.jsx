@@ -33,7 +33,7 @@ function useMachineList() {
   }, []);
   useEffect(() => (id ? backend.watchDoc(S('cards', id), setSt) : undefined), [id]);
   const d = st.data || {};
-  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [], grey: d.grey || [] };
+  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [], grey: d.grey || [], app: d.biram ? { biram: d.biram, biramAt: d.biramAt || 0 } : null };
 }
 
 // Ticks every minute, so "pending" times stay right.
@@ -61,7 +61,7 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
   const count = { running: 0, waiting: 0, stopped: 0, biram: 0, grey: 0 };
   const st = {};
   for (const r of rows) for (const m of r.machines) {
-    st[m.id] = machineStatus(board.open, m.id, board.biram, list.grey);
+    st[m.id] = machineStatus(board.open, m.id, board.biram, list.grey, list.app);
     count[st[m.id].state]++;
   }
   const picked = pick && st[pick.id];

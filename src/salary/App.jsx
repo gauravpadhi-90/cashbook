@@ -5,7 +5,7 @@ import { Login } from '../app/Login.jsx';
 import { prettyDay } from '../lib/dates.js';
 import { officeGroups, machinesListId, viewerDocs } from '../lib/salary.js';
 import { publicMachines, openReports } from '../lib/beams.js';
-import { waitingPasrami } from '../lib/machineBoard.js';
+import { waitingPasrami, purpleNow } from '../lib/machineBoard.js';
 import { boardGroups, boardMachines, noRepairKinds } from '../lib/machineBoard.js';
 import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
 import { SheetView } from './Sheet.jsx';
@@ -226,13 +226,24 @@ function Main({ user, production }) {
     board.noRepair = repairs.error ? (pubList.data || {}).noRepair || [] : noRepairKinds(repairs.data);
     // New looms stay grey until their first Beam pasrami (worked out only where the beams can be read).
     board.grey = beams.ready && !beams.error && (seesBeams || seesPay) ? waitingPasrami(machines.items, beams.items) : have.grey || [];
+    // Purple (Beam beran) right away, from the beams and the job card reports this login reads live.
+    const readsBeams = seesBeams && beams.ready && !beams.error && beamReports.ready && !beamReports.error;
+    const purple = readsBeams ? purpleNow(beams.items, beamReports.items, Date.now()) : null;
+    const samePurple = (p) => JSON.stringify(Object.keys(p || {}).sort().map((k) => [k, p[k].at, p[k].slots]));
+    if (purple && (!have.biram || samePurple(have.biram) !== samePurple(purple))) {
+      board.biram = purple;
+      board.biramAt = Date.now();
+    } else if (have.biram) {
+      board.biram = have.biram;
+      board.biramAt = have.biramAt || 0;
+    }
     // Firebase may hand the list back with its fields in another order, so compare the values only.
     const same = (list) => JSON.stringify((list || []).map((m) => [m.id, m.name, m.slots || null, m.beams]));
     const sameBoard = (b) => JSON.stringify([(b.groups || []).map((g) => [g.name, g.ids]), (b.all || []).map((m) => [m.id, m.name]), b.noRepair || [], b.grey || []]);
-    if (same(have.machines) !== same(want) || (have.drive || '') !== driveUrl || sameBoard(have) !== sameBoard(board)) {
+    if (same(have.machines) !== same(want) || (have.drive || '') !== driveUrl || sameBoard(have) !== sameBoard(board) || board.biramAt !== have.biramAt) {
       beamStore.syncMachinesList(listId, want, driveUrl, board).catch(() => {});
     }
-  }, [mayList, listId, pubList, machines, drive, config, repairs, beams]);
+  }, [mayList, listId, pubList, machines, drive, config, repairs, beams, beamReports]);
 
   // A phone that turned notifications on keeps its address up to date with the Drive script.
   useEffect(() => {

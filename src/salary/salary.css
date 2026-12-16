@@ -482,3 +482,10 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 @media (max-width: 420px) { .dside { grid-template-columns: 1fr; } }
 .pendrow .xbtn { border: 0; background: transparent; color: var(--bad); font-weight: 800; font-size: 16px; padding: 2px 6px; }
 .alertbox.warn { border-color: #e0a100; background: #fffaf0; }
+
+/* Beam card photo inside a form: fits a third of the screen, the boxes stay below it. */
+.cardpic { display: block; width: 100%; padding: 4px; margin: 0 0 8px; background: var(--soft); border: 1px solid var(--line); border-radius: 12px; text-align: center; cursor: zoom-in; }
+.cardpic img { display: block; width: 100%; height: 32vh; object-fit: contain; border-radius: 8px; }
+.cardpic.big { cursor: zoom-out; }
+.cardpic.big img { height: 72vh; }
+.cardpic.wait { height: 32vh; display: flex; align-items: center; justify-content: center; font-size: 28px; }

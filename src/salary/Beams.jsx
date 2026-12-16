@@ -289,10 +289,10 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
   return (
     <Sheet title={report ? '🛞 Beam pessing · ' + report.machineName : pasramiOk ? 'New pessing or pasrami' : 'New pessing'} onClose={sheetClose} inline={inline}>
       {report && (
-        <div class="card small" style="display:flex;gap:10px;align-items:center">
-          {reportPhoto ? <img class="rphoto" src={reportPhoto} alt="Beam cart" /> : <div class="rphoto" />}
-          <div class="grow">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that had no pessing, then type the beam no. and meters.{report.photo ? ' This photo is kept with the pessing.' : ''}</div>
-        </div>
+        <>
+          {reportPhoto ? <CardPic src={reportPhoto} alt="Beam cart" /> : report.photo ? <div class="cardpic wait">⏳</div> : null}
+          <p class="small" style="margin:6px 0 10px">Sent by <b>{report.worker}</b>. Check the photo, untick a beam that had no pessing, then type the beam no. and meters.</p>
+        </>
       )}
       {pasramiOk && (
         <>
@@ -708,6 +708,8 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
   function startEdit() {
     setForm({ beamNo: beam.beamNo || '', meters: String(beam.meters || ''), colour: beam.colour || '', date: beam.date, passerId: beam.passerId || '', how: isPasrami(beam) ? 'pasrami' : 'pessing', remark: beam.remark || '' });
     setEditing(true);
+    // The beam card stays in view while the beam no. and meters are typed.
+    if (photo.state === 'kept' && !view && !opening) openPhoto();
   }
   function saveEdit() {
     const pas = form.how === 'pasrami';
@@ -740,7 +742,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
 
   return (
     <Sheet title={beam.machineName + ' · ' + beamName(beam.slot)} onClose={onClose}>
-      <div class="card">
+      {!editing && <div class="card">
         <div class="pl"><span>Beam quality</span><b>{beam.qualityName} · {fmtInt(beam.ends)} ends</b></div>
         <div class="small muted" style="margin:2px 0 8px">{patternText(beam.pattern)}</div>
         {beam.beamNo && <div class="pl"><span>Beam no.</span><b>{beam.beamNo}</b></div>}
@@ -752,11 +754,12 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
         <div class="pl"><span>{st.state === 'finished' ? 'Beran' : 'Woven since'}</span><b>{st.state === 'finished' ? shortDate(st.on) + ' · ' + fmtInt(st.meters) + ' m woven' : fmtInt(st.meters) + ' m'}</b></div>
         {beam.finished && beam.finished.sentBy && <div class="small muted">Reported by {beam.finished.sentBy}, checked by {beam.finished.by}</div>}
         <div class="small muted" style="margin-top:6px">Saved by {beam.by}{beam.at ? ' · ' + shortDate(dateOfMs(beam.at)) + ', ' + timeIST(beam.at) : ''}</div>
-      </div>
+      </div>}
 
       <div class="card">
         <h3 class="h3">Beam card photo</h3>
-        {photo.state === 'kept' && !isWaiting && <button class="btn alt" disabled={opening} onClick={openPhoto}>{opening ? 'Opening…' : '📷 Open the photo'}</button>}
+        {view && <CardPic src={view} alt="Beam card" />}
+        {photo.state === 'kept' && !isWaiting && !view && <button class="btn alt" disabled={opening} onClick={openPhoto}>{opening ? 'Opening…' : '📷 Open the photo'}</button>}
         {isWaiting && <p class="small">⏳ The photo is waiting on this phone and goes to Google Drive when it can.</p>}
         {!isWaiting && photo.state === 'sending' && <p class="small muted">The photo is on its way from another phone.</p>}
         {!isWaiting && !photo.state && <p class="small muted">No photo yet.</p>}
@@ -810,8 +813,19 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
       {ctx.can('sal_beam', 'delete') && (
         <button class="btn alt danger" style="margin-top:12px" onClick={remove}>{armed === 'del' ? 'Tap again to delete this ' + (isPasrami(beam) ? 'pasrami' : 'pessing') : 'Delete this ' + (isPasrami(beam) ? 'pasrami' : 'pessing')}</button>
       )}
-      {view && <PhotoViewer src={view} onClose={() => setView('')} />}
     </Sheet>
+  );
+}
+
+// A beam card photo inside the form: the whole card fits in a third of the screen, so the boxes
+// to type in stay right under it. Tap to see it bigger, tap again for small.
+function CardPic({ src, alt }) {
+  const [big, setBig] = useState(false);
+  return (
+    <button class={'cardpic' + (big ? ' big' : '')} onClick={() => setBig(!big)} aria-label={big ? 'Make the photo smaller' : 'Make the photo bigger'}>
+      <img src={src} alt={alt} />
+      <span class="small muted">{big ? '🔍 Tap to make it smaller' : '🔍 Tap to zoom'}</span>
+    </button>
   );
 }
 

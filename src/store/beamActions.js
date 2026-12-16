@@ -224,9 +224,14 @@ export function makeBeamStore(backend) {
     },
 
     // The machine list the job cards read for Beam finished, and where to send its notification.
-    // board: { groups, all } for the machine status board (names and machine ids only).
+    // board: { groups, all, noRepair, grey, biram, biramAt } for the machine status board (names,
+    // machine ids, repair kinds with nobody picked, new looms waiting for pasrami, Beam beran looms).
     syncMachinesList(listId, machines, drive, board) {
-      const extra = board ? { groups: board.groups || [], all: board.all || [] } : {};
+      const extra = board ? { groups: board.groups || [], all: board.all || [], noRepair: board.noRepair || [], grey: board.grey || [] } : {};
+      if (board && board.biram) {
+        extra.biram = board.biram;
+        extra.biramAt = board.biramAt || 0;
+      }
       return backend.commit([{ path: S('cards', listId), mode: 'set', data: { machinesList: true, machines, drive: drive || '', ...extra } }]);
     },
   };
