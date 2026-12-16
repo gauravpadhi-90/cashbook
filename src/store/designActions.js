@@ -123,12 +123,22 @@ export function makeDesignStore(backend) {
           mode: 'create',
           data: { designId: design.id, designNo: design.no, versionId: version.id, n: version.n, machineId: m.id, machineName: m.name, state: 'sent', email, by, at: NOW },
         });
-        for (const old of waiting.filter((j) => j.machineId === m.id && j.state === 'sent')) {
+        for (const old of waiting.filter((j) => j.machineId === m.id && (j.state === 'sent' || j.state === 'checking'))) {
           writes.push({ path: S('designJobs', old.id), mode: 'update', data: { state: 'cancelled', cancelledBy: by, cancelledAt: NOW } });
         }
       }
       writes.push(log({ action: 'design-assign', no: design.no, n: version.n, looms: machines.map((m) => m.name).join(', '), by }));
       return { ids, done: backend.commit(writes) };
+    },
+
+    // The worker's photo checked in the office: ok approves it (the design is on the loom), else
+    // the worker loads it again.
+    checkJob(job, ok, email, by) {
+      const data = ok ? { state: 'loaded', approvedBy: by, approvedAt: NOW, checkEmail: email } : { state: 'sent', redoBy: by, redoAt: NOW, checkEmail: email };
+      return backend.commit([
+        { path: S('designJobs', job.id), mode: 'update', data },
+        log({ action: ok ? 'design-approve' : 'design-redo', no: job.designNo, loom: job.machineName, by }),
+      ]);
     },
 
     cancelJob(job, by) {

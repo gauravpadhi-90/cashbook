@@ -142,9 +142,12 @@ export function makeSalaryStore(backend) {
 
     // jacquard: 960 | 1056 | 1408 (0 = not set). An existing machine keeps its other fields.
     // newLayout: a 960 loom changed to the new hook layout (src/lib/hookLayout.js).
-    saveMachine({ id, name, active, designs, beams, jacquard, newLayout }, by, isNew) {
+    saveMachine({ id, name, active, designs, beams, jacquard, newLayout, pendriveAs }, by, isNew) {
       const mid = id || backend.newId();
-      const j = jacquard ? { jacquard, newLayout: jacquard === 960 && !!newLayout } : {};
+      const j = {
+        ...(jacquard ? { jacquard, newLayout: jacquard === 960 && !!newLayout } : {}),
+        ...(pendriveAs === 'ep' || pendriveAs === 'bmp' ? { pendriveAs } : {}),
+      };
       const write = isNew || !id
         ? { path: S('machines', mid), mode: 'set', data: { name, active: active !== false, designs: designs || [], beams: beams || [], ...j } }
         : { path: S('machines', mid), mode: 'update', data: { name, active: active !== false, ...j } };

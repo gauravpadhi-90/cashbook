@@ -76,6 +76,13 @@ export function makeFileStore(backend) {
       if (no) throw no;
       return call(url, { action: 'designAssign', token: await token(), ids });
     },
+    // The office just approved a loom's design photo (or asked to load it again): the phones hear.
+    async designChecked(url, id) {
+      if (trial) return { ok: true };
+      const no = guardSend();
+      if (no) throw no;
+      return call(url, { action: 'designChecked', token: await token(), id });
+    },
     // From the job card, without a login: the script checks the report itself.
     notify(url, report) {
       if (guardSend()) return Promise.resolve({ sent: 0 });
@@ -86,7 +93,7 @@ export function makeFileStore(backend) {
     jobcard(url, body) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
-      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet'];
+      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto'];
       if (!body || !reads.includes(body.action)) {
         const no = guardSend();
         if (no) return Promise.reject(no);

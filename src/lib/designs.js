@@ -11,8 +11,10 @@
 //   repeat, feeders ('1,3,5'), remarks, file: { state, id, size, email, at }, audio: { state, id,
 //   size, email, at, mime }, by, at }
 // - designJobs/{id}: a design sent to a loom: { designId, designNo, versionId, n, machineId,
-//   machineName, state: 'sent' | 'loaded' | 'cancelled', email, by, at, loadedAt,
-//   loadedBy, loadedById, photo: { id, size, mime }, cancelledBy, cancelledAt }
+//   machineName, state: 'sent' | 'checking' | 'loaded' | 'cancelled', email, by, at, loadedAt,
+//   loadedBy, loadedById, photo: { id, size, mime }, approvedBy, approvedAt, redoBy, redoAt,
+//   checkEmail, cancelledBy, cancelledAt }. checking: the worker sent the photo; the supervisor (or
+//   the office) approves it (loaded) or asks to load it again (sent).
 import { meterValue } from './salary.js';
 import { loomName } from './loomfile.js';
 
@@ -74,13 +76,22 @@ export function nextVersion(files, designId) {
 
 // What each loom has, from the jobs: { machineId: { current, pending } }. current: the job loaded
 // last; pending: a job sent and not yet loaded (the newest).
+// A job still on the worker's job card: sent (to load) or checking (photo sent, not approved yet).
+export const isWaiting = (j) => !!j && (j.state === 'sent' || j.state === 'checking');
+
+// The file a loom takes from the pendrive: EP or BMP, picked for each loom; a 960 loom takes BMP until then.
+export function pendriveAs(m) {
+  if (m && (m.pendriveAs === 'bmp' || m.pendriveAs === 'ep')) return m.pendriveAs;
+  return m && Number(m.jacquard) === 960 ? 'bmp' : 'ep';
+}
+
 export function loomDesigns(jobs) {
   const out = {};
   for (const j of jobs || []) {
     if (!j || !j.machineId) continue;
     const m = out[j.machineId] || (out[j.machineId] = { current: null, pending: null });
     if (j.state === 'loaded' && (!m.current || (j.loadedAt || 0) > (m.current.loadedAt || 0))) m.current = j;
-    if (j.state === 'sent' && (!m.pending || (j.at || 0) > (m.pending.at || 0))) m.pending = j;
+    if (isWaiting(j) && (!m.pending || (j.at || 0) > (m.pending.at || 0))) m.pending = j;
   }
   for (const id of Object.keys(out)) {
     const m = out[id];

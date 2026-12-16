@@ -315,6 +315,8 @@ function MachineForm({ ctx, machine, onClose }) {
   const [active, setActive] = useState(machine ? machine.active !== false : true);
   const [jacquard, setJacquard] = useState((machine && machine.jacquard) || 0);
   const [newLayout, setNewLayout] = useState(!!(machine && machine.newLayout));
+  const [as, setAs] = useState((machine && machine.pendriveAs) || '');
+  const asNow = as || (jacquard === 960 ? 'bmp' : 'ep');
   const [designId, setDesignId] = useState('');
   const [from, setFrom] = useState(today);
   const designs = sortByName(Object.values(info).filter((d) => d.active !== false));
@@ -322,7 +324,7 @@ function MachineForm({ ctx, machine, onClose }) {
 
   function saveMachine() {
     if (!mname.trim()) return toast('Enter the machine name or number.');
-    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, jacquard, newLayout, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
+    run(sal.saveMachine({ id: machine ? machine.id : undefined, name: mname.trim(), active, jacquard, newLayout, pendriveAs: asNow, designs: machine ? machine.designs || [] : [], beams: machine ? machine.beams || [] : [] }, name, !machine), toast, 'Saved.');
     onClose();
   }
   function setDesign() {
@@ -348,6 +350,11 @@ function MachineForm({ ctx, machine, onClose }) {
             <span class="small muted">(this loom takes files changed to the new layout)</span>
           </label>
         )}
+        <div class="f">File for the pendrive <span class="muted">(the worker's Download saves this one)</span></div>
+        <div class="chips" style="margin-bottom:12px">
+          <button class={asNow === 'ep' ? 'on' : ''} onClick={() => setAs('ep')}>EP</button>
+          <button class={asNow === 'bmp' ? 'on' : ''} onClick={() => setAs('bmp')}>BMP</button>
+        </div>
       </fieldset>
       {machine && (
         <label class="row" style="gap:10px;margin-bottom:12px">

@@ -572,6 +572,22 @@ test('design library: the Designs tick; files after their record; jobs only sent
   await assertSucceeds(setDoc(doc(add, J + 'J1'), job()));
   await assertFails(updateDoc(doc(add, J + 'J1'), { state: 'loaded' }));
   await assertSucceeds(updateDoc(doc(add, J + 'J1'), { state: 'cancelled', cancelledBy: 'x', cancelledAt: serverTimestamp() }));
+
+  // The worker's photo (checking): a login with Edit approves it or asks to load it again; Add only cancels.
+  const EDIT = 'edit@test.app';
+  await give(EDIT, { sal_design: ['see', 'add', 'edit'] });
+  const ed = as(EDIT);
+  await seed((db) => setDoc(doc(db, J + 'J2'), job({ state: 'checking', loadedBy: 'Ramesh' })));
+  await seed((db) => setDoc(doc(db, J + 'J3'), job({ state: 'checking', loadedBy: 'Ramesh' })));
+  await assertFails(updateDoc(doc(add, J + 'J2'), { state: 'loaded', approvedBy: 'x', approvedAt: serverTimestamp(), checkEmail: ADD }));
+  await assertFails(updateDoc(doc(ed, J + 'J2'), { state: 'loaded', approvedBy: 'x', approvedAt: serverTimestamp(), checkEmail: ADD }));
+  await assertFails(updateDoc(doc(ed, J + 'J2'), { state: 'loaded', approvedBy: 'x', approvedAt: serverTimestamp(), checkEmail: EDIT, loadedBy: 'me' }));
+  await assertSucceeds(updateDoc(doc(ed, J + 'J2'), { state: 'loaded', approvedBy: 'x', approvedAt: serverTimestamp(), checkEmail: EDIT }));
+  await assertFails(updateDoc(doc(ed, J + 'J2'), { state: 'sent', redoBy: 'x', redoAt: serverTimestamp(), checkEmail: EDIT })); // already loaded
+  await assertFails(updateDoc(doc(ed, J + 'J3'), { state: 'sent', approvedBy: 'x', approvedAt: serverTimestamp(), checkEmail: EDIT }));
+  await assertSucceeds(updateDoc(doc(ed, J + 'J3'), { state: 'sent', redoBy: 'x', redoAt: serverTimestamp(), checkEmail: EDIT }));
+  await seed((db) => setDoc(doc(db, J + 'J4'), job({ state: 'checking' })));
+  await assertSucceeds(updateDoc(doc(add, J + 'J4'), { state: 'cancelled', cancelledBy: 'x', cancelledAt: serverTimestamp() }));
   await assertFails(deleteDoc(doc(as(ME), J + 'J1')));
   await assertFails(deleteDoc(doc(add, L + 'L1')));
   await assertSucceeds(deleteDoc(doc(as(ME), L + 'L1')));

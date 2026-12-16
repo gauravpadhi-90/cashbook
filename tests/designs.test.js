@@ -106,3 +106,18 @@ test('the store: a design, a version marked sending then kept, a job sent and ca
   assert.equal(j.machineName, 'M1');
   assert.equal((await read(S('designJobs', 'old1'))).state, 'cancelled');
 });
+
+test('a loom waits on a design until the supervisor approves the photo; the pendrive file per loom', async () => {
+  const { loomDesigns, pendriveAs } = await import('../src/lib/designs.js');
+  const jobs = [
+    { id: 'a', machineId: 'm1', state: 'loaded', at: 1, loadedAt: 2 },
+    { id: 'b', machineId: 'm1', state: 'checking', at: 3, loadedAt: 4 },
+  ];
+  const by = loomDesigns(jobs);
+  assert.equal(by.m1.current.id, 'a');
+  assert.equal(by.m1.pending.id, 'b');
+  assert.equal(pendriveAs({ jacquard: 960 }), 'bmp');
+  assert.equal(pendriveAs({ jacquard: 1408 }), 'ep');
+  assert.equal(pendriveAs({ jacquard: 960, pendriveAs: 'ep' }), 'ep');
+  assert.equal(pendriveAs({}), 'ep');
+});

@@ -2,7 +2,7 @@ import { MachineBoard } from './MachineBoard.jsx';
 import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
-import { Sheet } from '../app/ui.jsx';
+import { Sheet, PhotoViewer } from '../app/ui.jsx';
 import { boardId, faultsId } from '../lib/salary.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
@@ -825,24 +825,30 @@ function bytesOf(b64) {
   return out;
 }
 
-// The loom takes EP: a BMP is made into EP here, named after the design no. (8 letters at most).
-async function loomFile(drive, card, versionId, no, to) {
+// The loom's file for the pendrive, as the office picked for the loom (as: 'ep' or 'bmp'), named
+// after the design no. (8 letters at most). A 960 BMP goes as a black and white BMP.
+async function loomFile(drive, card, versionId, no, as) {
   const r = await files.jobcard(drive, { card, action: 'designGet', versionId, what: 'file' });
   const bytes = bytesOf(r.data);
   const base = loomName(no);
-  // A 960 loom reads a black and white BMP from the pendrive: every button gives that.
-  if (r.kind === 'bmp') {
-    const d = readDesign(bytes, r.name);
-    if (jacquardOf(d) === 960) return { name: base + '.bmp', bytes: writeBmp(d), mime: 'image/bmp' };
-  }
-  if (to === 'bmp') {
-    if (r.kind === 'bmp') return { name: base + '.bmp', bytes, mime: 'image/bmp' };
+  const bmp = () => {
+    if (r.kind === 'bmp') {
+      const d = readDesign(bytes, r.name);
+      return { name: base + '.bmp', bytes: jacquardOf(d) === 960 ? writeBmp(d) : bytes, mime: 'image/bmp' };
+    }
     const d = readDesign(bytes, r.name);
     if (d.raw) throw new LoomFileError('no-bmp'); // a 960 or 1056 EP: no BMP can be made from it here
     return { name: base + '.bmp', bytes: writeBmp(d), mime: 'image/bmp' };
-  }
-  if (r.kind === 'ep') return { name: pendriveName(no), bytes, mime: 'application/octet-stream' };
-  return { name: pendriveName(no), bytes: writeEp(readDesign(bytes, r.name), base), mime: 'application/octet-stream' };
+  };
+  const ep = () => {
+    if (r.kind === 'ep') return { name: pendriveName(no), bytes, mime: 'application/octet-stream' };
+    return { name: pendriveName(no), bytes: writeEp(readDesign(bytes, r.name), base), mime: 'application/octet-stream' };
+  };
+  if (as === 'bmp') return bmp();
+  if (as === 'ep') return ep();
+  // An older script gives no as: a 960 BMP stays a BMP, the rest go as EP.
+  if (r.kind === 'bmp' && jacquardOf(readDesign(bytes, r.name)) === 960) return bmp();
+  return ep();
 }
 
 // The app writes the file on the pendrive and answers with the page's tashipendrive event.
@@ -858,15 +864,16 @@ function toPendrive(name, bytes) {
 }
 const canPendrive = () => inApp && typeof window.TashiApp.pendrive === 'function';
 
-function CopyBtns({ t, drive, card, versionId, no, ready }) {
-  const [busy, setBusy] = useState('');
+// One button: the loom's file straight onto the pendrive (in the job card app), or downloaded.
+function CopyBtns({ t, drive, card, versionId, no, ready, as }) {
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null); // { ok, text }
-  async function go(how) {
-    setBusy(how);
+  async function go() {
+    setBusy(true);
     setMsg(null);
     try {
-      const f = await loomFile(drive, card, versionId, no, how === 'bmp' ? 'bmp' : 'ep');
-      if (how === 'pendrive') {
+      const f = await loomFile(drive, card, versionId, no, as);
+      if (canPendrive()) {
         const r = await toPendrive(f.name, f.bytes);
         if (r.ok) setMsg({ ok: true, text: t('jdCopied', { name: f.name }) });
         else if (r.error !== 'cancelled') setMsg({ ok: false, text: r.error === 'phone' ? t('jdPhoneMemory') : t('jdCopyFailed') });
@@ -876,16 +883,12 @@ function CopyBtns({ t, drive, card, versionId, no, ready }) {
     } catch (e) {
       setMsg({ ok: false, text: e && e.code === 'not-found' ? t('jdNotReady') : e && e.name === 'LoomFileError' ? t('jdCopyFailed') : errText(t, e) });
     }
-    setBusy('');
+    setBusy(false);
   }
   if (!ready) return <p class="small muted">⏳ {t('jdNotReady')}</p>;
   return (
     <>
-      <div class="mediarow">
-        {canPendrive() && <button class="btn" disabled={!!busy} onClick={() => go('pendrive')}>💾 {busy === 'pendrive' ? '…' : t('jdCopy')}</button>}
-        <button class={'btn' + (canPendrive() ? ' alt' : '')} disabled={!!busy} onClick={() => go('ep')}>⬇️ {busy === 'ep' ? '…' : t('jdDownload') + ' EP'}</button>
-        <button class="btn alt" disabled={!!busy} onClick={() => go('bmp')}>⬇️ {busy === 'bmp' ? '…' : 'BMP'}</button>
-      </div>
+      <button class="btn big" disabled={busy} onClick={go}>⬇️ {busy ? '…' : t('jdDownload')}</button>
       {canPendrive() && !msg && <p class="small muted">{t('jdPickPendrive')}</p>}
       {inApp && !canPendrive() && <p class="small muted">{t('jdUpdateApp')}</p>}
       {msg && <p class={'small ' + (msg.ok ? 'good' : 'out')}>{msg.ok ? '✅ ' : '⚠️ '}{msg.text}</p>}
@@ -947,20 +950,71 @@ function PendingDesign({ t, drive, card, loom, job, onDone }) {
       setBusy(false);
     }
   }
+  if (job.state === 'checking') {
+    return (
+      <section class="alertbox warn designjob">
+        <h3>🎨 {t('jdNew', { loom: loom.name })}</h3>
+        <p><b>{job.designNo}</b> v{job.n}</p>
+        <p class="good">📷 {t('jdWaitSup')}</p>
+      </section>
+    );
+  }
   return (
     <section class="alertbox warn designjob">
       <h3>🎨 {t('jdNew', { loom: loom.name })}</h3>
+      {job.redoBy && <p class="out">↩️ {t('jdRedo', { name: job.redoBy })}</p>}
       <p><b>{job.designNo}</b> v{job.n}{v.picks ? ' · ' + t('jdPicks', { n: v.picks }) : ''}</p>
       <FeederDots t={t} text={v.feeders} />
       {v.remarks && <p class="vremarks">💬 {t('jdRemarks')}: {v.remarks}</p>}
       {v.audio && <VoiceBtn t={t} drive={drive} card={card} versionId={v.id} />}
       <p class="jdstep">{t('jdStep1')}</p>
-      <CopyBtns t={t} drive={drive} card={card} versionId={v.id} no={job.designNo} ready={v.ready} />
+      <CopyBtns t={t} drive={drive} card={card} versionId={v.id} no={job.designNo} ready={v.ready} as={loom.as} />
       <p class="jdstep">{t('jdStep2')}</p>
       <p class="jdstep">{t('jdStep3')}</p>
       <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
       {err && <p class="small out">⚠️ {err}</p>}
       <button class="btn big" disabled={busy} onClick={done}>✅ {busy ? '…' : t('jdDone')}</button>
+    </section>
+  );
+}
+
+// The supervisor: the worker's photo of the loom's screen, approve it (the design box goes) or ask
+// for it to be loaded again.
+function CheckDesign({ t, drive, card, loom, job, onDone }) {
+  const [src, setSrc] = useState('');
+  const [big, setBig] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let url = '';
+    files.jobcard(drive, { card, action: 'designJobPhoto', id: job.id }).then(
+      (r) => { url = URL.createObjectURL(base64ToBlob(r.data, r.mime || 'image/jpeg')); setSrc(url); },
+      () => {},
+    );
+    return () => url && URL.revokeObjectURL(url);
+  }, [job.id]);
+  async function answer(ok) {
+    setBusy(true);
+    setErr('');
+    try {
+      await files.jobcard(drive, { card, action: 'designCheck', id: job.id, ok });
+      onDone(ok ? t('jdApproved') : t('jdAskedAgain'));
+    } catch (e) {
+      setErr(errText(t, e));
+      setBusy(false);
+    }
+  }
+  return (
+    <section class="alertbox warn designjob">
+      <h3>📷 {t('jdCheckTitle', { loom: loom.name })}</h3>
+      <p><b>{job.designNo}</b> v{job.n} · {t('jdCheckBy', { name: job.loadedBy })}</p>
+      {src ? <img src={src} class="jdphoto" style="max-width:100%;border-radius:8px" alt="" onClick={() => setBig(true)} /> : <p class="small muted">…</p>}
+      {err && <p class="small out">⚠️ {err}</p>}
+      <div class="mediarow">
+        <button class="btn" disabled={busy} onClick={() => answer(true)}>✅ {t('jdApprove')}</button>
+        <button class="btn alt" disabled={busy} onClick={() => answer(false)}>↩️ {t('jdLoadAgain')}</button>
+      </div>
+      {big && <PhotoViewer src={src} onClose={() => setBig(false)} />}
     </section>
   );
 }
@@ -971,7 +1025,7 @@ export function JobDesigns({ t, drive, card }) {
   async function load() {
     try {
       const r = await files.jobcard(drive, { card, action: 'designs' });
-      setSt({ looms: r.looms || [], tests: r.tests || [] });
+      setSt({ looms: r.looms || [], tests: r.tests || [], supervisor: !!r.supervisor });
     } catch (e) {
       // An older script, or no Drive: the job card works as before.
       setSt({ hidden: e && (e.code === 'unknown-action' || e.code === 'no-drive' || e.code === 'trial' || e.code === 'no-card'), error: errText(t, e) });
@@ -994,9 +1048,13 @@ export function JobDesigns({ t, drive, card }) {
   if (!looms.length && !st.tests.length) return null;
   return (
     <div id="designs">
-      {pending.map((l) => (
-        <PendingDesign key={l.pending.id} t={t} drive={drive} card={card} loom={l} job={l.pending} onDone={(x) => { setNote(x); load(); }} />
-      ))}
+      {pending.map((l) =>
+        st.supervisor && l.pending.state === 'checking' ? (
+          <CheckDesign key={l.pending.id} t={t} drive={drive} card={card} loom={l} job={l.pending} onDone={(x) => { setNote(x); load(); }} />
+        ) : (
+          <PendingDesign key={l.pending.id} t={t} drive={drive} card={card} loom={l} job={l.pending} onDone={(x) => { setNote(x); load(); }} />
+        ),
+      )}
       {note && <p class="small good">✅ {note}</p>}
       <section class="jcsec">
         <h3>🎨 {t('jdTitle')} <button class="linkbtn" onClick={load} aria-label="Refresh">↻</button></h3>
@@ -1013,7 +1071,7 @@ export function JobDesigns({ t, drive, card }) {
             <p><b>{x.no}</b>{x.name ? ' · ' + x.name : ''}</p>
             {x.version && x.version.remarks && <p class="vremarks">💬 {x.version.remarks}</p>}
             {x.version && x.version.audio && <VoiceBtn t={t} drive={drive} card={card} versionId={x.version.id} />}
-            <CopyBtns t={t} drive={drive} card={card} versionId={x.version && x.version.id} no={x.no} ready={x.version && x.version.ready} />
+            <CopyBtns t={t} drive={drive} card={card} versionId={x.version && x.version.id} no={x.no} ready={x.version && x.version.ready} as={(looms.find((l) => x.machines.includes(l.id)) || {}).as} />
           </div>
         ))}
       </section>

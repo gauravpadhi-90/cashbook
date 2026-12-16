@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 16;
+var VERSION = 17;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -85,6 +85,9 @@ var ACTIONS = {
   designs: designs,
   designGet: designGet,
   designLoaded: designLoaded,
+  designCheck: designCheck,
+  designJobPhoto: designJobPhoto,
+  designChecked: designChecked,
 };
 
 function doGet() {
@@ -1461,10 +1464,16 @@ function media(req) {
 
 var DESIGN_JOBS = 'salary/jacquard/designJobs';
 
+// The file a loom takes from the pendrive: the office picks EP or BMP; a 960 loom takes BMP until then.
+function pendriveAs(m) {
+  if (m.pendriveAs === 'bmp' || m.pendriveAs === 'ep') return m.pendriveAs;
+  return Number(m.jacquard) === 960 ? 'bmp' : 'ep';
+}
+
 function activeLooms() {
   return listDocs('salary/jacquard/machines')
     .filter(function (m) { return m.active !== false && m.name; })
-    .map(function (m) { return { id: m.id, name: String(m.name) }; })
+    .map(function (m) { return { id: m.id, name: String(m.name), as: pendriveAs(m) }; })
     .sort(byName);
 }
 
@@ -1539,7 +1548,13 @@ function jobInfo(j) {
   return {
     id: j.id, designId: j.designId, designNo: j.designNo, versionId: j.versionId, n: j.n, machineId: j.machineId, machineName: j.machineName,
     state: j.state, at: j.at || 0, by: j.by || '', loadedAt: j.loadedAt || 0, loadedBy: j.loadedBy || '',
+    redoBy: j.redoBy || '', redoAt: j.redoAt || 0, photo: !!(j.photo && j.photo.id),
   };
+}
+
+// Waiting on the loom: sent (to load) or checking (loaded, the supervisor checks the photo).
+function waitingJob(j) {
+  return j.state === 'sent' || j.state === 'checking';
 }
 
 // For the job card: his looms with the design on each, the designs waiting to be loaded, and the
@@ -1557,7 +1572,7 @@ function designs(req) {
     if (!ids[j.machineId]) return;
     var m = now[j.machineId] || (now[j.machineId] = { current: null, pending: null });
     if (j.state === 'loaded' && (!m.current || j.loadedAt > m.current.loadedAt)) m.current = j;
-    if (j.state === 'sent' && (!m.pending || j.at > m.pending.at)) m.pending = j;
+    if (waitingJob(j) && (!m.pending || j.at > m.pending.at)) m.pending = j;
   });
   var vcache = {};
   var ver = function (id) {
@@ -1568,7 +1583,7 @@ function designs(req) {
     var x = now[m.id] || {};
     var cur = x.current;
     var pend = x.pending && !(cur && cur.loadedAt > x.pending.at) ? x.pending : null;
-    var out = { id: m.id, name: m.name, current: cur ? jobInfo(cur) : null, pending: pend ? jobInfo(pend) : null };
+    var out = { id: m.id, name: m.name, as: m.as, current: cur ? jobInfo(cur) : null, pending: pend ? jobInfo(pend) : null };
     if (out.current) {
       var d = lib[cur.designId];
       out.current.latestN = d && d.latest ? d.latest.n || 0 : 0;
@@ -1598,7 +1613,7 @@ function mayOpenVersion(w, card, v, vid) {
   var d = ownRead('salary/jacquard/designLib/' + v.designId);
   if (d && d.kind === 'test' && (d.machines || []).some(function (mid) { return ids[mid]; })) return true;
   return listDocs(DESIGN_JOBS).some(function (j) {
-    return j.versionId === vid && ids[j.machineId] && (j.state === 'sent' || j.state === 'loaded');
+    return j.versionId === vid && ids[j.machineId] && (waitingJob(j) || j.state === 'loaded');
   });
 }
 
@@ -1618,7 +1633,8 @@ function designGet(req) {
   return { name: v.name || file.getName(), kind: v.kind || '', mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
 }
 
-// The design is on the loom: the job is done, with the worker's photo of the loom's screen.
+// The design is on the loom: the worker sends a photo of the loom's screen, and the supervisor checks
+// it. The design box stays on the job card until the supervisor approves (a supervisor's own: done).
 function designLoaded(req) {
   var ps = people();
   var w = whoIs(req.card, ps);
@@ -1627,23 +1643,96 @@ function designLoaded(req) {
   var path = DESIGN_JOBS + '/' + id;
   var j = ownRead(path);
   if (!j) throw new Error('not-found');
-  if (j.state === 'loaded') return { state: 'loaded', already: true };
+  if (j.state === 'loaded' || j.state === 'checking') return { state: j.state, already: true };
   if (j.state !== 'sent') throw new Error('not-open');
   var mine = hisLooms(w, req.card, activeLooms());
   if (!mine.some(function (m) { return m.id === j.machineId; })) throw new Error('not-allowed');
   if (!req.photo) throw new Error('no-photo');
   var now = Date.now();
   j.photo = keepMedia(path, ['Designs', 'Loaded', j.machineName || 'Loom'], istDate(0) + ' ' + cleanName(j.machineName || 'Loom') + ' ' + cleanName(j.designNo || '') + '.jpg', req.photo, 'image/jpeg');
-  j.state = 'loaded';
   j.loadedAt = now;
   j.loadedBy = w.name;
   j.loadedById = w.id;
-  ownWrite(path, j);
+  var sups = supervisors(ps).filter(function (x) { return x !== w.id; });
   var who = (loomWorkers([j.machineId])[j.machineId] || []).concat(supervisors(ps));
   ring(who.filter(function (x) { return x !== w.id; }), 'stop', 'design-' + j.machineId, '', '', 'designs');
-  ring(supervisors(ps).filter(function (x) { return x !== w.id; }), 'note', 'loaded-' + j.machineId,
-    '✅ ' + j.machineName + ': design ' + j.designNo + ' loaded', 'By ' + w.name + '.', 'designs');
-  return { state: 'loaded' };
+  if (w.supervisor) {
+    j.state = 'loaded';
+    j.approvedAt = now;
+    j.approvedBy = w.name;
+    ownWrite(path, j);
+    ring(sups, 'note', 'loaded-' + j.machineId, '✅ ' + j.machineName + ': design ' + j.designNo + ' loaded', 'By ' + w.name + '.', 'designs');
+    return { state: 'loaded' };
+  }
+  j.state = 'checking';
+  ownWrite(path, j);
+  ring(sups, 'ring', 'check-' + j.machineId, '📷 Check design on ' + j.machineName, 'Design ' + j.designNo + ' loaded by ' + w.name + '. Look at the photo and approve it.', 'designs');
+  return { state: 'checking' };
+}
+
+// The worker who loaded it hears the answer; the supervisors' ringing stops.
+function afterCheck(j, ps, byId) {
+  ring(supervisors(ps).filter(function (x) { return x !== byId; }), 'stop', 'check-' + j.machineId, '', '', 'designs');
+  if (j.state === 'loaded') {
+    if (j.loadedById && j.loadedById !== byId) ring([j.loadedById], 'note', 'loaded-' + j.machineId, '✅ ' + j.machineName + ': design ' + j.designNo + ' approved', 'By ' + j.approvedBy + '.', 'designs');
+  } else {
+    var who = (loomWorkers([j.machineId])[j.machineId] || []).concat(j.loadedById ? [j.loadedById] : []);
+    ring(who.filter(function (x, i, a) { return x !== byId && ps.byId[x] && a.indexOf(x) === i; }), 'ring', 'design-' + j.machineId,
+      '🎨 Load design ' + j.designNo + ' again on ' + j.machineName, 'Asked by ' + j.redoBy + '. Load it again and send a new photo.', 'designs');
+  }
+}
+
+// The supervisor on his job card: approve the photo (the design box goes) or ask to load it again.
+function designCheck(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j) throw new Error('not-found');
+  if (j.state !== 'checking') return { state: j.state, already: true };
+  var now = Date.now();
+  if (req.ok) {
+    j.state = 'loaded';
+    j.approvedAt = now;
+    j.approvedBy = w.name;
+  } else {
+    j.state = 'sent';
+    j.redoAt = now;
+    j.redoBy = w.name;
+  }
+  ownWrite(path, j);
+  afterCheck(j, ps, w.id);
+  return { state: j.state };
+}
+
+// The supervisor sees the worker's photo of the loom's screen.
+function designJobPhoto(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j || !j.photo || !j.photo.id) throw new Error('not-found');
+  var blob = ourFile(j.photo.id, path).getBlob();
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// The office approved (or asked again) in the app just now: the same news to the phones.
+function designChecked(req) {
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var j = readDoc(DESIGN_JOBS + '/' + id, req.token);
+  if (!j) throw new Error('not-found');
+  var at = j.state === 'loaded' ? j.approvedAt : j.state === 'sent' ? j.redoAt : 0;
+  if (String(j.checkEmail || '').toLowerCase() !== tokenEmail(req.token) || !(Number(at) > Date.now() - HOUR)) throw new Error('not-allowed');
+  var ps = people();
+  afterCheck(j, ps, '');
+  return { ok: true };
 }
 
 // Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a

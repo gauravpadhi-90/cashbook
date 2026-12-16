@@ -555,9 +555,15 @@ service cloud.firestore {
       match /designJobs/{id} {
         allow read: if can('sal_design', 'see');
         allow create: if can('sal_design', 'add') && validJob(request.resource.data);
-        allow update: if (can('sal_design', 'add') || can('sal_design', 'edit')) && resource.data.state == 'sent'
+        allow update: if ((can('sal_design', 'add') || can('sal_design', 'edit')) && resource.data.state in ['sent', 'checking']
           && onlyChanged(['state', 'cancelledBy', 'cancelledAt']) && request.resource.data.state == 'cancelled'
-          && request.resource.data.cancelledAt == request.time;
+          && request.resource.data.cancelledAt == request.time)
+          // The worker's photo checked in the office: approved (loaded) or load it again (sent).
+          || (can('sal_design', 'edit') && resource.data.state == 'checking' && request.resource.data.checkEmail == myEmail()
+            && ((request.resource.data.state == 'loaded' && onlyChanged(['state', 'approvedBy', 'approvedAt', 'checkEmail'])
+                && request.resource.data.approvedBy is string && request.resource.data.approvedAt == request.time)
+              || (request.resource.data.state == 'sent' && onlyChanged(['state', 'redoBy', 'redoAt', 'checkEmail'])
+                && request.resource.data.redoBy is string && request.resource.data.redoAt == request.time)));
         allow delete: if false;
       }
       // Invoices: who made it, and when, never change. Only logins with the Invoices tick read them.

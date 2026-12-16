@@ -10,7 +10,7 @@ import { shareOrDownload } from '../lib/share.js';
 import { shortDate, dateOfMs, timeIST } from '../lib/dates.js';
 import { designOn } from '../lib/salary.js';
 import { readDesign, writeBmp, writeEp, summarize, previewPixels, loomName, loomFileError, FEEDER_COLOURS, kindOf, JACQUARDS } from '../lib/loomfile.js';
-import { STATUSES, STATUS_BY_ID, cleanNo, searchDesigns, versionsOf, nextVersion, loomDesigns, isOld, runHistory, feedersList, istDay } from '../lib/designs.js';
+import { STATUSES, STATUS_BY_ID, cleanNo, searchDesigns, versionsOf, nextVersion, loomDesigns, isOld, runHistory, feedersList, istDay, pendriveAs } from '../lib/designs.js';
 import { checkOld960, toNew960, newLayoutColours, looksNew960, NEW_LAYOUT } from '../lib/hookLayout.js';
 import { VoiceRec, Voice } from './JobHome.jsx';
 
@@ -38,7 +38,16 @@ const canSend = (v) => canEp(v) || (v.kind === 'bmp' && jacqOf(v) === 960);
 const loomJacq = (m) => (m && m.jacquard) || 1408;
 // A 960 file goes only to a 960 loom with the same hook layout (the loom's "New hook layout" tick).
 const isNew = (v) => v && v.layout === NEW_LAYOUT;
-const fitsLoom = (m, v) => loomJacq(m) === jacqOf(v) && (jacqOf(v) !== 960 || !!m.newLayout === isNew(v));
+// And the loom's pendrive file (EP or BMP) must be one this version can give.
+const fitsAs = (m, v) => (pendriveAs(m) === 'bmp' ? canBmp(v) : canEp(v));
+const fitsLoom = (m, v) => loomJacq(m) === jacqOf(v) && (jacqOf(v) !== 960 || !!m.newLayout === isNew(v)) && fitsAs(m, v);
+// Why a loom can't be ticked for this version.
+function unfitText(m, v) {
+  const vj = jacqOf(v);
+  if (loomJacq(m) !== vj) return m.jacquard ? m.jacquard + ' jacquard · ' : 'Jacquard size not set (Salary › More › Machines) · ';
+  if (vj === 960 && !!m.newLayout !== isNew(v)) return m.newLayout ? 'New hook layout · ' : 'Old hook layout · ';
+  return 'Takes ' + pendriveAs(m).toUpperCase() + ' from the pendrive · ';
+}
 
 function Feeders({ text }) {
   const list = feedersList(text);
@@ -505,7 +514,7 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
 
   return (
     <Sheet title={'Send ' + design.no + ' v' + version.n} onClose={busy ? null : onClose}>
-      <p class="small muted">Tick the looms. Their workers get a notification to copy it to the pendrive, load it and send a photo. This is a {vj} jacquard file, so only {vj} looms can be ticked.{vj === 960 && (isNew(version) ? ' It has the new hook layout, so only looms ticked for the new layout.' : ' It has the old hook layout, so only looms not ticked for the new layout.')}</p>
+      <p class="small muted">Tick the looms. Their workers get a notification to download it to the pendrive, load it and send a photo, which the supervisor approves. This is a {vj} jacquard file, so only {vj} looms can be ticked.{vj === 960 && (isNew(version) ? ' It has the new hook layout, so only looms ticked for the new layout.' : ' It has the old hook layout, so only looms not ticked for the new layout.')}</p>
       {looms.map((m) => {
         const x = now[m.id] || {};
         const cur = x.current;
@@ -516,7 +525,7 @@ function SendSheet({ ctx, design, version, looms, onClose }) {
             <input type="checkbox" disabled={!fits} checked={fits && picked.includes(m.id)} onChange={() => toggle(m.id)} />
             <b>{m.name}</b>
             <span class="grow small muted">
-              {!fits && (loomJacq(m) === vj ? (m.newLayout ? 'New hook layout · ' : 'Old hook layout · ') : m.jacquard ? m.jacquard + ' jacquard · ' : 'Jacquard size not set (Salary › More › Machines) · ')}
+              {!fits && unfitText(m, version)}
               {cur ? (libById[cur.designId] ? libById[cur.designId].no : cur.designNo) + ' v' + cur.n : 'No design yet'}
               {on ? ' · already on it' : ''}
               {x.pending ? ' · ⏳ ' + x.pending.designNo + ' v' + x.pending.n + ' waiting (will be replaced)' : ''}
@@ -751,6 +760,20 @@ function LoomBoard({ ctx, looms, onOpen }) {
   function cancel(j) {
     run(designStore.cancelJob(j, ctx.name), ctx.toast, 'Sending ' + j.designNo + ' to ' + j.machineName + ' cancelled.');
   }
+  async function check(j, ok) {
+    try {
+      await designStore.checkJob(j, ok, ctx.access.email, ctx.name);
+    } catch (e) {
+      return ctx.toast(errorText(e));
+    }
+    const said = ok ? j.designNo + ' approved on ' + j.machineName + '.' : j.machineName + ' asked to load ' + j.designNo + ' again.';
+    try {
+      await files.designChecked(ctx.drive, j.id);
+      ctx.toast(said);
+    } catch (e) {
+      ctx.toast(said + ' The phones were not told: ' + fileErrorText(e));
+    }
+  }
   function setQuality(m, d, j) {
     const from = istDay(j.loadedAt);
     const machine = ctx.data.machines[m.id];
@@ -774,7 +797,7 @@ function LoomBoard({ ctx, looms, onOpen }) {
           <div class="card loomcard" key={m.id}>
             <div class="vhead">
               <b class="loomname">{m.name}</b>
-              <span class="small muted">{m.jacquard ? m.jacquard + ' jacquard' : ''}{m.newLayout ? ' · new hook layout' : ''}</span>
+              <span class="small muted">{m.jacquard ? m.jacquard + ' jacquard' : ''}{m.newLayout ? ' · new hook layout' : ''} · {pendriveAs(m).toUpperCase()}</span>
               <span class="grow" />
               {cur ? (
                 <button class="linkbtn" onClick={() => d && onOpen(d.id)}>
@@ -798,8 +821,21 @@ function LoomBoard({ ctx, looms, onOpen }) {
             )}
             {pend && (
               <div class="pendrow">
-                <span class="grow small">⏳ {pend.designNo} v{pend.n} sent {when(pend.at)}, not loaded yet</span>
+                {pend.state === 'checking' ? (
+                  <span class="grow small">
+                    📷 {pend.designNo} v{pend.n} loaded {when(pend.loadedAt)} by {pend.loadedBy}, waiting for the supervisor
+                    {pend.photo && pend.photo.id && <> · <button class="linkbtn" style="padding:0" onClick={() => openLoaded(pend)}>see photo</button></>}
+                  </span>
+                ) : (
+                  <span class="grow small">⏳ {pend.designNo} v{pend.n} sent {when(pend.at)}, not loaded yet{pend.redoBy ? ' (' + pend.redoBy + ' asked to load it again)' : ''}</span>
+                )}
                 {ctx.can('sal_design', 'add') && <button class="xbtn" aria-label="Cancel sending" onClick={() => cancel(pend)}>✕</button>}
+              </div>
+            )}
+            {pend && pend.state === 'checking' && ctx.can('sal_design', 'edit') && (
+              <div class="mediarow" style="margin-top:6px">
+                <button class="btn" onClick={() => check(pend, true)}>✅ Approve</button>
+                <button class="btn alt" onClick={() => check(pend, false)}>↩️ Load again</button>
               </div>
             )}
             {mt.length > 0 && <div class="small muted">🧪 Test files: {mt.map((t) => t.no).join(', ')}</div>}

@@ -875,22 +875,53 @@ test('designs: the office sends one to a loom, its workers copy it and send a ph
   assert.equal(w.post({ action: 'designGet', card: cardOf('2222'), versionId: 'verAAAA1111' }).error, 'not-allowed');
   assert.ok(w.post({ action: 'designGet', card: cardOf('3333'), versionId: 'verAAAA1111' }).data);
 
-  // Loaded: a photo is needed; the ringing stops; the supervisor hears.
+  // The pendrive file: a loom with no choice takes EP (960: BMP); the office's choice wins.
+  assert.equal(d.looms[0].as, 'ep');
+
+  // Loaded: a photo is needed; the ringing stops; the supervisor is rung to check the photo.
   assert.equal(w.post({ action: 'designLoaded', card: cardOf('2222'), id: 'jobAAAA1111', photo: 'eA==' }).error, 'not-allowed');
   assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111' }).error, 'no-photo');
   w.sent.length = 0;
-  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: Buffer.from('jpeg').toString('base64') }).state, 'loaded');
-  const kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
-  assert.deepEqual(kinds, ['s3:note', 's3:stop']);
-  assert.equal(w.docs[J].state, 'loaded');
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: Buffer.from('jpeg').toString('base64') }).state, 'checking');
+  let kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
+  assert.deepEqual(kinds, ['s3:ring', 's3:stop']);
+  assert.equal(w.docs[J].state, 'checking');
   assert.equal(w.docs[J].loadedBy, 'Ramesh');
   assert.ok(w.docs[J].photo.id);
   assert.equal(Buffer.from(w.post({ action: 'get', token: SEE, kind: 'designJob', path: J, id: w.docs[J].photo.id }).data, 'base64').toString(), 'jpeg');
+  // The design box stays on his card until the supervisor approves.
+  d = w.post({ action: 'designs', card: cardOf('1111') });
+  assert.equal(d.looms[0].pending.state, 'checking');
+  assert.equal(d.looms[0].current, null);
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: 'eA==' }).already, true);
+
+  // Only a supervisor sees the photo and answers.
+  assert.equal(w.post({ action: 'designJobPhoto', card: cardOf('1111'), id: 'jobAAAA1111' }).error, 'not-allowed');
+  assert.equal(Buffer.from(w.post({ action: 'designJobPhoto', card: cardOf('3333'), id: 'jobAAAA1111' }).data, 'base64').toString(), 'jpeg');
+  assert.equal(w.post({ action: 'designCheck', card: cardOf('1111'), id: 'jobAAAA1111', ok: true }).error, 'not-allowed');
+  // Load it again: the worker is rung again, the box stays, with who asked.
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'designCheck', card: cardOf('3333'), id: 'jobAAAA1111', ok: false }).state, 'sent');
+  kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
+  assert.deepEqual(kinds, ['r1:ring']);
+  d = w.post({ action: 'designs', card: cardOf('1111') });
+  assert.equal(d.looms[0].pending.state, 'sent');
+  assert.ok(d.looms[0].pending.redoBy);
+  // Loaded again and approved: the box goes, the worker hears.
+  assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: Buffer.from('jpeg').toString('base64') }).state, 'checking');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'designCheck', card: cardOf('3333'), id: 'jobAAAA1111', ok: true }).state, 'loaded');
+  kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort();
+  assert.deepEqual(kinds, ['r1:note']);
+  assert.equal(w.docs[J].state, 'loaded');
+  assert.ok(w.docs[J].approvedBy);
   d = w.post({ action: 'designs', card: cardOf('1111') });
   assert.equal(d.looms[0].current.designNo, 'D-102');
   assert.equal(d.looms[0].current.loadedBy, 'Ramesh');
   assert.equal(d.looms[0].pending, null);
   assert.equal(w.post({ action: 'designLoaded', card: cardOf('1111'), id: 'jobAAAA1111', photo: 'eA==' }).already, true);
+  w.docs['salary/jacquard/machines/m3'].pendriveAs = 'bmp';
+  assert.equal(w.post({ action: 'designs', card: cardOf('1111') }).looms[0].as, 'bmp');
 
   // A test file kept on M3: always there for its workers, any time.
   w.docs['salary/jacquard/designLib/tstAAAA1111'] = { no: 'T-1', kind: 'test', machines: ['m3'], latest: { id: 'verBBBB2222', n: 1 } };
