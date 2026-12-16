@@ -308,3 +308,14 @@ test('Beam pasrami payments: tick machines, bill typed by hand, paid, discount, 
   await ss.deletePasramiPay(pays[0], 'Office');
   assert.equal((await backend.read(['books', 'jacquard', 'entries', pays[0].cashEntryId])).deleted, true);
 });
+
+test('new looms 9 to 20 stay grey until their first Beam pasrami', async () => {
+  const { waitingPasrami, machineStatus } = await import('../src/lib/machineBoard.js');
+  const machines = [{ id: 'a', name: '8' }, { id: 'b', name: '9' }, { id: 'c', name: '12' }, { id: 'd', name: '20' }, { id: 'e', name: '21' }, { id: 'f', name: 'Old' }];
+  const beams = [{ machineId: 'c', how: 'pasrami' }, { machineId: 'b', how: 'pessing' }];
+  const grey = waitingPasrami(machines, beams);
+  assert.deepEqual(grey, ['b', 'd']);
+  assert.equal(machineStatus([], 'b', {}, grey).state, 'grey');
+  assert.equal(machineStatus([], 'c', {}, grey).state, 'running');
+  assert.equal(machineStatus([{ machineId: 'b', state: 'open', urgent: true }], 'b', {}, grey).state, 'stopped');
+});

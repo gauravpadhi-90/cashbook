@@ -431,6 +431,7 @@ audio.voice { display: block; width: 100%; margin: 0 0 8px; }
 .hreport td.warn { color: #b26b00; font-weight: 600; }
 .hreport td.bad { color: #c0392b; font-weight: 600; }
 .mbm.beam { background: #7b3fb5; border-color: #5a2a88; }
+.mbm.off { background: #9e9e9e; border-color: #757575; }
 .repair.beamwait { border-color: #7b3fb5; background: #f4ecfb; }
 .mediarow { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .mediarow > .btn { flex: 1 1 45%; text-align: center; display: block; }

@@ -16,6 +16,7 @@ const LOOK = {
   waiting: ['warn', '🟡', 'jcWaitingRepair'],
   stopped: ['bad', '🔴', 'jcStopped'],
   biram: ['beam', '🟣', 'beamFinished'],
+  grey: ['off', '⚪', 'jcNoPasrami'],
 };
 
 function clock(at) {
@@ -32,7 +33,7 @@ function useMachineList() {
   }, []);
   useEffect(() => (id ? backend.watchDoc(S('cards', id), setSt) : undefined), [id]);
   const d = st.data || {};
-  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [] };
+  return { ready: st.ready, groups: d.groups || [], all: d.all || d.machines || [], drive: d.drive, noRepair: d.noRepair || [], grey: d.grey || [] };
 }
 
 // Ticks every minute, so "pending" times stay right.
@@ -57,10 +58,10 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
   const [pick, setPick] = useState(null);
   if (!list.ready || !board.ready) return <section class="jcsec mboard"><h3>🏭 {w('jcBoard')}</h3><p class="muted small">…</p></section>;
   const rows = rowsFor(boardRows(list.groups, list.all, w('jcOtherLooms')), names);
-  const count = { running: 0, waiting: 0, stopped: 0, biram: 0 };
+  const count = { running: 0, waiting: 0, stopped: 0, biram: 0, grey: 0 };
   const st = {};
   for (const r of rows) for (const m of r.machines) {
-    st[m.id] = machineStatus(board.open, m.id, board.biram);
+    st[m.id] = machineStatus(board.open, m.id, board.biram, list.grey);
     count[st[m.id].state]++;
   }
   const picked = pick && st[pick.id];
@@ -78,6 +79,7 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
         <span>🟡 {w('jcWaitingRepair')} {count.waiting}</span>
         <span>🔴 {w('jcStopped')} {count.stopped}</span>
         <span>🟣 {w('beamFinished')} {count.biram}</span>
+        {count.grey > 0 && <span>⚪ {w('jcNoPasrami')} {count.grey}</span>}
       </div>
       {!rows.length && <p class="muted small">{w('jcNoLooms')}</p>}
       {onProblem && rows.length > 0 && <p class="muted small">👆 {w('jcTapLoom')}</p>}
@@ -113,7 +115,8 @@ export function MachineBoard({ t, card, names, onProblem, warn }) {
               {picked.beam.worker && <div class="small">{w('jcSentBy', { name: picked.beam.worker })}</div>}
             </div>
           )}
-          {!picked.list.length && !picked.beam && <p>✅ {w('jcNoRepair')}</p>}
+          {picked.state === 'grey' && <p>⚪ {w('jcNoPasramiLong')}</p>}
+          {!picked.list.length && !picked.beam && picked.state !== 'grey' && <p>✅ {w('jcNoRepair')}</p>}
           {picked.list.map((b) => (
             <div class={'repair' + (b.state === 'open' && b.urgent ? ' urgent' : '')} key={b.id}>
               <div class="row">

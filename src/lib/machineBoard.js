@@ -9,11 +9,11 @@ export function openOn(open, machineId) {
 
 // 'stopped' | 'biram' | 'waiting' | 'running'; repaired = fixed, the worker still to check it.
 // biram: Beam beran sent and its Beam pessing not yet (purple). biram map: { machineId: { at, worker } }.
-export function machineStatus(open, machineId, biram) {
+export function machineStatus(open, machineId, biram, grey) {
   const list = openOn(open, machineId);
   const notFixed = list.filter((b) => b.state === 'open');
   const beam = (biram && biram[machineId]) || null;
-  const state = notFixed.some((b) => b.urgent) ? 'stopped' : beam ? 'biram' : notFixed.length ? 'waiting' : 'running';
+  const state = notFixed.some((b) => b.urgent) ? 'stopped' : beam ? 'biram' : notFixed.length ? 'waiting' : grey && grey.includes(machineId) ? 'grey' : 'running';
   return { state, list, repaired: list.some((b) => b.state === 'repaired'), beam };
 }
 
@@ -75,4 +75,18 @@ export function noRepairKinds(setup) {
   return ((setup && setup.types) || [])
     .filter((t) => t && t.name && !(t.people || []).length)
     .map((t) => String(t.name));
+}
+
+// The new looms (machine no. 9 to 20) show grey on the board until their first Beam pasrami is saved.
+export const GREY_FROM = 9;
+export const GREY_TO = 20;
+export function waitingPasrami(machines, beams) {
+  const has = new Set((beams || []).filter((b) => b.how === 'pasrami').map((b) => b.machineId));
+  return (machines || [])
+    .filter((m) => {
+      const n = Number(String(m.name || '').trim());
+      return Number.isInteger(n) && n >= GREY_FROM && n <= GREY_TO && !has.has(m.id);
+    })
+    .map((m) => m.id)
+    .sort();
 }
