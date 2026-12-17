@@ -594,3 +594,18 @@ test('design library: the Designs tick; files after their record; jobs only sent
   // The Designs tick also opens the machines, for sending a design to a loom.
   await assertSucceeds(getDoc(doc(as(VIEW), 'salary/jacquard/machines/m1')));
 });
+
+test('my tasks: only the master login reads or writes it', async () => {
+  const OTHER = 'all@test.app';
+  await give(OTHER, { sal_design: ALL, sal_bill: ALL });
+  await assertSucceeds(setDoc(doc(as(ME), 'mytasks/me'), { alertsOn: true }));
+  await assertSucceeds(setDoc(doc(as(ME), 'mytasks/me/tasks/t1'), { title: 'Call supplier' }));
+  await assertSucceeds(setDoc(doc(as(ME), 'mytasks/me/plan/alerts'), { list: [] }));
+  await assertSucceeds(getDocs(collection(as(ME), 'mytasks/me/tasks')));
+  await assertSucceeds(deleteDoc(doc(as(ME), 'mytasks/me/tasks/t1')));
+  for (const db of [as(SHARED), as(SUP), as(OTHER), nobody()]) {
+    await assertFails(getDoc(doc(db, 'mytasks/me')));
+    await assertFails(getDocs(collection(db, 'mytasks/me/tasks')));
+    await assertFails(setDoc(doc(db, 'mytasks/me/tasks/t2'), { title: 'x' }));
+  }
+});

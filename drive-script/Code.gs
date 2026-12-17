@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 19;
+var VERSION = 20;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -88,6 +88,9 @@ var ACTIONS = {
   designCheck: designCheck,
   designJobPhoto: designJobPhoto,
   designChecked: designChecked,
+  taskPhoneOn: taskPhoneOn,
+  taskPhoneOff: taskPhoneOff,
+  taskAlertTest: taskAlertTest,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
@@ -1850,6 +1853,13 @@ function ringDue() {
   var now = Date.now();
   var props = PropertiesService.getScriptProperties();
   props.setProperty('ringTick', String(now));
+  // My Tasks alerts first, so a problem in the repairs check can't hold them up.
+  try {
+    taskAlerts(now, props);
+    props.deleteProperty('taskError');
+  } catch (e) {
+    props.setProperty('taskError', String((e && e.message) || e).slice(0, 200));
+  }
   // The beam check reads many records, so it runs before the lock; its result is saved with it.
   var biram = null;
   if (!(readBoard().biramAt > now - HOUR)) {
@@ -1940,4 +1950,101 @@ function ringDueNow(now, biram, props) {
   });
   writeBoard(b, ps);
   return { rang: rang };
+}
+
+// ---- My Tasks (the master's personal task organiser) ----
+// The app works out its alerts for the next two weeks and saves them at mytasks/me/plan/alerts.
+// Every 15 minutes the alerts that are due go to the phones the master turned on in My Tasks.
+// These phones are kept apart from the Production phones ('t:' instead of 'p:').
+
+var TASK_PLAN = 'mytasks/me/plan/alerts';
+var TASK_APP = /^https:\/\/[a-z0-9-]{1,63}\.(web\.app|firebaseapp\.com)\/$/;
+
+function taskPhoneOn(req) {
+  checkMaster(req.token);
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  PropertiesService.getScriptProperties().setProperty('t:' + shortHash(fcm), JSON.stringify({ fcm: fcm, at: Date.now() }));
+  ensureRingTimer();
+  return { registered: true };
+}
+
+function taskPhoneOff(req) {
+  checkMaster(req.token);
+  PropertiesService.getScriptProperties().deleteProperty('t:' + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+function taskPhones() {
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf('t:') !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      if (v && v.fcm) out.push({ key: k, fcm: v.fcm });
+    } catch (x) {}
+  }
+  return out;
+}
+
+function taskAlertTest(req) {
+  checkMaster(req.token);
+  var list = taskPhones();
+  if (!list.length) return { sent: 0 };
+  return { sent: sendTask(list, 'My Tasks', 'Alerts work. Your top 3 will come like this at 8 AM.', 'mt-test', '') };
+}
+
+// Sends one alert to each phone; a phone that was removed is forgotten. Returns how many went.
+function sendTask(list, title, body, tag, link) {
+  var auth = ScriptApp.getOAuthToken();
+  var data = { title: String(title).slice(0, 120), body: String(body).slice(0, 300), tag: String(tag).slice(0, 80) };
+  if (link) data.link = link;
+  var reqs = list.map(function (p) {
+    return {
+      url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
+      payload: JSON.stringify({ message: { token: p.fcm, data: data, webpush: { headers: { Urgency: 'high', TTL: '21600' } } } }),
+    };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  var props = PropertiesService.getScriptProperties();
+  var sent = 0;
+  res.forEach(function (r, i) {
+    var code = r.getResponseCode();
+    if (code === 200) return sent++;
+    if (code === 404 || /UNREGISTERED/.test(r.getContentText())) props.deleteProperty(list[i].key);
+  });
+  return sent;
+}
+
+// Alerts whose time has come (up to 2 hours late, so a missed run still sends them), each once.
+function taskAlerts(now, props) {
+  var list = taskPhones();
+  if (!list.length) return 0;
+  var plan = ownRead(TASK_PLAN);
+  if (!plan || !plan.list || !plan.list.length) return 0;
+  var link = TASK_APP.test(String(plan.app || '')) ? plan.app : '';
+  var sentIds = {};
+  try {
+    sentIds = JSON.parse(props.getProperty('tSent') || '{}') || {};
+  } catch (x) {
+    sentIds = {};
+  }
+  var due = plan.list.filter(function (a) {
+    var at = Number(a && a.at) || 0;
+    return a && a.id && at <= now && at > now - 2 * HOUR && !sentIds[a.id];
+  });
+  var n = 0;
+  due.slice(0, 10).forEach(function (a) {
+    sentIds[String(a.id)] = now;
+    if (sendTask(list, a.title || 'My Tasks', a.body || '', 'mt-' + String(a.id).slice(0, 60), link)) n++;
+  });
+  var keep = {};
+  for (var k in sentIds) if (sentIds[k] > now - 3 * 24 * HOUR) keep[k] = sentIds[k];
+  if (due.length || Object.keys(keep).length !== Object.keys(sentIds).length) props.setProperty('tSent', JSON.stringify(keep));
+  return n;
 }

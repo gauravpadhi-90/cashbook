@@ -990,3 +990,49 @@ test('the Office screen (master PIN) opens a breakdown photo and voice; a wrong 
   assert.equal(w.post({ action: 'media', office: sha('not-office'), id: r.id, what: 'audio' }).error, 'not-allowed');
   assert.equal(w.post({ action: 'media', office: 'x', id: r.id, what: 'audio' }).error, 'not-allowed');
 });
+
+test('my tasks: the master turns on a phone; due alerts go once, to those phones only', () => {
+  const w = world();
+  const SUPT = tokenFor('sup@example.com');
+  assert.equal(w.post({ action: 'taskPhoneOn', token: SUPT, fcm: 'x'.repeat(40) }).error, 'not-master');
+  assert.equal(w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'short' }).error, 'bad-token');
+  assert.equal(w.post({ action: 'taskAlertTest', token: MASTER }).sent, 0);
+  assert.equal(w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'mt' + 'a'.repeat(40) }).registered, true);
+  assert.ok(w.triggers.some((t) => t.fn === 'ringDue' && t.minutes === 15));
+  // A Production phone ('p:') gets none of these.
+  w.props['p:other'] = JSON.stringify({ fcm: 'pp' + 'b'.repeat(40), email: 'sup@example.com' });
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'taskAlertTest', token: MASTER }).sent, 1);
+  assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2)), ['mt']);
+  const now = Date.now();
+  w.docs['mytasks/me/plan/alerts'] = {
+    app: 'https://cashbook-8ca4d.web.app/',
+    list: [
+      { id: 'top-1', at: now - 60000, title: 'Your top 3 today', body: 'A · B' },
+      { id: 'old', at: now - 3 * 3600 * 1000, title: 'Too old', body: '' },
+      { id: 'later', at: now + 3600 * 1000, title: 'Later', body: '' },
+    ],
+  };
+  w.sent.length = 0;
+  try {
+    w.ctx.ringDue();
+  } catch (e) {}
+  assert.deepEqual(w.sent.map((x) => x.body.message.data.title), ['Your top 3 today']);
+  assert.equal(w.sent[0].body.message.data.link, 'https://cashbook-8ca4d.web.app/');
+  assert.equal(w.props.taskError, undefined);
+  // The next run doesn't send it again.
+  w.sent.length = 0;
+  try {
+    w.ctx.ringDue();
+  } catch (e) {}
+  assert.equal(w.sent.length, 0);
+  // A link to anywhere else is left out.
+  w.docs['mytasks/me/plan/alerts'] = { app: 'https://evil.example/', list: [{ id: 'x2', at: now - 1000, title: 'T', body: '' }] };
+  try {
+    w.ctx.ringDue();
+  } catch (e) {}
+  assert.equal(w.sent[0].body.message.data.link, undefined);
+  // Off: no more alerts to that phone.
+  assert.equal(w.post({ action: 'taskPhoneOff', token: MASTER, fcm: 'mt' + 'a'.repeat(40) }).removed, true);
+  assert.equal(w.post({ action: 'taskAlertTest', token: MASTER }).sent, 0);
+});

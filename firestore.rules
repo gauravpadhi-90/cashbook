@@ -585,5 +585,9 @@ service cloud.firestore {
           && request.resource.data.parties is map;
       }
     }
+    // My Tasks, the master's personal task organiser (its own app). Only the master login opens it.
+    match /mytasks/{rest=**} {
+      allow read, write: if isMe();
+    }
   }
 }
