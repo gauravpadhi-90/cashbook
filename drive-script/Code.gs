@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 18;
+var VERSION = 19;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1543,14 +1543,24 @@ function shiftCheck(req) {
 }
 
 // The photo or voice message of a breakdown or a fault, for whoever it concerns.
+// The Office screen of the job card (opened with the master PIN) sends its office record's address
+// instead of a card: that record exists only for the right master PIN, so the office may open all.
+function isOffice(id) {
+  if (!CARD.test(String(id || ''))) return false;
+  var o = ownRead('salary/jacquard/cards/' + id);
+  return !!(o && o.office === true);
+}
+
 function media(req) {
-  var ps = people();
-  var w = whoIs(req.card, ps);
+  var office = req.office ? isOffice(req.office) : false;
+  if (req.office && !office) throw new Error('not-allowed');
+  var ps = office ? null : people();
+  var w = office ? null : whoIs(req.card, ps);
   if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
   var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
   var d = ownRead(path);
   if (!d) throw new Error('not-found');
-  var ok = req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type);
+  var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
   var ref = (req.what === 'audio' ? d.audio : d.photo) || {};
   if (!ref.id) throw new Error('not-found');

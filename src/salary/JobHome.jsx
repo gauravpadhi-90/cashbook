@@ -280,14 +280,15 @@ export function VoiceRec({ t, voice, onVoice }) {
 }
 
 // The photo or voice of a breakdown or a fault, fetched through the script when tapped.
-export function MediaBtns({ t, drive, card, of, item }) {
+// office: the Office screen's record address (master PIN), in place of a card.
+export function MediaBtns({ t, drive, card, office, of, item }) {
   const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
   const [why, setWhy] = useState('');
   async function open(what) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
     setWhy('');
     try {
-      const r = await files.jobcard(drive, { action: 'media', card, of, id: item.id, what });
+      const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what });
       // Drive may call a voice note video/webm or give no type: a voice note is audio.
       let mime = String(r.mime || '');
       if (what === 'audio' && !/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';

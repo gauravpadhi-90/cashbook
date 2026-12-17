@@ -3,7 +3,8 @@
 // Tap a loom to see its breakdowns: what, who sent it, how long it has been waiting.
 // Used in the job card (Office, the repair people and supervisors) and the office web app.
 import { useEffect, useState } from 'preact/hooks';
-import { backend } from '../store/index.js';
+import { backend, files } from '../store/index.js';
+import { useDriveUrl } from '../app/OneTap.jsx';
 import { machinesListId, ticketsId } from '../lib/salary.js';
 import { machineStatus, boardRows, pendingFor, rowsFor } from '../lib/machineBoard.js';
 import { words } from '../lib/i18n.js';
@@ -86,6 +87,51 @@ function History({ w, t }) {
   );
 }
 
+// The office web app (logged in): a breakdown's photo and voice open from Google Drive with the
+// login, as on the Repairs page.
+function DeskMedia({ w, item }) {
+  const url = useDriveUrl();
+  const [shown, setShown] = useState({});
+  async function open(what) {
+    setShown((s) => ({ ...s, [what]: 'loading' }));
+    try {
+      // The board keeps only whether there is a photo or voice; the record has the file's id.
+      let ref = what === 'audio' ? item.audio : item.photo;
+      if (!(ref && ref.id)) {
+        const d = await backend.read(['salary', 'jacquard', 'breakdowns', item.id]);
+        ref = d && (what === 'audio' ? d.audio : d.photo);
+      }
+      if (!(ref && ref.id)) throw new Error('no-file');
+      const f = await files.open(url, { kind: what === 'audio' ? 'breakdownAudio' : 'breakdown', path: ['salary', 'jacquard', 'breakdowns', item.id], id: ref.id });
+      setShown((s) => ({ ...s, [what]: URL.createObjectURL(f.blob) }));
+    } catch (e) {
+      setShown((s) => ({ ...s, [what]: 'error' }));
+    }
+  }
+  const has = (what) => {
+    const ref = what === 'audio' ? item.audio : item.photo;
+    return !!(ref && (ref === true || ref.id));
+  };
+  if (!has('photo') && !has('audio')) return null;
+  const done = (v) => v && v !== 'loading' && v !== 'error';
+  const btn = (what, label) =>
+    done(shown[what]) ? null : (
+      <button class="chipbtn" disabled={shown[what] === 'loading'} onClick={() => open(what)}>
+        {shown[what] === 'loading' ? '…' : shown[what] === 'error' ? '⚠️ ' + label : label}
+      </button>
+    );
+  return (
+    <div class="media">
+      <div class="chips">
+        {has('photo') && btn('photo', '📷')}
+        {has('audio') && btn('audio', '▶ ' + w('jcPlay'))}
+      </div>
+      {done(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
+      {done(shown.audio) && <audio src={shown.audio} controls autoplay />}
+    </div>
+  );
+}
+
 // Ticks every minute, so "pending" times stay right.
 function useNow() {
   const [now, setNow] = useState(Date.now());
@@ -102,7 +148,7 @@ function useNow() {
 // warn: the office's board, which says when a repair kind has nobody picked.
 // me: the job card's worker ({ id, supervisor }); onConfirm(ticket, ok): where given, a repaired
 // ticket has Yes, working / Not repaired for its reporter and the supervisors.
-export function MachineBoard({ t, card, names, onProblem, warn, me, onConfirm }) {
+export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me, onConfirm }) {
   const w = t || words('en');
   const list = useMachineList();
   const board = useBoard();
@@ -192,8 +238,10 @@ export function MachineBoard({ t, card, names, onProblem, warn, me, onConfirm })
                   <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcNotRepaired')}</button>
                 </div>
               )}
-              {card ? (
-                <MediaBtns t={w} drive={list.drive} card={card} of="breakdown" item={b} />
+              {card || office ? (
+                <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={b} />
+              ) : desk ? (
+                <DeskMedia w={w} item={b} />
               ) : (b.photo || b.audio) ? (
                 <div class="small muted">{b.photo ? '📷 ' : ''}{b.audio ? '🎙️ ' : ''}{w('jcMediaInRepairs')}</div>
               ) : null}
@@ -215,7 +263,7 @@ export function MachineBoard({ t, card, names, onProblem, warn, me, onConfirm })
                     <div class="small">{w('jcSentBy', { name: x.reporter })}{x.note ? ': ' + x.note : ''}</div>
                     {x.repairedBy && <div class="small">🔧 {w('jhRepaired')} · {x.repairedBy}</div>}
                     <div class="small">{by ? '✅ ' + w('jcApprovedBy', { name: by }) : '⚠️ ' + w('jcNotApproved')}</div>
-                    {card && <MediaBtns t={w} drive={list.drive} card={card} of="breakdown" item={x} />}
+                    {card || office ? <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={x} /> : desk ? <DeskMedia w={w} item={x} /> : null}
                     <History w={w} t={x} />
                   </div>
                 );

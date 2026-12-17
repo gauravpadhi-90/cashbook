@@ -320,7 +320,7 @@ export function HomeView({ ctx }) {
       {kpis.length > 0 && <div class="cr-kpis">{kpis}</div>}
       {access.sees('sal_') && (
         <div class="panel cr-board">
-          <MachineBoard warn />
+          <MachineBoard warn desk />
         </div>
       )}
 

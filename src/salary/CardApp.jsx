@@ -729,7 +729,7 @@ const VIEWS = {
   daily: 'Daily total',
 };
 
-function Office({ list, onLock }) {
+function Office({ list, officeId, onLock }) {
   const today = todayIST();
   const workers = list.workers || [];
   const groups = list.groups || [];
@@ -786,7 +786,7 @@ function Office({ list, onLock }) {
   if (view === 'home') {
     body = (
       <>
-        <MachineBoard warn />
+        <MachineBoard warn office={officeId} />
         <OfficeHome od={od} mkey={mkey} today={today} onOpen={openView} />
       </>
     );
@@ -1031,7 +1031,7 @@ export function CardApp() {
       );
     }
     if (!office.ready || !(office.data && office.data.office)) return <div class="center muted" style="text-align:center">Opening the list…</div>;
-    return <Office list={office.data} onLock={lock} />;
+    return <Office list={office.data} officeId={officeId} onLock={lock} />;
   }
 
   if (!validPin(pin)) {

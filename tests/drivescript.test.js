@@ -979,3 +979,14 @@ test('tickets: a Repaired that a save lost comes back on the board; busy phones 
   assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom' }).error, 'busy');
   assert.ok(w.post({ action: 'me', card: cardOf('1111') }).ok);
 });
+
+test('the Office screen (master PIN) opens a breakdown photo and voice; a wrong address gets nothing', () => {
+  const { w } = factory();
+  const office = sha('office-demo');
+  w.docs['salary/jacquard/cards/' + office] = { office: true };
+  w.docs['salary/jacquard/cards/' + sha('not-office')] = { days: {} };
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', audio: Buffer.from('voice').toString('base64') });
+  assert.equal(Buffer.from(w.post({ action: 'media', office, id: r.id, what: 'audio' }).data, 'base64').toString(), 'voice');
+  assert.equal(w.post({ action: 'media', office: sha('not-office'), id: r.id, what: 'audio' }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'media', office: 'x', id: r.id, what: 'audio' }).error, 'not-allowed');
+});
