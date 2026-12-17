@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 20;
+var VERSION = 21;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1853,7 +1853,14 @@ function ringDue() {
   var now = Date.now();
   var props = PropertiesService.getScriptProperties();
   props.setProperty('ringTick', String(now));
-  // My Tasks alerts first, so a problem in the repairs check can't hold them up.
+  // My Tasks first, so a problem in the repairs check can't hold them up: new tasks from the
+  // inbox folder, then the alerts.
+  try {
+    taskInbox(now);
+    props.deleteProperty('inboxError');
+  } catch (e) {
+    props.setProperty('inboxError', String((e && e.message) || e).slice(0, 200));
+  }
   try {
     taskAlerts(now, props);
     props.deleteProperty('taskError');
@@ -2046,5 +2053,103 @@ function taskAlerts(now, props) {
   var keep = {};
   for (var k in sentIds) if (sentIds[k] > now - 3 * 24 * HOUR) keep[k] = sentIds[k];
   if (due.length || Object.keys(keep).length !== Object.keys(sentIds).length) props.setProperty('tSent', JSON.stringify(keep));
+  return n;
+}
+
+// ---- My Tasks inbox ----
+// Claude Duet adds a task by putting a small file in "Tashi files/My Tasks inbox" in this Gmail's
+// Drive. Only files this Gmail owns are read. Each file only ever adds a new task: a task already
+// added is never changed. The file then moves to "Added" (or "Not added" if it can't be read),
+// so nothing is deleted. File: {"title": "...", "due": "2026-12-20", "area": "factory",
+// "owner": "me", "note": "...", "bill": true, "amount": 4500}; only the title is needed.
+var TASK_INBOX = ['My Tasks inbox'];
+var TASK_LIST = 'mytasks/me/tasks';
+var TASK_AREAS = { factory: 1, textile: 1, trading: 1, family: 1, self: 1 };
+var TASK_OWNERS = { me: 1, supervisor: 1, master: 1, dad: 1, claude: 1 };
+var TASK_FILE_BYTES = 8 * 1024;
+var TASK_PER_RUN = 20;
+
+function taskFromFile(raw, now) {
+  if (!raw || typeof raw !== 'object' || Object.prototype.toString.call(raw) === '[object Array]') return null;
+  var title = String(raw.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!title) return null;
+  var due = String(raw.due || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || isNaN(Date.parse(due + 'T00:00:00Z'))) due = '';
+  var amount = Math.max(0, Math.min(100000000, Math.round(Number(raw.amount) || 0)));
+  var bill = raw.bill === true || amount > 0;
+  return {
+    title: title,
+    note: String(raw.note || '').trim().slice(0, 2000),
+    area: TASK_AREAS.hasOwnProperty(raw.area) ? String(raw.area) : 'factory',
+    owner: TASK_OWNERS.hasOwnProperty(raw.owner) ? String(raw.owner) : 'me',
+    due: due,
+    repeat: null,
+    bill: bill,
+    amount: bill ? amount : 0,
+    steps: [],
+    media: [],
+    status: 'open',
+    chases: [],
+    log: {},
+    timer: { start: 0, mins: 0 },
+    firstTop: '',
+    deletedAt: 0,
+    from: 'claude',
+    createdAt: now,
+    createdYmd: new Date(now + IST_OFF).toISOString().slice(0, 10),
+  };
+}
+
+// Adds the record only if there is none with that id yet (true), else leaves it alone (false).
+function ownCreate(list, id, data) {
+  var r = UrlFetchApp.fetch(docUrl(list) + '?documentId=' + encodeURIComponent(id), {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  var code = r.getResponseCode();
+  if (code === 200) return true;
+  if (code === 409) return false;
+  throw new Error('firebase-' + code);
+}
+
+function taskInbox(now) {
+  var inbox = folderFor(TASK_INBOX);
+  var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (!me) return 0;
+  // Collected first, so moving files doesn't upset the list being read.
+  var mine = [];
+  var files = inbox.getFiles();
+  while (files.hasNext() && mine.length < TASK_PER_RUN) {
+    var f = files.next();
+    var owner = '';
+    try {
+      owner = String(f.getOwner().getEmail() || '').toLowerCase();
+    } catch (x) {
+      owner = '';
+    }
+    if (owner === me) mine.push(f); // someone else's file is never read
+  }
+  var done = null;
+  var bad = null;
+  var n = 0;
+  mine.forEach(function (f) {
+    var task = null;
+    if (f.getSize() <= TASK_FILE_BYTES) {
+      try {
+        task = taskFromFile(JSON.parse(f.getBlob().getDataAsString()), now);
+      } catch (x) {
+        task = null;
+      }
+    }
+    if (!task) {
+      f.moveTo(bad || (bad = folderFor(TASK_INBOX.concat(['Not added']))));
+      return;
+    }
+    if (ownCreate(TASK_LIST, 'cd' + sha256hex('inbox:' + f.getId()).slice(0, 18), task)) n++;
+    f.moveTo(done || (done = folderFor(TASK_INBOX.concat(['Added']))));
+  });
   return n;
 }

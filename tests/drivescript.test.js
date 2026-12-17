@@ -108,6 +108,12 @@ function world(source) {
     // The script's own Google token (this Gmail owns the Firebase project): reads everything.
     if (auth === 'Bearer oauth-token') {
       const path = m[2];
+      if (method === 'post' && url.includes('?documentId=')) {
+        const full = path + '/' + decodeURIComponent(url.split('?documentId=')[1]);
+        if (full in docs) return resp(409, '{"error":{"status":"ALREADY_EXISTS"}}');
+        docs[full] = fromFields(JSON.parse(opts.payload).fields || {});
+        return resp(200, '{}');
+      }
       if (method === 'patch') {
         docs[path] = fromFields(JSON.parse(opts.payload).fields || {});
         return resp(200, '{}');
@@ -148,6 +154,7 @@ function world(source) {
       getId: () => f.id,
       isTrashed: () => f.trashed,
       getFoldersByName: (x) => iter(f.kids.filter((k) => k.name === x)),
+      getFiles: () => iter(Object.values(filesById).filter((x) => x.folder === f && !x.trashed)),
       createFolder: (x) => {
         const k = mkFolder(x);
         f.kids.push(k);
@@ -168,6 +175,12 @@ function world(source) {
           getDescription: () => file.desc,
           getBlob: () => blob,
           setTrashed: (t) => (file.trashed = t),
+          owner: 'other@gmail.com',
+          getOwner: () => ({ getEmail: () => file.owner }),
+          moveTo: (to) => {
+            file.folder = to;
+            return file;
+          },
         };
         filesById[id] = file;
         return file;
@@ -1035,4 +1048,49 @@ test('my tasks: the master turns on a phone; due alerts go once, to those phones
   // Off: no more alerts to that phone.
   assert.equal(w.post({ action: 'taskPhoneOff', token: MASTER, fcm: 'mt' + 'a'.repeat(40) }).removed, true);
   assert.equal(w.post({ action: 'taskAlertTest', token: MASTER }).sent, 0);
+});
+
+test('my tasks inbox: a file from this Gmail adds one task, once; nothing is changed or deleted', () => {
+  const w = world();
+  const tashi = w.root.createFolder('Tashi files');
+  const inbox = tashi.createFolder('My Tasks inbox');
+  const put = (name, text) => inbox.createFile(w.ctx.Utilities.newBlob(text, 'application/json', name));
+  const a = put('a.json', JSON.stringify({ title: '  Pay  electricity bill ', due: '2026-12-20', area: 'factory', owner: 'me', amount: 4500, note: 'DGVCL' }));
+  const b = put('b.json', JSON.stringify({ title: 'Call Dad', area: 'nowhere', owner: 'boss', due: 'tomorrow' }));
+  const bad = put('bad.json', 'not json');
+  const empty = put('empty.json', JSON.stringify({ note: 'no title' }));
+  const theirs = put('theirs.json', JSON.stringify({ title: 'From someone else' }));
+  theirs.owner = 'stranger@gmail.com';
+  // A task already there with the same id is never changed.
+  w.ctx.ringDue();
+  const tasks = Object.entries(w.docs).filter(([k]) => k.startsWith('mytasks/me/tasks/'));
+  assert.equal(tasks.length, 2);
+  const byTitle = Object.fromEntries(tasks.map(([k, v]) => [v.title, { k, ...v }]));
+  const t1 = byTitle['Pay electricity bill'];
+  assert.equal(t1.due, '2026-12-20');
+  assert.equal(t1.bill, true);
+  assert.equal(t1.amount, 4500);
+  assert.equal(t1.from, 'claude');
+  assert.equal(t1.status, 'open');
+  assert.equal(t1.deletedAt, 0);
+  assert.match(t1.createdYmd, /^\d{4}-\d{2}-\d{2}$/);
+  const t2 = byTitle['Call Dad'];
+  assert.equal(t2.area, 'factory');
+  assert.equal(t2.owner, 'me');
+  assert.equal(t2.due, '');
+  assert.equal(t2.bill, false);
+  assert.equal(w.props.inboxError, undefined);
+  // Files moved, none deleted; someone else's file left alone and unread.
+  assert.equal(a.folder.name, 'Added');
+  assert.equal(b.folder.name, 'Added');
+  assert.equal(bad.folder.name, 'Not added');
+  assert.equal(empty.folder.name, 'Not added');
+  assert.equal(theirs.folder, inbox);
+  assert.ok([a, b, bad, empty, theirs].every((f) => !f.trashed));
+  // He edits the task in the app; the same file put back adds nothing and changes nothing.
+  w.docs[t1.k].title = 'Edited by Gaurav';
+  a.folder = inbox;
+  w.ctx.ringDue();
+  assert.equal(w.docs[t1.k].title, 'Edited by Gaurav');
+  assert.equal(Object.keys(w.docs).filter((k) => k.startsWith('mytasks/me/tasks/')).length, 2);
 });
