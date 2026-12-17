@@ -11,7 +11,7 @@ import { shortDate, dateOfMs, timeIST } from '../lib/dates.js';
 import { designOn } from '../lib/salary.js';
 import { readDesign, writeBmp, writeEp, summarize, previewPixels, loomName, loomFileError, FEEDER_COLOURS, kindOf, JACQUARDS } from '../lib/loomfile.js';
 import { STATUSES, STATUS_BY_ID, cleanNo, searchDesigns, versionsOf, nextVersion, loomDesigns, isOld, runHistory, feedersList, istDay, pendriveAs } from '../lib/designs.js';
-import { checkOld960, toNew960, newLayoutColours, looksNew960, NEW_LAYOUT } from '../lib/hookLayout.js';
+import { checkOld960, toNew960, newLayoutColours, looksNew960, NEW_LAYOUT, END_SIGNAL } from '../lib/hookLayout.js';
 import { VoiceRec, Voice } from './JobHome.jsx';
 
 const MAX_FILE = 25 * 1024 * 1024;
@@ -353,7 +353,7 @@ function ConvertSheet({ ctx, design, v, onClose }) {
 
   return (
     <Sheet title={'New hook layout: ' + design.no + ' v' + v.n} onClose={st.step === 'saving' ? null : onClose}>
-      <p class="small muted">The hooks move to the new 960 layout. The picks stay as they are. v{v.n} is kept, and the changed file is saved as v{n}.</p>
+      <p class="small muted">The hooks move to the new 960 layout, and the 5-pick signal is added at the end of the saree. The picks stay as they are. v{v.n} is kept, and the changed file is saved as v{n}.</p>
       {st.step === 'reading' && <p class="small">⏳ Opening and checking the file…</p>}
       {st.step === 'bad' && (
         <div class="warn small">
@@ -367,6 +367,7 @@ function ConvertSheet({ ctx, design, v, onClose }) {
             <div class="pl"><span>Picks</span><b>{st.out.picks}</b></div>
             <div class="pl"><span>Over-pick</span><b>hooks 1 and 949</b></div>
             <div class="pl"><span>Signal</span><b>hooks 11 and 959</b></div>
+            <div class="pl"><span>End signal</span><b>last {END_SIGNAL} picks, hooks 11 and 959</b></div>
             <div class="pl"><span>Empty</span><b>2, 3, 950, 951</b></div>
           </div>
           <Preview design={st.out} layout={NEW_LAYOUT} />

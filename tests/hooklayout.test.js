@@ -46,6 +46,9 @@ test('an old file is changed: hooks move, picks stay', () => {
     assert.equal(woven(n, p, 2), false);
   }
   assert.ok(woven(n, 100, 11) && woven(n, 104, 959) && !woven(n, 105, 11)); // signal
+  // The end of the saree: the same signal on the last 5 picks, and not before them.
+  for (let p = d.picks - 5; p < d.picks; p++) assert.ok(woven(n, p, 11) && woven(n, p, 959));
+  assert.ok(!woven(n, d.picks - 6, 11) && !woven(n, d.picks - 6, 959));
   // The first design hook is old 13 at new 4; the last is old 948 at new 958 (959 signal, 960 frame).
   assert.ok(woven(n, 13, 4) && woven(n, 948 % 400, 958) && NEW_960_KIND[960] === 'frame');
   // Saved and read back as a BMP, it is the same.

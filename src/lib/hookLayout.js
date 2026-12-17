@@ -10,6 +10,7 @@
 // The 936 design hooks of the old file (old 13 to 948) fill every other hook, in the same order.
 // Old hooks 5, 10, 12 and 960 are not used. The right side's frame comes from the old right side
 // (old hook + 948). The picks are not changed: only hooks move.
+// End of the saree (owner, Dec 17): the same 5-pick signal on hooks 11 and 959 on the last 5 picks.
 //
 // rows: picks × 120 bytes, hook 1 the highest bit of the first byte, a 1 bit is WHITE (not woven).
 
@@ -22,6 +23,8 @@ const FRAME = { 12: 1, 60: 2, 36: 3, 84: 4, 24: 6, 72: 7, 48: 8, 96: 9 };
 const OVERPICK = [1, 949];
 const SIGNAL = [11, 959];
 const EMPTY = [2, 3, 950, 951];
+// The signal at the end of the saree: the last END_SIGNAL picks.
+export const END_SIGNAL = 5;
 
 // What each hook of the new layout is, 1-based: 'overpick' | 'signal' | 'frame' | 'empty' | 'design'.
 export const NEW_960_KIND = (() => {
@@ -77,7 +80,8 @@ export function checkOld960(design) {
   return { ok: !problems.length, problems };
 }
 
-// The same design with its hooks moved to the new layout: same picks, a 960 jacquard BMP.
+// The same design with its hooks moved to the new layout: same picks, a 960 jacquard BMP, with the
+// 5-pick signal added on the last picks (the end of the saree).
 export function toNew960(design) {
   const { rows, picks } = design;
   const out = new Uint8Array(picks * PER).fill(0xff); // all white
@@ -89,6 +93,11 @@ export function toNew960(design) {
     const nb = (h - 1) >> 3;
     const nm = 1 << (7 - ((h - 1) & 7));
     for (let p = 0; p < picks; p++) if (!(rows[p * PER + ob] & om)) out[p * PER + nb] &= ~nm;
+  }
+  for (const h of SIGNAL) {
+    const nb = (h - 1) >> 3;
+    const nm = 1 << (7 - ((h - 1) & 7));
+    for (let p = Math.max(0, picks - END_SIGNAL); p < picks; p++) out[p * PER + nb] &= ~nm;
   }
   return { picks, rows: out, width: W, jacquard: 960 };
 }
@@ -117,5 +126,5 @@ export function looksNew960(design) {
   const n = (h) => count(column(rows, picks, h));
   if (EMPTY.some((h) => n(h))) return false;
   const sig = n(SIGNAL[0]);
-  return n(OVERPICK[0]) > 0 && sig > 0 && sig <= picks * 0.02;
+  return n(OVERPICK[0]) > 0 && sig > 0 && sig <= picks * 0.02 + END_SIGNAL;
 }
