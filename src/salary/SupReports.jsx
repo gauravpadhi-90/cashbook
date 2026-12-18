@@ -9,7 +9,7 @@ import { fmtInt } from '../lib/beams.js';
 import { stopIcon } from '../lib/today.js';
 import { beamForecast } from '../lib/forecast.js';
 import { weekOf, production, change, scorecard } from '../lib/weekly.js';
-import { periodOf, periodRange, periodLabel, shiftPeriod } from '../lib/salary.js';
+import { periodOf, periodRange, periodLabel, shiftPeriod, buildCardDays, cardGrid, meterValue } from '../lib/salary.js';
 
 const KINDS = [
   ['week', '📈', 'jrWeek'],
@@ -135,47 +135,20 @@ function Beams({ t, d }) {
   );
 }
 
-// One worker's job card, as he sees it on his phone: a line per day, a column per loom, the meters
-// and the totals (from the daily sheet the Google script sends; never his pay).
-const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
-const m2 = (v) => (v ? String(r2(v)) : '');
-function datesBetween(from, to) {
-  const out = [];
-  for (let x = from; x <= to; x = addDays(x, 1)) out.push(x);
-  return out;
-}
+// One worker's job card, as he sees it on his phone: built with the job card's own code
+// (buildCardDays + cardGrid), so a box typed 18+6 counts as 24 just like on his card. Never his pay.
+const m2 = (v) => (v ? String(Math.round((Number(v) || 0) * 100) / 100) : '');
 
 export function workerCard(d, workerId, from, to) {
   const names = Object.fromEntries((d.machines || []).map((m) => [m.id, m.name]));
-  const cols = new Set();
-  const rows = datesBetween(from, to < d.today ? to : d.today).map((date) => {
-    const per = {};
-    let total = 0;
-    const meters = ((d.days || {})[date] || {}).meters || {};
-    for (const [mid, byWorker] of Object.entries(meters)) {
-      const v = Number((byWorker || {})[workerId]) || 0;
-      if (!v) continue;
-      const n = names[mid] || mid;
-      cols.add(n);
-      per[n] = r2((per[n] || 0) + v);
-      total += v;
-    }
-    return { date, per, total: r2(total) };
-  });
-  const machines = [...cols].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }));
-  const totals = {};
-  let grand = 0;
-  for (const r of rows) {
-    for (const [n, v] of Object.entries(r.per)) totals[n] = r2((totals[n] || 0) + v);
-    grand += r.total;
-  }
-  return { machines, rows, totals, grand: r2(grand), worked: rows.filter((r) => r.total > 0).length };
+  const g = cardGrid(buildCardDays(d.days || {}, workerId, names), from, to, d.today);
+  return { ...g, worked: g.rows.filter((r) => r.total > 0).length };
 }
 
 function JobCards({ t, d }) {
   const weavers = useMemo(() => {
     const has = new Set();
-    for (const day of Object.values(d.days || {})) for (const by of Object.values(day.meters || {})) for (const [w, v] of Object.entries(by || {})) if (Number(v)) has.add(w);
+    for (const day of Object.values(d.days || {})) for (const by of Object.values(day.meters || {})) for (const [w, v] of Object.entries(by || {})) if (meterValue(v)) has.add(w);
     return (d.workers || []).filter((w) => has.has(w.id)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   }, [d]);
   const [wid, setWid] = useState('');
