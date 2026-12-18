@@ -417,14 +417,3 @@ tr.sel td { background: var(--soft); }
   table.dtable.grid { font-size: 9px; }
   .ubars { height: 140px; }
 }
-
-/* The supervisor's reports (opened in his job card): the same screens, a row of tabs on top. */
-.desk-app.sdesk { display: block; min-height: 100vh; }
-.sdtabs { position: sticky; top: 0; z-index: 20; display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; background: #fff; border-bottom: 1px solid var(--line); }
-.sdtabs button { flex: none; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 12px; font-size: 14px; font-weight: 700; color: var(--ink); white-space: nowrap; }
-.sdtabs button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
-.sdesk .deskpage { padding: 12px 10px 40px; }
-@media (max-width: 600px) {
-  .sdesk .dgrid { grid-template-columns: minmax(0, 1fr); }
-  .sdesk .dtiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}

@@ -507,12 +507,6 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .pasbeam { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
 .pasbeam input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 15px; border: 1px solid #ddd; border-radius: 8px; }
 
-/* The supervisor's reports: the office screens full screen over the job card */
-.supframe { position: fixed; inset: 0; z-index: 200; background: #fff; display: flex; flex-direction: column; }
-.supbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--primary); color: #fff; }
-.supbar b { font-size: 17px; }
-.supframe iframe { flex: 1; width: 100%; border: 0; }
-
 /* Beams page as tables (beams on machines, month's pessing). */
 .tscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .ctable.btable { font-size: 14px; min-width: 760px; }

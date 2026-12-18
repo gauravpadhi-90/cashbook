@@ -82,7 +82,7 @@ function LoomPanel({ id, ctx }) {
         </>
       )}
       <div class="pacts">
-        {!ctx.readOnly && <button class="btn small" onClick={() => go('sheet')}>📒 Daily sheet</button>}
+        <button class="btn small" onClick={() => go('sheet')}>📒 Daily sheet</button>
         {can('beams') && <button class="btn small alt" onClick={() => go('beams')}>🧵 Beams</button>}
       </div>
     </>
@@ -118,7 +118,7 @@ function WorkerPanel({ id, ctx }) {
         </div>
       ))}
       <div class="pacts">
-        {!ctx.readOnly && <button class="btn small" onClick={() => go('sheet')}>📒 Daily sheet</button>}
+        <button class="btn small" onClick={() => go('sheet')}>📒 Daily sheet</button>
         {can('cards') && <button class="btn small alt" onClick={() => go('cards')}>🪪 Job cards</button>}
         {can('r-workers') && <button class="btn small alt" onClick={() => go('r-workers')}>🏅 Scorecard</button>}
       </div>

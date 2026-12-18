@@ -9,11 +9,10 @@ import { monthKey, monthLabel, todayIST } from '../lib/dates.js';
 import { monthsSince } from '../lib/deskSales.js';
 import { DataTable, PageBar, PeriodPick, Pick, Seg, Chips, excel } from './Table.jsx';
 
-// given: the list already read (the supervisor's reports get it from the Google script).
-function useCol(name, given) {
+function useCol(name) {
   const [st, setSt] = useState({ ready: false, items: [] });
-  useEffect(() => (given ? undefined : sal.watchCol([name], setSt)), [!!given]);
-  return given ? { ready: true, items: given } : st;
+  useEffect(() => sal.watchCol([name], setSt), []);
+  return st;
 }
 
 const IST = { timeZone: 'Asia/Kolkata' };
@@ -33,7 +32,7 @@ const STATE = {
 };
 const FSTATE = { calling: ['warn', 'Ringing'], coming: ['ok', 'Coming'], missed: ['bad', 'Did not answer'], seen: ['ok', 'Seen'], doing: ['warn', 'Doing the work'], done: ['ok', 'Work done'] };
 
-function MediaLinks({ url, of, item, openMedia }) {
+function MediaLinks({ url, of, item }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   async function open(what) {
@@ -42,7 +41,7 @@ function MediaLinks({ url, of, item, openMedia }) {
     try {
       const kind = of + (what === 'audio' ? 'Audio' : '');
       const ref = what === 'audio' ? item.audio : item.photo;
-      const f = openMedia ? await openMedia(of, item, what) : await files.open(url, { kind, path: ['salary', 'jacquard', of === 'breakdown' ? 'breakdowns' : 'faults', item.id], id: ref.id });
+      const f = await files.open(url, { kind, path: ['salary', 'jacquard', of === 'breakdown' ? 'breakdowns' : 'faults', item.id], id: ref.id });
       window.open(URL.createObjectURL(f.blob), '_blank');
     } catch (e) {
       setErr('⚠️');
@@ -61,11 +60,9 @@ function MediaLinks({ url, of, item, openMedia }) {
 export function RepairsPage({ ctx }) {
   const { today } = ctx;
   const url = useDriveUrl();
-  const given = ctx.repairData || null;
-  const bds = useCol('breakdowns', given && given.repairs);
-  const faults = useCol('faults', given && given.faults);
-  const checks = useCol('shiftChecks', given && given.checks);
-  const openMedia = ctx.openMedia;
+  const bds = useCol('breakdowns');
+  const faults = useCol('faults');
+  const checks = useCol('shiftChecks');
   const [tab, setTab] = useState('open');
   const [month, setMonth] = useState(monthKey(today || todayIST()));
   const [loom, setLoom] = useState('');
@@ -95,7 +92,7 @@ export function RepairsPage({ ctx }) {
     { key: 'urgent', label: 'Loom', sort: (r) => (r.urgent ? 0 : 1), cell: (r) => (r.urgent ? <span class="lvl bad">Stopped</span> : <span class="lvl muted">Running</span>) },
     { key: 'by', label: 'Reported by', sort: (r) => r.reporter, cell: (r) => r.reporter },
     { key: 'note', label: 'Note', cell: (r) => r.note || '' },
-    { key: 'media', label: 'Photo / voice', cell: (r) => <MediaLinks url={url} of="breakdown" item={r} openMedia={openMedia} /> },
+    { key: 'media', label: 'Photo / voice', cell: (r) => <MediaLinks url={url} of="breakdown" item={r} /> },
     { key: 'state', label: 'State', sort: (r) => r.state, cell: (r) => <span class={'lvl ' + (STATE[r.state] || STATE.open)[0]}>{(STATE[r.state] || STATE.open)[1]}</span> },
     { key: 'fixer', label: 'Repaired by', sort: (r) => r.repairedBy || '', cell: (r) => r.repairedBy || '—' },
     { key: 'took', label: 'Took', r: true, sort: (r) => r.took, cell: (r) => (r.repairedAt ? hours(r.took) : hours(Date.now() - r.at) + ' so far') },
@@ -108,7 +105,7 @@ export function RepairsPage({ ctx }) {
     { key: 'loom', label: 'Loom', sort: (r) => r.machineName, cell: (r) => r.machineName || '—' },
     { key: 'by', label: 'Sent by', sort: (r) => r.by, cell: (r) => r.by },
     { key: 'note', label: 'Note', cell: (r) => r.note || '' },
-    { key: 'media', label: 'Photo / voice', cell: (r) => <MediaLinks url={url} of="fault" item={r} openMedia={openMedia} /> },
+    { key: 'media', label: 'Photo / voice', cell: (r) => <MediaLinks url={url} of="fault" item={r} /> },
     { key: 'state', label: 'Answer', sort: (r) => r.state, cell: (r) => <span class={'lvl ' + (FSTATE[r.state] || FSTATE.calling)[0]}>{(FSTATE[r.state] || FSTATE.calling)[1]}</span> },
     { key: 'came', label: 'Answered in', r: true, sort: (r) => (r.comingAt || 0) - r.at, cell: (r) => (r.comingAt ? hours(r.comingAt - r.at) : '—') },
   ];

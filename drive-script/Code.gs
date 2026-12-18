@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 25;
+var VERSION = 24;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1627,10 +1627,8 @@ function supReports(req) {
   });
   var beams = listDocs('salary/jacquard/beams').map(function (b) {
     return {
-      id: b.id, machineId: b.machineId, machineName: String(b.machineName || ''), slot: b.slot, date: b.date, at: b.at || 0, meters: Number(b.meters) || 0, beamNo: String(b.beamNo || ''),
+      id: b.id, machineId: b.machineId, slot: b.slot, date: b.date, at: b.at || 0, meters: Number(b.meters) || 0, beamNo: String(b.beamNo || ''),
       finished: b.finished && b.finished.date ? { date: b.finished.date } : null,
-      qualityName: String(b.qualityName || ''), ends: Number(b.ends) || 0, colour: String(b.colour || ''), how: b.how === 'pasrami' ? 'pasrami' : 'pessing',
-      passerId: String(b.passerId || ''), passerName: String(b.passerName || ''), remark: String(b.remark || ''), deleted: !!b.deleted,
     };
   });
   // The days the reports need: the last 10 weeks, and back to the oldest running beam (5 months at most).
@@ -1649,40 +1647,14 @@ function supReports(req) {
   var days = {};
   listDocs('salary/jacquard/days').forEach(function (d) {
     if (d.id < from || d.id > today) return;
-    // Meters, stops, attendance (P, H, A) and the electricity reading: what the office's reports show, no money.
-    days[d.id] = { meters: d.meters || {}, stops: d.stops || {}, attendance: d.attendance || {} };
-    if (typeof d.reading === 'number') days[d.id].reading = d.reading;
+    days[d.id] = { meters: d.meters || {}, stops: d.stops || {} };
   });
   var workers = listDocs('salary/jacquard/workers').map(function (x) { return { id: x.id, name: String(x.name || ''), kind: x.kind || '', active: x.active !== false }; });
-  var qualities = {};
-  listDocs('salary/jacquard/beamQualities').forEach(function (q) { qualities[q.id] = { name: String(q.name || ''), type: q.type || '', active: q.active !== false }; });
-  // Machine repairs, saree faults and shift checks since the same day (no photos: they open one by one).
-  var since = Date.parse(from + 'T00:00:00+05:30');
-  var keepAt = function (x) { return (Number(x.at) || 0) >= since || (x.state && x.state !== 'closed' && x.state !== 'done' && x.state !== 'seen'); };
-  var mediaOf = function (x) { return { photo: x.photo && x.photo.id ? { id: 1 } : null, audio: x.audio && x.audio.id ? { id: 1 } : null }; };
-  var repairs = listDocs('salary/jacquard/breakdowns').filter(keepAt).map(function (x) {
-    var m = mediaOf(x);
-    return {
-      id: x.id, at: Number(x.at) || 0, machineName: String(x.machineName || ''), typeName: String(x.typeName || ''), urgent: !!x.urgent, reporter: String(x.reporter || ''),
-      note: String(x.note || ''), state: String(x.state || 'open'), repairedBy: String(x.repairedBy || ''), repairedAt: Number(x.repairedAt) || 0,
-      rings: Number(x.rings) || 0, reopened: Number(x.reopened) || 0, photo: m.photo, audio: m.audio,
-    };
-  });
-  var faults = listDocs('salary/jacquard/faults').filter(keepAt).map(function (x) {
-    var m = mediaOf(x);
-    return {
-      id: x.id, at: Number(x.at) || 0, worker: String(x.worker || ''), machineName: String(x.machineName || ''), by: String(x.by || ''), note: String(x.note || ''),
-      state: String(x.state || 'calling'), comingAt: Number(x.comingAt) || 0, photo: m.photo, audio: m.audio,
-    };
-  });
-  var checks = listDocs('salary/jacquard/shiftChecks').filter(function (x) { return x.date >= istDate(-2); }).map(function (x) {
-    return { id: x.id, date: x.date, workerId: x.workerId, worker: String(x.worker || ''), shift: x.shift, at: Number(x.at) || 0, items: x.items || {} };
-  });
   var names = {};
   var cfg = ownRead('salary/jacquard') || {};
   var dn = cfg.designNames || {};
   for (var id in dn) names[id] = { name: String((dn[id] && dn[id].name) || '') };
-  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names, beamQualities: qualities, repairs: repairs, faults: faults, checks: checks };
+  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names };
 }
 
 // At the start and end of a shift the worker marks each of his looms OK or Problem.
@@ -1733,7 +1705,7 @@ function media(req) {
   var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
   var d = ownRead(path);
   if (!d) throw new Error('not-found');
-  var ok = office || w.supervisor || (req.of === 'fault' ? d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
+  var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
   var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
