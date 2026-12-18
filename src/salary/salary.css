@@ -501,3 +501,8 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .jreport .jrbig { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 6px 0 10px; }
 .jreport .jrbig b { font-size: 26px; }
 .jreport td { white-space: normal; }
+
+/* Beam pasrami: each ticked machine's beam no. and meters */
+.pasbeams { margin-top: 6px; }
+.pasbeam { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
+.pasbeam input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 15px; border: 1px solid #ddd; border-radius: 8px; }

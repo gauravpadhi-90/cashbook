@@ -96,7 +96,7 @@ export function makeBeamStore(backend) {
     savePasrami({ quality, machines, date, passer, remark, email, by }) {
       const ids = [];
       const writes = [];
-      for (const { machine, slot } of machines) {
+      for (const { machine, slot, beamNo, meters } of machines) {
         const id = backend.newId();
         ids.push({ machineId: machine.id, id });
         writes.push({
@@ -111,8 +111,8 @@ export function makeBeamStore(backend) {
             ends: patternEnds(quality.pattern),
             pattern: quality.pattern || [],
             colour: '',
-            beamNo: '',
-            meters: 0,
+            beamNo: String(beamNo || '').trim().slice(0, 30),
+            meters: Number(meters) > 0 ? Number(meters) : 0,
             date,
             passerId: passer ? passer.id : '',
             passerName: passer ? passer.name : '',

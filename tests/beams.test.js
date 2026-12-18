@@ -290,13 +290,16 @@ test('Beam pasrami payments: tick machines, bill typed by hand, paid, discount, 
   // The stores: pasrami saved per machine; a cash payment goes in the cashbook and is binned on delete.
   const backend = checked(createLocalBackend());
   const bs = makeBeamStore(backend);
-  const { ids, done } = bs.savePasrami({ quality: KZ, machines: [{ machine: M3, slot: 1 }, { machine: { id: 'm4', name: 'M4' }, slot: 1 }], date: '2026-12-10', passer: null, remark: 'Empty looms', email: 'o@x.in', by: 'Office' });
+  const { ids, done } = bs.savePasrami({ quality: KZ, machines: [{ machine: M3, slot: 1 }, { machine: { id: 'm4', name: 'M4' }, slot: 1, beamNo: ' 512 ', meters: '1450' }], date: '2026-12-10', passer: null, remark: 'Empty looms', email: 'o@x.in', by: 'Office' });
   await done;
   assert.equal(ids.length, 2);
   const saved = await backend.read(['salary', 'jacquard', 'beams', ids[0].id]);
   assert.equal(saved.how, 'pasrami');
   assert.equal(saved.meters, 0);
   assert.equal(saved.remark, 'Empty looms');
+  const saved2 = await backend.read(['salary', 'jacquard', 'beams', ids[1].id]);
+  assert.equal(saved2.beamNo, '512');
+  assert.equal(saved2.meters, 1450);
   const ss = makeSalaryStore(backend);
   await ss.savePasramiPay({ date: '2026-12-12', beams: [{ id: ids[0].id, machineName: 'M3' }, { id: ids[1].id, machineName: 'M4' }], settles: [], bill: 5000, paid: 4500, discount: 500, pending: 0, mode: 'cash', remark: '', email: 'o@x.in' }, 'Office');
   const pays = await new Promise((res) => backend.watchCol(['salary', 'jacquard', 'pasramiPays'], (st) => st.ready && res(st.items)));

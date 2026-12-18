@@ -382,6 +382,9 @@ function PasramiFields({ ctx, passers, onDone }) {
   const looms = sortByName(data.machineList.filter((m) => m.active !== false));
   const [qid, setQid] = useState('');
   const [ticks, setTicks] = useState({});
+  // Each ticked machine's beam no. and meters (from its beam card), both optional.
+  const [nos, setNos] = useState({});
+  const [mts, setMts] = useState({});
   const [date, setDate] = useState(today);
   const [passerId, setPasserId] = useState('');
   const [remark, setRemark] = useState('');
@@ -416,7 +419,7 @@ function PasramiFields({ ctx, passers, onDone }) {
     try {
       const { ids, done } = beamStore.savePasrami({
         quality: { id: qid, ...quality },
-        machines: ticked.map((r) => ({ machine: r.machine, slot: r.slot })),
+        machines: ticked.map((r) => ({ machine: r.machine, slot: r.slot, beamNo: nos[r.key] || '', meters: Number(mts[r.key]) || 0 })),
         date,
         passer: data.workers[passerId] || null,
         remark,
@@ -440,7 +443,7 @@ function PasramiFields({ ctx, passers, onDone }) {
   return (
     <>
       <label class="f">Beam quality
-        <select value={qid} onChange={(e) => { setQid(e.target.value); setTicks({}); }}>
+        <select value={qid} onChange={(e) => { setQid(e.target.value); setTicks({}); setNos({}); setMts({}); }}>
           <option value="">Choose</option>
           {qualities.map((q) => <option key={q.id} value={q.id}>{q.name}{q.type ? ' · ' + (q.type === 'gada' ? 'Gada' : 'Pattern') : ''}</option>)}
         </select>
@@ -460,6 +463,18 @@ function PasramiFields({ ctx, passers, onDone }) {
               </label>
             ))}
           </div>
+          {ticked.length > 0 && (
+            <div class="pasbeams">
+              <p class="small muted" style="margin:8px 0 4px">Beam no. and meters from each beam card (can be added later with Change details).</p>
+              {ticked.map((r) => (
+                <div class="pasbeam" key={r.key}>
+                  <b>{r.machine.name}{rows.some((x) => x.machine.id === r.machine.id && x.slot !== r.slot) ? ' · ' + beamName(r.slot) : ''}</b>
+                  <input placeholder="Beam no." value={nos[r.key] || ''} maxLength={30} onInput={(e) => setNos({ ...nos, [r.key]: e.target.value })} />
+                  <input placeholder="Meters" type="number" inputMode="decimal" value={mts[r.key] || ''} onInput={(e) => setMts({ ...mts, [r.key]: e.target.value })} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <div class="grid2">
@@ -561,7 +576,7 @@ function PasramiPaySheet({ ctx, onClose }) {
         {unpaid.map((b) => (
           <label class="row pasrow" key={b.id}>
             <input type="checkbox" checked={!!ticks[b.id]} onChange={(e) => setTicks({ ...ticks, [b.id]: e.target.checked })} />
-            <span class="grow"><b>{b.machineName}</b> · {b.qualityName}<span class="small muted"> · {shortDate(b.date)}{b.remark ? ' · ' + b.remark : ''}</span></span>
+            <span class="grow"><b>{b.machineName}</b> · {b.qualityName}{b.beamNo ? ' · No. ' + b.beamNo : ''}{b.meters > 0 ? ' · ' + fmtInt(b.meters) + ' m' : ''}<span class="small muted"> · {shortDate(b.date)}{b.remark ? ' · ' + b.remark : ''}</span></span>
           </label>
         ))}
         {pendings.length > 0 && (
@@ -648,7 +663,7 @@ function FinishForm({ ctx, machine, onClose }) {
       {running.map((b) => (
         <label class="row" style="gap:10px;margin-bottom:10px" key={b.id}>
           <input type="checkbox" checked={!!on[b.id]} onChange={(e) => setOn({ ...on, [b.id]: e.target.checked })} />
-          <span>{beamName(b.slot)} · {isPasrami(b) ? b.qualityName + ' · pasrami' : 'No. ' + b.beamNo + ' · pessing'} {shortDate(b.date)}</span>
+          <span>{beamName(b.slot)} · {isPasrami(b) ? b.qualityName + (b.beamNo ? ' · No. ' + b.beamNo : '') + ' · pasrami' : 'No. ' + b.beamNo + ' · pessing'} {shortDate(b.date)}</span>
         </label>
       ))}
       {running.length > 0 && (
@@ -781,10 +796,10 @@ function BeamDetail({ ctx, beamId, waiting, onClose }) {
       )}
       {editing && form && (
         <div class="card">
-          {form.how !== 'pasrami' && <div class="grid2">
+          <div class="grid2">
             <label class="f">Beam no.<input value={form.beamNo} onInput={(e) => setForm({ ...form, beamNo: e.target.value })} /></label>
             <label class="f">Meters<input type="number" inputMode="decimal" value={form.meters} onInput={(e) => setForm({ ...form, meters: e.target.value })} /></label>
-          </div>}
+          </div>
           {colours.length > 0 && (
             <div class="chips">
               {colours.map((c) => <button key={c} class={form.colour === c ? 'on' : ''} onClick={() => setForm({ ...form, colour: c })}>{c}</button>)}
@@ -1001,7 +1016,7 @@ export function BeamsView({ ctx }) {
                     {b && st.state === 'finished' && <span><span class="chip warn">Waiting for pessing</span> beran {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
                     {b && st.state === 'running' && (
                       <span>
-                        <span class="chip ok">Running</span> {isPasrami(b) ? <>{b.qualityName} · pasrami {shortDate(b.date)}</> : <>No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)}</>} · {fmtInt(st.meters)} m woven
+                        <span class="chip ok">Running</span> {isPasrami(b) ? <>{b.qualityName}{b.beamNo ? ' · No. ' + b.beamNo : ''}{b.meters > 0 ? ' · ' + fmtInt(b.meters) + ' m' : ''} · pasrami {shortDate(b.date)}</> : <>No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)}</>} · {fmtInt(st.meters)} m woven
                         {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
                         <ForecastLine beam={b} days={data.days} today={today} />
                       </span>
