@@ -1,0 +1,2632 @@
+// Tashi files: keeps the apps' files (beam card photos, challan photos, bank statements) in this Gmail's Google
+// Drive, in a folder called "Tashi files", and sends the Production app's phone notifications. Once a day
+// (at the hour the master picks) it checks the day's production and tells the master's phone about
+// problems only; on a normal day it sends nothing.
+// Paste it from the app (P&L › Setup › Google Drive › Copy script); don't change it by hand.
+//
+// Every request from the apps carries the person's app login. Before keeping, opening or binning a
+// file, the script asks Firebase, with that same login, for the record the file belongs to, so
+// Firebase's safety rules decide: a login that may not see the record gets nothing.
+//
+// For the master login only, it also updates itself and Firebase's safety rules (P&L › Setup). The
+// new code and rules come only from the app's own website, never from the phone that asks; the
+// rules there carry placeholders, and the two login emails are filled in here.
+
+var PROJECT = '%%PROJECT%%';
+var APP = '%%APP%%';
+var VERSION = 24;
+var ROOT = 'Tashi files';
+var MAX_BYTES = 10 * 1024 * 1024;
+// A full saree design file (BMP or EP) can be bigger than a photo.
+var DESIGN_BYTES = 25 * 1024 * 1024;
+var BEAM_NAMES = { 1: 'Gada beam', 2: 'Pattern beam' };
+// The Google permissions this script has (the same list as appsscript.json). An update that needs
+// more can't be done from the app: it is pasted once more by hand, so Google can ask.
+var SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/script.external_request',
+  'https://www.googleapis.com/auth/firebase.messaging',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/script.projects',
+  'https://www.googleapis.com/auth/script.deployments',
+  'https://www.googleapis.com/auth/firebase',
+  'https://www.googleapis.com/auth/datastore',
+  'https://www.googleapis.com/auth/script.scriptapp',
+];
+var EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,24}$/;
+
+// The records a file can belong to.
+var PATHS = {
+  beam: /^salary\/jacquard\/beams\/[A-Za-z0-9]{8,40}$/,
+  challan: /^salary\/jacquard\/challans\/[A-Za-z0-9]{8,40}$/,
+  bank: /^bank\/(jacquard|viscose|personal)\/uploads\/[A-Za-z0-9_-]{8,60}$/,
+  report: /^salary\/jacquard\/beamReports\/[A-Za-z0-9]{10,40}$/,
+  breakdown: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
+  breakdownAudio: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
+  fault: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
+  faultAudio: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
+  designFile: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
+  designAudio: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
+  designPhoto: /^salary\/jacquard\/designLib\/[A-Za-z0-9]{8,40}$/,
+  designJob: /^salary\/jacquard\/designJobs\/[A-Za-z0-9]{8,40}$/,
+};
+
+var ACTIONS = {
+  ping: ping,
+  put: filePut,
+  get: fileGet,
+  bin: fileBin,
+  register: register,
+  unregister: unregister,
+  notify: notify,
+  cardPhoto: cardPhoto,
+  testPush: testPush,
+  update: selfUpdate,
+  rules: rulesStatus,
+  rulesUpdate: rulesUpdate,
+  rulesBack: rulesBack,
+  alertStatus: alertStatus,
+  alertSetup: alertSetup,
+  alertTest: alertTest,
+  me: me,
+  phoneOn: phoneOn,
+  phoneOff: phoneOff,
+  bdReport: bdReport,
+  bdRepaired: bdRepaired,
+  bdConfirm: bdConfirm,
+  bdStart: bdStart,
+  bdPass: bdPass,
+  repairReport: repairReport,
+  fault: fault,
+  faultComing: faultComing,
+  faultReply: faultReply,
+  supReports: supReports,
+  shiftCheck: shiftCheck,
+  media: media,
+  designAssign: designAssign,
+  designs: designs,
+  designGet: designGet,
+  designLoaded: designLoaded,
+  designCheck: designCheck,
+  designJobPhoto: designJobPhoto,
+  designChecked: designChecked,
+  taskPhoneOn: taskPhoneOn,
+  taskPhoneOff: taskPhoneOff,
+  taskAlertTest: taskAlertTest,
+  staffList: staffList,
+  staffSync: staffSync,
+  staffChase: staffChase,
+  staffTaskDone: staffTaskDone,
+  staffTaskVoice: staffTaskVoice,
+  sharedNotify: sharedNotify,
+};
+
+// These change the repair board or the tickets. Two phones at the same moment would each read the
+// board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
+// so the worker's approve box went away). They run one at a time.
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1 };
+
+function withLock(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('busy');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet() {
+  return reply({ ok: true, version: VERSION });
+}
+
+function doPost(e) {
+  var req;
+  try {
+    req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (x) {
+    return reply({ ok: false, error: 'bad-request', version: VERSION });
+  }
+  var fn = ACTIONS[req.action];
+  if (!fn) return reply({ ok: false, error: 'unknown-action', version: VERSION });
+  try {
+    var out = (ONE_AT_A_TIME[req.action] ? withLock(function () { return fn(req); }) : fn(req)) || {};
+    out.ok = true;
+    out.version = VERSION;
+    return reply(out);
+  } catch (x) {
+    return reply({ ok: false, error: String((x && x.message) || x), version: VERSION });
+  }
+}
+
+function reply(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---- Firebase, asked with the person's own login ----
+
+function docUrl(path) {
+  return 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents/' + path;
+}
+
+// The record, or null if there is none. Throws when the login may not see it.
+function readDoc(path, token) {
+  var opts = { muteHttpExceptions: true };
+  if (token) opts.headers = { Authorization: 'Bearer ' + token };
+  var r = UrlFetchApp.fetch(docUrl(path), opts);
+  var code = r.getResponseCode();
+  if (code === 200) return decodeFields(JSON.parse(r.getContentText()).fields || {});
+  if (code === 404) return null;
+  if (code === 401) throw new Error('login-expired');
+  if (code === 403) throw new Error('not-allowed');
+  throw new Error('firebase-' + code);
+}
+
+function decodeValue(v) {
+  if (v == null) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('timestampValue' in v) return Date.parse(v.timestampValue);
+  if ('nullValue' in v) return null;
+  if ('mapValue' in v) return decodeFields(v.mapValue.fields || {});
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(decodeValue);
+  return null;
+}
+
+function decodeFields(f) {
+  var o = {};
+  for (var k in f) o[k] = decodeValue(f[k]);
+  return o;
+}
+
+// The email inside the login token. Read only after Firebase has accepted the token.
+function tokenEmail(token) {
+  var part = String(token || '').split('.')[1] || '';
+  while (part.length % 4) part += '=';
+  var json = Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString();
+  return String(JSON.parse(json).email || '').toLowerCase();
+}
+
+function checkPath(kind, path) {
+  var re = PATHS[kind];
+  if (!re || !re.test(String(path || ''))) throw new Error('bad-path');
+}
+
+// A beam keeps its card photo in "photo", a delivery challan its challan photo in "photo", a bank
+// upload its statement file in "drive".
+function fileRef(doc, kind) {
+  if (kind === 'breakdownAudio' || kind === 'faultAudio' || kind === 'designAudio') return (doc && doc.audio) || {};
+  // A design version keeps its saree file in "file"; a design the woven saree's photo, a loom's
+  // design job the photo of the loaded design, in "photo".
+  if (kind === 'designFile') return (doc && doc.file) || {};
+  if (kind === 'designPhoto' || kind === 'designJob') return (doc && doc.photo) || {};
+  return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' || kind === 'breakdown' || kind === 'fault' ? doc.photo : doc.drive)) || {};
+}
+
+// A beam passed from a worker's Beam passed report keeps the report's photo: the file was made for
+// the report, so it is checked against the report (which must still point to that same file).
+function photoOwner(doc, kind, path, id, token) {
+  var ref = fileRef(doc, kind);
+  if (kind !== 'beam' || !ref.report) return path;
+  var rp = 'salary/jacquard/beamReports/' + String(ref.report);
+  checkPath('report', rp);
+  var rep = readDoc(rp, token);
+  if (!rep || fileRef(rep, 'report').id !== id) throw new Error('not-found');
+  return rp;
+}
+
+// ---- Files ----
+
+function ping(req) {
+  readDoc('settings/drive', req.token); // any real app login may read it
+  // Check it works also makes sure the 15-minute repairs timer is there, and says when it last ran.
+  var timer = { made: false, lastRun: 0, biramError: '' };
+  try {
+    var had = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === RING_FN; });
+    ensureRingTimer();
+    timer.made = !had;
+    var props = PropertiesService.getScriptProperties();
+    timer.lastRun = Number(props.getProperty('ringTick')) || 0;
+    timer.biramError = props.getProperty('biramError') || '';
+    timer.repairError = props.getProperty('repairError') || '';
+  } catch (e) {
+    timer.error = String((e && e.message) || e).slice(0, 200);
+  }
+  return { email: Session.getEffectiveUser().getEmail(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit(), canUpdate: true, timer: timer };
+}
+
+function filePut(req) {
+  checkPath(req.kind, req.path);
+  var doc = readDoc(req.path, req.token);
+  if (!doc) throw new Error('not-found');
+  var ref = fileRef(doc, req.kind);
+  // The app first marks the record "sending" with this login; only a login allowed to change the
+  // record can do that, so a login that may only see it can't add files.
+  if (ref.state !== 'sending' || String(ref.email || '').toLowerCase() !== tokenEmail(req.token)) throw new Error('not-allowed');
+  if (!(ref.at > Date.now() - 24 * 3600 * 1000)) throw new Error('too-late');
+  var bytes = Utilities.base64Decode(String(req.data || ''));
+  if (!bytes.length || bytes.length > (req.kind === 'designFile' ? DESIGN_BYTES : MAX_BYTES)) throw new Error('bad-size');
+  var file = folderFor(req.folders).createFile(Utilities.newBlob(bytes, cleanMime(req.mime), cleanName(req.name) || 'file'));
+  file.setDescription('tashi:' + req.path);
+  return { id: file.getId(), size: bytes.length };
+}
+
+function fileGet(req) {
+  checkPath(req.kind, req.path);
+  // A report can be read by its id without a login, so its photo needs the Beams tick too.
+  if (req.kind === 'report') checkBeams(req.token);
+  var doc = readDoc(req.path, req.token);
+  if (!doc || fileRef(doc, req.kind).id !== req.id) throw new Error('not-found');
+  var file = ourFile(req.id, photoOwner(doc, req.kind, req.path, req.id, req.token));
+  var blob = file.getBlob();
+  return { name: file.getName(), mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// To the bin: only a file whose record is gone, or no longer points to it (a new photo).
+function fileBin(req) {
+  checkPath(req.kind, req.path);
+  var doc = readDoc(req.path, req.token);
+  if (doc && fileRef(doc, req.kind).id === req.id) throw new Error('in-use');
+  ourFile(req.id, req.path).setTrashed(true);
+  return { binned: true };
+}
+
+// Only files this script made for that record.
+function ourFile(id, path) {
+  var file;
+  try {
+    file = DriveApp.getFileById(String(id));
+  } catch (x) {
+    throw new Error('not-found');
+  }
+  if (file.getDescription() !== 'tashi:' + path) throw new Error('not-ours');
+  return file;
+}
+
+function folderFor(parts) {
+  var names = [ROOT].concat((parts || []).map(cleanName).filter(function (n) { return n; })).slice(0, 5);
+  var props = PropertiesService.getScriptProperties();
+  var key = 'f:' + names.join('/');
+  var id = props.getProperty(key);
+  if (id) {
+    try {
+      var f = DriveApp.getFolderById(id);
+      if (!f.isTrashed()) return f;
+    } catch (x) {
+      // gone: made again below
+    }
+  }
+  var folder = DriveApp.getRootFolder();
+  for (var i = 0; i < names.length; i++) {
+    var it = folder.getFoldersByName(names[i]);
+    folder = it.hasNext() ? it.next() : folder.createFolder(names[i]);
+  }
+  props.setProperty(key, folder.getId());
+  return folder;
+}
+
+function cleanName(s) {
+  return String(s || '').replace(/[\\/:*?"<>|#\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+function cleanMime(m) {
+  m = String(m || '');
+  return /^[a-z]+\/[a-z0-9.+-]+$/i.test(m) ? m : 'application/octet-stream';
+}
+
+// ---- Phone notifications (beam finished) ----
+
+// Only a login that may see the beams (the Beams tick) may get the notifications.
+function checkBeams(token) {
+  var r = UrlFetchApp.fetch(docUrl('salary/jacquard/beamReports') + '?pageSize=1', { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+  var code = r.getResponseCode();
+  if (code === 401) throw new Error('login-expired');
+  if (code !== 200) throw new Error('not-allowed');
+}
+
+function hex(bytes) {
+  return bytes.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
+function shortHash(s) {
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s)).slice(0, 32);
+}
+
+function register(req) {
+  checkBeams(req.token);
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  var v = { fcm: fcm, email: tokenEmail(req.token), name: cleanName(req.name), at: Date.now() };
+  PropertiesService.getScriptProperties().setProperty('p:' + shortHash(fcm), JSON.stringify(v));
+  return { registered: true };
+}
+
+function unregister(req) {
+  checkBeams(req.token);
+  PropertiesService.getScriptProperties().deleteProperty('p:' + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+function phones() {
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf('p:') !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      v.key = k;
+      out.push(v);
+    } catch (x) {
+      // skip a broken entry
+    }
+  }
+  return out;
+}
+
+// A worker's job card sent a Beam finished report: tell every phone that gets notifications.
+// Anyone may call it, so it only ever sends one notification for a new report of the last 30 minutes.
+function notify(req) {
+  var id = String(req.report || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) throw new Error('bad-report');
+  var cache = CacheService.getScriptCache();
+  if (cache.get('n:' + id)) return { sent: 0, already: true };
+  var rep = readDoc('salary/jacquard/beamReports/' + id, null);
+  if (!rep || rep.state !== 'new') throw new Error('not-found');
+  if (!(rep.at > Date.now() - 30 * 60 * 1000)) throw new Error('too-late');
+  cache.put('n:' + id, '1', 21600);
+  try {
+    markBiram(rep, id);
+  } catch (e) {
+    // the board waits for the next report
+  }
+  if (rep.kind === 'pass') {
+    return send(phones(), 'Beam pessing?', (rep.machineName || 'A machine') + ', sent by ' + (rep.worker || 'a worker') + ' with a photo. Tap to check.', 'beam-' + id);
+  }
+  var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
+  var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
+  return send(phones(), 'Beam beran?', body, 'beam-' + id);
+}
+
+// Beam beran puts the loom on the board in purple until its Beam pessing comes.
+function markBiram(rep, id) {
+  if (!rep.machineId) return;
+  var b = readBoard();
+  if (rep.kind === 'pass') {
+    if (!b.biram[rep.machineId]) return;
+    delete b.biram[rep.machineId];
+  } else {
+    b.biram[rep.machineId] = { report: id, at: rep.at || Date.now(), worker: cleanName(rep.worker || ''), slots: rep.slots || [] };
+  }
+  writeBoard(b, people());
+}
+
+// Every hour the board is checked against the beam reports of the last 7 days: a loom whose
+// newest report is Beam beran (not marked wrong by the office) shows purple; Beam pessing clears it.
+function rebuildBiram(b, now) {
+  var since = now - 7 * 24 * HOUR;
+  var latest = {};
+  listDocs('salary/jacquard/beamReports').forEach(function (r) {
+    if (!r.machineId || !(r.at > since) || r.state === 'no') return;
+    if (!latest[r.machineId] || r.at > latest[r.machineId].at) latest[r.machineId] = r;
+  });
+  var out = {};
+  for (var mid in latest) {
+    var r = latest[mid];
+    if (r.kind !== 'pass') out[mid] = { report: r.id, at: r.at, worker: cleanName(r.worker || ''), slots: r.slots || [] };
+  }
+  // A beam marked beran in the office (Beams tab), with no Beam pessing saved after it, is purple
+  // too, unless a worker has since sent Beam pessing for that loom.
+  var cur = {};
+  listDocs('salary/jacquard/beams').forEach(function (x) {
+    if (!x.machineId) return;
+    var k = x.machineId + ':' + x.slot;
+    var c = cur[k];
+    if (!c || x.date > c.date || (x.date === c.date && (x.at || 0) > (c.at || 0))) cur[k] = x;
+  });
+  for (var key in cur) {
+    var bm = cur[key];
+    if (!bm.finished || !bm.finished.date || out[bm.machineId]) continue;
+    var finAt = bm.finished.at || Date.parse(bm.finished.date + 'T00:00:00+05:30') || 0;
+    var lr = latest[bm.machineId];
+    if (lr && lr.kind === 'pass' && lr.at > finAt) continue;
+    out[bm.machineId] = { report: '', at: finAt, worker: cleanName(bm.finished.sentBy || bm.finished.by || ''), slots: [bm.slot] };
+  }
+  b.biram = out;
+  b.biramAt = now;
+}
+
+// A worker's job card (no login) sends the photo of a Beam passed report: the beam cart at its loom.
+// Anyone may call it, so it takes one photo, once, for a new Beam passed report of the last two hours
+// that has none yet. The file is made for that report, so only a login that may see the report can
+// open it. The job card then writes the file's id on the report.
+var CARD_PHOTO_BYTES = 1024 * 1024;
+function cardPhoto(req) {
+  var id = String(req.report || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) throw new Error('bad-report');
+  var path = 'salary/jacquard/beamReports/' + id;
+  var cache = CacheService.getScriptCache();
+  if (cache.get('p:' + id)) throw new Error('already');
+  var rep = readDoc(path, null);
+  if (!rep || rep.state !== 'new' || rep.kind !== 'pass') throw new Error('not-found');
+  if (rep.photo) throw new Error('already');
+  if (!(rep.at > Date.now() - 2 * 3600 * 1000)) throw new Error('too-late');
+  var bytes = Utilities.base64Decode(String(req.data || ''));
+  if (!bytes.length || bytes.length > CARD_PHOTO_BYTES) throw new Error('bad-size');
+  var name = istDate(0) + ' ' + cleanName(rep.machineName || 'Loom') + ' passed by ' + cleanName(rep.worker || 'worker') + '.jpg';
+  var file = folderFor(['Beam carts', rep.machineName || 'Loom']).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
+  file.setDescription('tashi:' + path);
+  cache.put('p:' + id, '1', 21600);
+  return { id: file.getId(), size: bytes.length };
+}
+
+function testPush(req) {
+  checkBeams(req.token);
+  var email = tokenEmail(req.token);
+  var mine = phones().filter(function (p) { return p.email === email; });
+  if (!mine.length) throw new Error('no-phone');
+  return send(mine, 'Test notification', 'Beam finished reports will come like this.', 'test');
+}
+
+function send(list, title, body, tag, page) {
+  if (!list.length) return { sent: 0 };
+  var auth = ScriptApp.getOAuthToken();
+  var link = APP + 'production/#' + (page || 'beams');
+  var reqs = list.map(function (p) {
+    return {
+      url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
+      payload: JSON.stringify({ message: { token: p.fcm, data: { title: title, body: body, tag: tag, link: link }, webpush: { headers: { Urgency: 'high', TTL: '86400' } } } }),
+    };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  var props = PropertiesService.getScriptProperties();
+  var sent = 0;
+  var errors = [];
+  res.forEach(function (r, i) {
+    var code = r.getResponseCode();
+    if (code === 200) {
+      sent++;
+      return;
+    }
+    var text = r.getContentText();
+    if (code === 404 || /UNREGISTERED/.test(text)) props.deleteProperty(list[i].key);
+    errors.push(code + ': ' + text.slice(0, 300));
+  });
+  if (!sent && errors.length) throw new Error('push-failed ' + errors[0]);
+  return { sent: sent, failed: errors.length };
+}
+
+// ---- Updates from the app (the master login only) ----
+
+// Only the master may list the logins (access/), so Firebase's answer tells the master apart.
+function checkMaster(token) {
+  if (!token) throw new Error('not-master');
+  var r = UrlFetchApp.fetch(docUrl('access') + '?pageSize=1', { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+  var code = r.getResponseCode();
+  if (code === 401) throw new Error('login-expired');
+  if (code !== 200) throw new Error('not-master');
+  return tokenEmail(token);
+}
+
+// A file from the app's own website (published with the app), never from the caller.
+function fromApp(path) {
+  var r = UrlFetchApp.fetch(APP + path + '?t=' + Date.now(), { muteHttpExceptions: true, followRedirects: true });
+  if (r.getResponseCode() !== 200) throw new Error('not-ready');
+  return r.getContentText('UTF-8');
+}
+
+function shortError(text) {
+  try {
+    var j = JSON.parse(text);
+    return String((j.error && j.error.message) || text).slice(0, 200);
+  } catch (x) {
+    return String(text).slice(0, 200);
+  }
+}
+
+function apiResult(r, api) {
+  var code = r.getResponseCode();
+  var text = r.getContentText();
+  if (code >= 200 && code < 300) return text ? JSON.parse(text) : {};
+  if (/has not enabled the Apps Script API/i.test(text)) throw new Error('script-api-off');
+  // The API is off for the script's own Google Cloud project (not the Gmail's setting): keep
+  // Google's words, so the app can show exactly what to turn on.
+  if (/SERVICE_DISABLED|has not been used in project|it is disabled/i.test(text)) throw new Error(api + '-project-off ' + shortError(text));
+  if (code === 401 || code === 403) throw new Error(api + '-refused ' + shortError(text));
+  throw new Error(api + '-' + code + ' ' + shortError(text));
+}
+
+function googleApi(api, method, url, body) {
+  var opts = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } };
+  // Firebase's Rules API is counted on the Firebase project (this Gmail is an Owner of it).
+  if (api === 'rules') opts.headers['x-goog-user-project'] = PROJECT;
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  return apiResult(UrlFetchApp.fetch(url, opts), api);
+}
+
+// Update script: the new code and settings from the app's website, put in this script, then the
+// web app link moves to that version (the link stays the same).
+function selfUpdate(req) {
+  checkMaster(req.token);
+  var want = Number(req.want) || 0;
+  if (want <= VERSION) return { same: true };
+  var m = String(req.url || '').match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,})\/exec$/);
+  if (!m) throw new Error('bad-url');
+  var code = fromApp('drive-script/Code.gs');
+  var v = code.match(/var VERSION = (\d+);/);
+  // The placeholders are spelled in pieces here, so filling them in doesn't touch these lines.
+  var project = '%' + '%PROJECT%' + '%';
+  var app = '%' + '%APP%' + '%';
+  if (!v || Number(v[1]) !== want || code.indexOf("'" + project + "'") < 0 || code.indexOf("'" + app + "'") < 0) throw new Error('not-ready');
+  var settings = fromApp('drive-script/appsscript.json');
+  var extra = (JSON.parse(settings).oauthScopes || []).filter(function (s) { return SCOPES.indexOf(s) < 0; });
+  if (extra.length) throw new Error('needs-permission');
+  var source = code.split(project).join(PROJECT).split(app).join(APP);
+  var base = 'https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId();
+  googleApi('script', 'put', base + '/content', {
+    files: [
+      { name: 'Code', type: 'SERVER_JS', source: source },
+      { name: 'appsscript', type: 'JSON', source: settings },
+    ],
+  });
+  var made = googleApi('script', 'post', base + '/versions', { description: 'Tashi files ' + want });
+  googleApi('script', 'put', base + '/deployments/' + m[1], {
+    deploymentConfig: { scriptId: ScriptApp.getScriptId(), versionNumber: made.versionNumber, manifestFileName: 'appsscript', description: 'Tashi files ' + want },
+  });
+  return { updated: true, to: want };
+}
+
+// The rules compared by their words: spaces and line breaks don't count.
+function rulesHash(text) {
+  var plain = String(text || '').replace(/\s+/g, ' ').trim();
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, plain, Utilities.Charset.UTF_8)).slice(0, 32);
+}
+
+var RULES_API = 'https://firebaserules.googleapis.com/v1/';
+
+function releasePath() {
+  return 'projects/' + PROJECT + '/releases/cloud.firestore';
+}
+
+// The rules Firebase uses now.
+function liveRules() {
+  var rel = googleApi('rules', 'get', RULES_API + releasePath());
+  var name = String(rel.rulesetName || '');
+  if (!/^projects\/[^/]+\/rulesets\/[A-Za-z0-9-]+$/.test(name)) throw new Error('rules-unknown');
+  var set = googleApi('rules', 'get', RULES_API + name);
+  var files = (set.source && set.source.files) || [];
+  return { name: name, text: files.map(function (f) { return f.content || ''; }).join('\n') };
+}
+
+function release(name) {
+  googleApi('rules', 'patch', RULES_API + releasePath(), { release: { name: releasePath(), rulesetName: name } });
+}
+
+// Whether the rules in Firebase are the app's (the app compares the words' hash with its own).
+function rulesStatus(req) {
+  checkMaster(req.token);
+  var live = liveRules();
+  var props = PropertiesService.getScriptProperties();
+  return { hash: rulesHash(live.text), back: !!props.getProperty('rules:prev') && props.getProperty('rules:mine') === live.name };
+}
+
+// Update safety rules: the rules from the app's website with the two login emails filled in.
+// Google checks them before they go live; the rules they replace are kept for Put back.
+function rulesUpdate(req) {
+  var caller = checkMaster(req.token);
+  var me = String(req.me || '').toLowerCase();
+  var shared = String(req.shared || '').toLowerCase();
+  if (me !== caller) throw new Error('not-master'); // the login that asks stays the master
+  if (!EMAIL.test(me) || !EMAIL.test(shared) || shared === me) throw new Error('bad-email');
+  var template = fromApp('firestore.rules');
+  if (rulesHash(template) !== String(req.want || '')) throw new Error('not-ready');
+  if (template.indexOf("'replace-with-your-email'") < 0 || template.indexOf("'replace-with-cashbook-email'") < 0) throw new Error('not-ready');
+  var text = template.replace(/replace-with-cashbook-email/g, shared).replace(/replace-with-your-email/g, me);
+  if (rulesHash(text) !== String(req.hash || '')) throw new Error('not-ready');
+  var live = liveRules();
+  if (rulesHash(live.text) === rulesHash(text)) return { same: true };
+  var made = googleApi('rules', 'post', RULES_API + 'projects/' + PROJECT + '/rulesets', { source: { files: [{ name: 'firestore.rules', content: text }] } });
+  release(made.name);
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('rules:prev', live.name);
+  props.setProperty('rules:mine', made.name);
+  return { updated: true };
+}
+
+// Put back the old rules: the ones the last update replaced, while that update is still the live one.
+function rulesBack(req) {
+  checkMaster(req.token);
+  var props = PropertiesService.getScriptProperties();
+  var prev = props.getProperty('rules:prev');
+  if (!prev || props.getProperty('rules:mine') !== liveRules().name) throw new Error('nothing-to-put-back');
+  release(prev);
+  props.deleteProperty('rules:prev');
+  props.deleteProperty('rules:mine');
+  return { back: true };
+}
+
+// ---- The evening check (the master's phone, problems only) ----
+// Reads the day as this Gmail (an Owner of the Firebase project), so it needs no app login. Settings
+// in the script's properties: alert = { on, hour, email } (email: the master's, whose phones get it).
+
+var ALERT_FN = 'eveningCheck';
+var ALERT_HOURS = [17, 18, 19, 20, 21, 22];
+var LOOK_BACK = 14;
+var STOP_WORDS = { beam: 'no beam', repair: 'repair', worker: 'no worker', design: 'design change', power: 'no power', yarn: 'no yarn', other: 'other reason' };
+
+function alertSettings() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('alert') || '{}') || {};
+  } catch (x) {
+    return {};
+  }
+}
+
+function alertLast() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('alert:last') || 'null');
+  } catch (x) {
+    return null;
+  }
+}
+
+function alertStatus(req) {
+  checkMaster(req.token);
+  var a = alertSettings();
+  return { on: !!a.on, hour: a.hour || 19, last: alertLast() };
+}
+
+// Turns the evening check on (at an hour from 5 to 10 pm) or off. One daily trigger at most.
+function alertSetup(req) {
+  var email = checkMaster(req.token);
+  var on = !!req.on;
+  var hour = Number(req.hour) || 19;
+  if (ALERT_HOURS.indexOf(hour) < 0) throw new Error('bad-hour');
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === ALERT_FN) ScriptApp.deleteTrigger(t);
+  });
+  if (on) ScriptApp.newTrigger(ALERT_FN).timeBased().everyDays(1).atHour(hour).inTimezone('Asia/Kolkata').create();
+  PropertiesService.getScriptProperties().setProperty('alert', JSON.stringify({ on: on, hour: hour, email: email }));
+  return { on: on, hour: hour, last: alertLast() };
+}
+
+// The master taps Check now: today's problems are sent to the master's phones, or a line that all is fine.
+function alertTest(req) {
+  var email = checkMaster(req.token);
+  var date = istDate(0);
+  var problems = dayProblems(date);
+  var mine = phones().filter(function (p) { return p.email === email; });
+  if (!mine.length) throw new Error('no-phone');
+  var r = send(mine, alertTitle(problems), problems.length ? problems.join('\n') : 'Nothing needs you today.', 'evening-' + date, 'today');
+  return { problems: problems, sent: r.sent };
+}
+
+// Run by the daily trigger.
+function eveningCheck() {
+  var a = alertSettings();
+  if (!a.on || !a.email) return;
+  var date = istDate(0);
+  var problems = dayProblems(date);
+  var sent = 0;
+  if (problems.length) {
+    var mine = phones().filter(function (p) { return p.email === a.email; });
+    sent = send(mine, alertTitle(problems), problems.join('\n'), 'evening-' + date, 'today').sent;
+  }
+  PropertiesService.getScriptProperties().setProperty('alert:last', JSON.stringify({ date: date, problems: problems.length, sent: sent, at: Date.now() }));
+}
+
+function alertTitle(problems) {
+  if (!problems.length) return 'Tashi Creation: all fine today';
+  return 'Tashi Creation: ' + problems.length + (problems.length > 1 ? ' things need' : ' thing needs') + ' you today';
+}
+
+// "2026-12-11" in India, n days from today.
+function istDate(n) {
+  var d = new Date(Date.now() + (330 + n * 1440) * 60000);
+  return d.toISOString().slice(0, 10);
+}
+
+function addDay(ymd, n) {
+  var d = new Date(ymd + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Every record in a list (e.g. salary/jacquard/machines), read as this Gmail.
+function listDocs(path) {
+  var out = [];
+  var next = '';
+  for (var guard = 0; guard < 20; guard++) {
+    var url = docUrl(path) + '?pageSize=300' + (next ? '&pageToken=' + encodeURIComponent(next) : '');
+    var r = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+    var j = JSON.parse(r.getContentText() || '{}');
+    (j.documents || []).forEach(function (d) {
+      var o = decodeFields(d.fields || {});
+      o.id = String(d.name).split('/').pop();
+      out.push(o);
+    });
+    next = j.nextPageToken || '';
+    if (!next) break;
+  }
+  return out;
+}
+
+function meterValue(v) {
+  if (typeof v === 'number') return isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
+  if (typeof v !== 'string' || !v) return 0;
+  var sum = 0;
+  v.split('+').forEach(function (part) {
+    var n = Number(part);
+    if (part !== '' && isFinite(n) && n > 0) sum += n;
+  });
+  return Math.round(sum * 100) / 100;
+}
+
+function loomMeters(day, machineId) {
+  var cells = ((day && day.meters) || {})[machineId] || {};
+  var sum = 0;
+  for (var w in cells) sum += meterValue(cells[w]);
+  return Math.round(sum * 100) / 100;
+}
+
+function byName(a, b) {
+  return String(a.name).localeCompare(String(b.name), 'en', { numeric: true });
+}
+
+// The same checks as the app's Today tab (src/lib/today.js dayProblems), in plain English lines.
+function dayProblems(date) {
+  var days = {};
+  for (var i = 0; i <= LOOK_BACK; i++) {
+    var ymd = addDay(date, -i);
+    days[ymd] = readDoc('salary/jacquard/days/' + ymd, ScriptApp.getOAuthToken()) || {};
+  }
+  var machines = listDocs('salary/jacquard/machines').filter(function (m) { return m.active !== false; }).sort(byName);
+  var workers = listDocs('salary/jacquard/workers');
+  var reports = listDocs('salary/jacquard/beamReports');
+  return problemLines(date, days, machines, workers, reports);
+}
+
+function problemLines(date, days, machines, workers, reports) {
+  var day = days[date] || {};
+  var stops = day.stops || {};
+  var out = [];
+  var silent = [];
+  var stopped = [];
+  var low = [];
+  machines.forEach(function (m) {
+    var meters = loomMeters(day, m.id);
+    if (meters > 0) {
+      var runs = [];
+      for (var i = 1; i <= LOOK_BACK; i++) {
+        var x = loomMeters(days[addDay(date, -i)], m.id);
+        if (x > 0) runs.push(x);
+      }
+      if (runs.length >= 3) {
+        var usual = Math.round(runs.reduce(function (a, b) { return a + b; }, 0) / runs.length);
+        if (meters < usual / 2) low.push(m.name + ' ' + meters + ' of usual ' + usual);
+      }
+    } else if (stops[m.id]) stopped.push(m.name + ' (' + (STOP_WORDS[stops[m.id]] || stops[m.id]) + ')');
+    else silent.push(m.name);
+  });
+  if (silent.length) out.push('No meters and no reason: ' + silent.join(', '));
+  if (stopped.length) out.push('Not running: ' + stopped.join(', '));
+  if (low.length) out.push('Low meters: ' + low.join(', '));
+  if (typeof day.reading !== 'number') out.push('No DGVCL meter reading');
+  var att = day.attendance || {};
+  var missing = workers
+    .filter(function (w) { return w.active !== false && (w.kind === 'monthly' || w.kind === 'daily') && !att[w.id]; })
+    .sort(byName)
+    .map(function (w) { return w.name; });
+  if (missing.length) out.push('No attendance: ' + missing.join(', '));
+  var waiting = reports.filter(function (r) { return r.state === 'new'; }).length;
+  if (waiting) out.push(waiting + ' beam report' + (waiting > 1 ? 's' : '') + ' not checked');
+  return out;
+}
+
+// ---- Breakdowns, saree faults and shift checks (the job card's Android app) ----
+//
+// The job card has no login: a worker opens it with his 4-digit PIN, which gives his card's address
+// (sha256 of 'cashbook-card:' + PIN). Every request below carries that address, and the script
+// finds the worker it belongs to from the PINs, read as this Gmail (which owns the Firebase project).
+// The script alone writes breakdowns, faults and shift checks; the apps only read them.
+//
+// A breakdown: a worker reports a loom with a photo and a voice message, for one kind of repair
+// (set in the Salary app › More › Repairs). The repair people of that kind and the supervisors get
+// a ringing call on the Android app, again every hour (urgent: the loom is stopped) or every 6 hours
+// (can wait), until one marks it Repaired; then the worker who reported it confirms (No: it rings
+// again). A saree fault: the supervisor sends a worker a photo and a voice message; the worker's
+// phone rings every 15 minutes until he taps Coming.
+//
+// A kind of repair can have a back-up (the main master): its first people (the helper) get the
+// call; the back-up gets a note. When the first person taps Need master, or nobody taps I'm on it
+// in time (30 minutes when the loom is stopped, 3 hours when it can wait), the back-up's phone rings.
+// The back-up and the supervisors see a report of how the first people work.
+//
+// The board (a public record at an address every job card works out) lists what is open now, so
+// the job cards show it live; the 15-minute timer reads it to know what rings next.
+
+var REPAIR_SETUP = 'salary/jacquard/repairs/setup';
+var HOUR = 3600 * 1000;
+var FAULT_EVERY = 15 * 60 * 1000;
+var FAULT_FOR = 2 * HOUR;
+var MEDIA_BYTES = 2 * 1024 * 1024;
+var RING_FN = 'ringDue';
+var CARD = /^[0-9a-f]{64}$/;
+var RID = /^[A-Za-z0-9]{12,40}$/;
+var PASS_URGENT = 30 * 60 * 1000;
+var PASS_WAIT = 3 * HOUR;
+
+function sha256hex(s) {
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
+}
+
+function boardPath() {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-board');
+}
+
+// Read as this Gmail (no safety rules), or null when there is none.
+function ownRead(path) {
+  var r = UrlFetchApp.fetch(docUrl(path), { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  var code = r.getResponseCode();
+  if (code === 404) return null;
+  if (code !== 200) throw new Error('firebase-' + code);
+  return decodeFields(JSON.parse(r.getContentText() || '{}').fields || {});
+}
+
+function encodeValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Math.round(v) === v ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (Object.prototype.toString.call(v) === '[object Array]') return { arrayValue: { values: v.map(encodeValue) } };
+  return { mapValue: { fields: encodeFields(v) } };
+}
+
+function encodeFields(o) {
+  var f = {};
+  for (var k in o) if (o[k] !== undefined) f[k] = encodeValue(o[k]);
+  return f;
+}
+
+// Writes the whole record, as this Gmail.
+function ownWrite(path, data) {
+  var r = UrlFetchApp.fetch(docUrl(path), {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+}
+
+function newId() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+}
+
+function repairSetup() {
+  var s = ownRead(REPAIR_SETUP) || {};
+  return { types: s.types || [], supervisors: s.supervisors || [] };
+}
+
+// Every active worker with his card's address, and what he does in repairs.
+function people() {
+  var setup = repairSetup();
+  var pays = {};
+  listDocs('salary/jacquard/workerPay').forEach(function (p) {
+    if (p.pin) pays[p.id] = p.pin;
+  });
+  var out = {};
+  listDocs('salary/jacquard/workers').forEach(function (w) {
+    if (w.active === false || !pays[w.id]) return;
+    out[w.id] = { id: w.id, name: w.name || '', card: sha256hex('cashbook-card:' + pays[w.id]), types: [], backup: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
+  });
+  setup.types.forEach(function (t) {
+    (t.people || []).forEach(function (id) {
+      if (out[id]) out[id].types.push(t.id);
+    });
+    (t.backup || []).forEach(function (id) {
+      if (out[id] && out[id].types.indexOf(t.id) < 0) out[id].backup.push(t.id);
+    });
+  });
+  return { byId: out, setup: setup };
+}
+
+// The worker a card belongs to.
+function whoIs(card, ps) {
+  if (!CARD.test(String(card || ''))) throw new Error('bad-card');
+  for (var id in ps.byId) if (ps.byId[id].card === card) return ps.byId[id];
+  throw new Error('no-card');
+}
+
+function typeOf(ps, id) {
+  for (var i = 0; i < ps.setup.types.length; i++) if (ps.setup.types[i].id === id) return ps.setup.types[i];
+  return null;
+}
+
+function me(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  return {
+    worker: { id: w.id, name: w.name },
+    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name, backup: (t.backup || []).length > 0 }; }),
+    mine: w.types,
+    backup: w.backup,
+    supervisor: w.supervisor,
+    // The supervisor picks the worker a saree fault goes to.
+    workers: w.supervisor ? Object.keys(ps.byId).map(function (id) { return { id: id, name: ps.byId[id].name }; }).sort(byName) : [],
+    // ... and the loom first: its workers come ready ticked.
+    machineWorkers: w.supervisor ? lastLoomWorkers() : {},
+  };
+}
+
+// The Android app's phone, for one worker. One phone per worker app; a new one replaces nothing.
+function phoneOn(req) {
+  var w = whoIs(req.card, people());
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  // The phone's language (picked on the job card), so a task from My Tasks rings in it.
+  var lang = PHONE_LANGS.indexOf(String(req.lang || '')) >= 0 ? String(req.lang) : '';
+  PropertiesService.getScriptProperties().setProperty('a:' + shortHash(fcm), JSON.stringify({ fcm: fcm, worker: w.id, lang: lang, at: Date.now() }));
+  ensureRingTimer();
+  return { registered: true };
+}
+
+var PHONE_LANGS = ['en', 'hi', 'or'];
+
+function phoneOff(req) {
+  whoIs(req.card, people());
+  PropertiesService.getScriptProperties().deleteProperty('a:' + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+function appPhones(workerIds) {
+  var want = {};
+  workerIds.forEach(function (id) { want[id] = true; });
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf('a:') !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      v.key = k;
+      if (want[v.worker]) out.push(v);
+    } catch (x) {
+      // skip a broken entry
+    }
+  }
+  return out;
+}
+
+// To the Android app: kind 'ring' rings until it is opened; 'note' sounds once; 'stop' ends a ring.
+// Phones ring only from 8:30 AM to 8:30 PM (India time). At other times a ring becomes a
+// quiet notification, and reminders wait until 8:30 AM.
+var RING_FROM = 8 * 60 + 30;
+var RING_TO = 20 * 60 + 30;
+var IST_OFF = 330 * 60 * 1000;
+
+function quietNow(now) {
+  var m = Math.floor(((now + IST_OFF) % (24 * HOUR)) / 60000);
+  return m < RING_FROM || m >= RING_TO;
+}
+
+// The next 8:30 AM, India time.
+function nextMorning(now) {
+  var dayStart = now - ((now + IST_OFF) % (24 * HOUR));
+  var at = dayStart + RING_FROM * 60000;
+  return at > now ? at : at + 24 * HOUR;
+}
+
+// byLang (optional): { hi: { title, body }, or: {...}, en: {...} }, the words for a phone in that
+// language; a phone with none of them gets title and body.
+function ring(workerIds, kind, id, title, body, page, byLang) {
+  var list = appPhones(workerIds);
+  if (!list.length) return 0;
+  var night = kind === 'ring' && quietNow(Date.now());
+  if (night) kind = 'note';
+  var auth = ScriptApp.getOAuthToken();
+  var reqs = list.map(function (p) {
+    var w = (byLang && byLang[p.lang]) || { title: title, body: body };
+    var t = (night ? '🌙 ' : '') + (w.title || '');
+    var b = w.body || '';
+    return {
+      url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
+      payload: JSON.stringify({ message: { token: p.fcm, data: { kind: kind, id: id, title: t, body: b, page: page || '' }, android: { priority: 'HIGH', ttl: kind === 'stop' ? '86400s' : '3600s' } } }),
+    };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  var props = PropertiesService.getScriptProperties();
+  var sent = 0;
+  res.forEach(function (r, i) {
+    if (r.getResponseCode() === 200) return sent++;
+    if (r.getResponseCode() === 404 || /UNREGISTERED/.test(r.getContentText())) props.deleteProperty(list[i].key);
+  });
+  return sent;
+}
+
+function ensureRingTimer() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === RING_FN; });
+  if (!has) ScriptApp.newTrigger(RING_FN).timeBased().everyMinutes(15).create();
+}
+
+// Saree faults are private: the full list is kept where only office logins can read it, and each
+// worker (and the supervisor who sent it) gets his own copy in a record only his job card can find.
+var FAULTS_PRIV = 'salary/jacquard/repairs/faults';
+
+function faultsPath(card) {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-faults:' + card);
+}
+
+function readBoard() {
+  var b = ownRead(boardPath()) || {};
+  var pf = ownRead(FAULTS_PRIV);
+  return {
+    open: b.open || [],
+    faults: pf ? pf.faults || [] : b.faults || [],
+    checks: b.checks || {},
+    biram: b.biram || {},
+    biramAt: b.biramAt || 0,
+    handover: b.handover || {},
+    faultSig: pf ? pf.sig || '' : '',
+    faultPeople: pf ? pf.people || [] : [],
+  };
+}
+
+function writeBoard(b, ps) {
+  ownWrite(boardPath(), {
+    board: true,
+    at: Date.now(),
+    ver: VERSION,
+    types: ps.setup.types.map(function (t) { return { id: t.id, name: t.name }; }),
+    open: b.open,
+    faults: [],
+    checks: b.checks,
+    biram: b.biram || {},
+    biramAt: b.biramAt || 0,
+    handover: b.handover || {},
+  });
+  var sig = JSON.stringify(b.faults);
+  if (sig === b.faultSig) return;
+  var who = {};
+  b.faults.forEach(function (f) {
+    who[f.workerId] = true;
+    who[f.byId] = true;
+  });
+  (b.faultPeople || []).forEach(function (id) { who[id] = true; });
+  var people = [];
+  Object.keys(who).forEach(function (id) {
+    var p = ps.byId[id];
+    if (!p) return;
+    var mine = b.faults.filter(function (f) { return f.workerId === id; });
+    var sent = b.faults.filter(function (f) { return f.byId === id; });
+    ownWrite(faultsPath(p.card), { faultsDoc: true, at: Date.now(), mine: mine, sent: sent });
+    if (mine.length || sent.length) people.push(id);
+  });
+  ownWrite(FAULTS_PRIV, { faults: b.faults, sig: sig, people: people, at: Date.now() });
+  b.faultSig = sig;
+  b.faultPeople = people;
+}
+
+// The voice message or photo sent with a report, kept in Google Drive for that record.
+function keepMedia(path, folders, name, data, mime) {
+  if (!data) return null;
+  var bytes = Utilities.base64Decode(String(data));
+  if (!bytes.length || bytes.length > MEDIA_BYTES) throw new Error('bad-size');
+  var file = folderFor(folders).createFile(Utilities.newBlob(bytes, cleanMime(mime), cleanName(name)));
+  file.setDescription('tashi:' + path);
+  return { id: file.getId(), size: bytes.length, mime: cleanMime(mime) };
+}
+
+// Who a breakdown rings now: its first people (stage 'first') or, once passed, its back-up people;
+// the supervisors always. all: everyone who may act on it (to stop the ringing).
+function repairers(ps, typeId, except, stage) {
+  var out = [];
+  for (var id in ps.byId) {
+    var w = ps.byId[id];
+    var first = w.types.indexOf(typeId) >= 0;
+    var back = w.backup.indexOf(typeId) >= 0;
+    var hit = stage === 'all' ? first || back : stage === 'master' ? back || (first && !hasBackup(ps, typeId)) : first;
+    if (id !== except && (w.supervisor || hit)) out.push(id);
+  }
+  return out;
+}
+
+function hasBackup(ps, typeId) {
+  var t = typeOf(ps, typeId);
+  return !!(t && (t.backup || []).length);
+}
+
+function backupPeople(ps, typeId, except) {
+  return Object.keys(ps.byId).filter(function (id) { return id !== except && ps.byId[id].backup.indexOf(typeId) >= 0; });
+}
+
+// Who may act on a breakdown: its first people, its back-up people, the supervisors.
+function mayRepair(w, typeId) {
+  return w.supervisor || w.types.indexOf(typeId) >= 0 || w.backup.indexOf(typeId) >= 0;
+}
+
+function supervisors(ps) {
+  return Object.keys(ps.byId).filter(function (id) { return ps.byId[id].supervisor; });
+}
+
+function bdTitle(d) {
+  return (d.urgent ? '🚨 ' : '🔧 ') + d.machineName + ' · ' + d.typeName;
+}
+
+function bdBody(d) {
+  return 'Sent by ' + d.reporter + (d.note ? ': ' + d.note : '') + (d.urgent ? ' · Loom stopped' : ' · Can wait');
+}
+
+function summary(d) {
+  return {
+    id: d.id, machineId: d.machineId, machineName: d.machineName, type: d.type, typeName: d.typeName, urgent: d.urgent,
+    state: d.state, reporterId: d.reporterId, reporter: d.reporter, note: d.note || '', at: d.at, nextRing: d.nextRing || 0,
+    repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
+    stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
+    passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
+  };
+}
+
+// ---- Tickets: every machine problem has a number and keeps its history ----
+//
+// A public record (like the board) lists the tickets of the last 30 days and every one still open,
+// each with its history: reported, started, passed to master, repaired, approved or sent back,
+// with who and when. The machine board shows them under each loom.
+var TICKET_DAYS = 30;
+var TICKET_NO = 'salary/jacquard/repairs/ticketNo';
+
+function ticketsPath() {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-tickets');
+}
+
+function ticketOf(d) {
+  var t = summary(d);
+  t.closedAt = d.closedAt || 0;
+  t.history = (d.history || []).slice(-30).map(function (h) {
+    return { at: h.at || 0, what: String(h.what || ''), by: String(h.by || ''), note: String(h.note || '').slice(0, 120) };
+  });
+  return t;
+}
+
+function keepTicket(t, now) {
+  return t.state !== 'closed' || (t.closedAt || t.at) > now - TICKET_DAYS * 24 * HOUR;
+}
+
+function writeTickets(list) {
+  var now = Date.now();
+  list = list.filter(function (t) { return keepTicket(t, now); }).sort(function (a, b) { return b.at - a.at; }).slice(0, 500);
+  ownWrite(ticketsPath(), { tickets: true, at: now, ver: VERSION, list: list });
+}
+
+// One ticket changed: put its new copy in the list.
+function saveTicket(d) {
+  var cur = ownRead(ticketsPath());
+  var list = ((cur && cur.list) || []).filter(function (t) { return t.id !== d.id; });
+  list.push(ticketOf(d));
+  writeTickets(list);
+}
+
+// Numbers every breakdown that has none yet (oldest first) and gives the next number. Run under
+// the lock, so two tickets never share a number.
+function numberTickets(all) {
+  var c = ownRead(TICKET_NO);
+  var next = (c && c.next) || 1;
+  all.forEach(function (d) {
+    if (d.no >= next) next = d.no + 1;
+  });
+  all
+    .filter(function (d) { return !d.no; })
+    .sort(function (a, b) { return (a.at || 0) - (b.at || 0); })
+    .forEach(function (d) {
+      d.no = next++;
+      var id = d.id;
+      delete d.id;
+      ownWrite('salary/jacquard/breakdowns/' + id, d);
+      d.id = id;
+    });
+  ownWrite(TICKET_NO, { next: next });
+  return next;
+}
+
+function nextTicketNo() {
+  var c = ownRead(TICKET_NO);
+  if (!c || !c.next) {
+    var next = numberTickets(listDocs('salary/jacquard/breakdowns'));
+    c = { next: next };
+  }
+  ownWrite(TICKET_NO, { next: c.next + 1 });
+  return c.next;
+}
+
+// The board and the tickets, made again from the breakdown records themselves, so a change that
+// a save lost comes back. The 15-minute timer runs it.
+function rebuildRepairs(b) {
+  var all = listDocs('salary/jacquard/breakdowns');
+  numberTickets(all);
+  b.open = all.filter(function (d) { return d.state !== 'closed'; }).map(summary).sort(function (x, y) { return x.at - y.at; });
+  writeTickets(all.map(ticketOf));
+}
+
+function bdReport(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var t = typeOf(ps, String(req.type || ''));
+  if (!t) throw new Error('bad-type');
+  var mid = String(req.machineId || '');
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(mid)) throw new Error('bad-machine');
+  var m = ownRead('salary/jacquard/machines/' + mid);
+  if (!m || m.active === false) throw new Error('bad-machine');
+  var b = readBoard();
+  for (var i = 0; i < b.open.length; i++) {
+    if (b.open[i].machineId === mid && b.open[i].type === t.id && b.open[i].state === 'open') return { id: b.open[i].id, already: true };
+  }
+  var id = newId();
+  var path = 'salary/jacquard/breakdowns/' + id;
+  var now = Date.now();
+  var urgent = !!req.urgent;
+  var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
+  var d = {
+    machineId: mid, machineName: m.name || 'Loom', type: t.id, typeName: t.name, urgent: urgent, note: cleanName(req.note || ''),
+    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1, stage: 'first',
+    photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
+    audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    history: [{ at: now, what: 'reported', by: w.name }],
+    no: nextTicketNo(),
+  };
+  ownWrite(path, d);
+  d.id = id;
+  b.open.push(summary(d));
+  writeBoard(b, ps);
+  saveTicket(d);
+  ensureRingTimer();
+  var rang = ring(repairers(ps, t.id, w.id, 'first'), 'ring', id, bdTitle(d), bdBody(d), 'repairs');
+  // The back-up (main master) hears of it once, without ringing.
+  ring(backupPeople(ps, t.id, w.id), 'note', id, '👀 ' + bdTitle(d), bdBody(d), 'repairs');
+  return { id: id, rang: rang };
+}
+
+// A breakdown this card may act on: the repair people of its kind and the supervisors fix it;
+// the worker who reported it (or a supervisor) confirms it.
+function loadBd(id) {
+  if (!RID.test(String(id || ''))) throw new Error('bad-id');
+  var path = 'salary/jacquard/breakdowns/' + id;
+  var d = ownRead(path);
+  if (!d) throw new Error('not-found');
+  d.id = id;
+  return { d: d, path: path };
+}
+
+function saveBd(x, b, ps) {
+  var d = x.d;
+  var id = d.id;
+  delete d.id;
+  ownWrite(x.path, d);
+  d.id = id;
+  b.open = b.open.filter(function (s) { return s.id !== id; });
+  if (d.state !== 'closed') b.open.push(summary(d));
+  writeBoard(b, ps);
+  saveTicket(d);
+}
+
+function bdRepaired(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  if (!d.startedAt) {
+    d.startedAt = now;
+    d.startedBy = w.name;
+    d.startedById = w.id;
+  }
+  d.state = 'repaired';
+  d.repairedAt = now;
+  d.repairedBy = w.name;
+  d.repairedById = w.id;
+  d.history = (d.history || []).concat([{ at: now, what: 'repaired', by: w.name, note: cleanName(req.note || '') }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
+  ring([d.reporterId], 'note', d.id, '✅ ' + d.machineName + ' repaired', w.name + ' says it is repaired. Check it and confirm.', 'home');
+  return { state: d.state };
+}
+
+function bdConfirm(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (d.state !== 'repaired') throw new Error('not-repaired');
+  var now = Date.now();
+  if (req.ok) {
+    d.state = 'closed';
+    d.closedAt = now;
+    d.history = (d.history || []).concat([{ at: now, what: 'confirmed', by: w.name }]);
+    saveBd(x, readBoard(), ps);
+    return { state: d.state };
+  }
+  d.state = 'open';
+  d.reopened = (d.reopened || 0) + 1;
+  d.rings = (d.rings || 0) + 1;
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: 'not repaired', by: w.name, note: cleanName(req.note || '') }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, w.id, d.stage || 'first'), 'ring', d.id, '↩️ ' + bdTitle(d), w.name + ' says it is still not repaired.', 'repairs');
+  return { state: d.state };
+}
+
+// I'm on it: the repair person has started. The ringing stops; he gets the reminders from now on.
+function bdStart(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  d.startedAt = now;
+  d.startedBy = w.name;
+  d.startedById = w.id;
+  if (w.backup.indexOf(d.type) >= 0 && (d.stage || 'first') === 'first') {
+    d.stage = 'master';
+    d.passedAt = d.passedAt || now;
+    d.passWhy = d.passWhy || 'took';
+  }
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: 'started', by: w.name }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, w.id, 'all'), 'stop', d.id);
+  return { state: d.state, startedAt: now };
+}
+
+// Need master: the first person can't fix it; the back-up's phone rings.
+function bdPass(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  if (!hasBackup(ps, d.type)) throw new Error('no-backup');
+  var now = Date.now();
+  passBd(d, now, 'asked', w.name, cleanName(req.note || ''));
+  saveBd(x, readBoard(), ps);
+  ring([w.id], 'stop', d.id);
+  ring(repairers(ps, d.type, w.id, 'master'), 'ring', d.id, '🙋 ' + bdTitle(d), w.name + ' needs you: could not repair it.' + (d.note ? ' ' + d.note : ''), 'repairs');
+  return { state: d.state, stage: d.stage };
+}
+
+function passBd(d, now, why, by, note) {
+  d.stage = 'master';
+  d.passedAt = now;
+  d.passWhy = why;
+  d.startedAt = 0;
+  d.startedBy = '';
+  d.startedById = '';
+  d.rings = (d.rings || 0) + 1;
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: why === 'late' ? 'passed: nobody started' : 'passed to master', by: by, note: note || '' }]);
+}
+
+// How the repair people worked in the last days (for the back-up people and the supervisors):
+// per person, jobs repaired, minutes to start and to repair, jobs passed to the master (asked or
+// late), jobs the worker said were still not repaired.
+function repairReport(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!(w.supervisor || w.backup.length)) throw new Error('not-allowed');
+  var days = Math.min(31, Math.max(1, Number(req.days) || 7));
+  var since = Date.now() - days * 24 * HOUR;
+  var kinds = w.supervisor ? null : w.backup;
+  var rows = {};
+  var row = function (id, name) {
+    if (!rows[id]) rows[id] = { id: id, name: name || (ps.byId[id] && ps.byId[id].name) || '?', done: 0, startMin: 0, starts: 0, fixMin: 0, fixes: 0, asked: 0, late: 0, reopened: 0, open: 0 };
+    return rows[id];
+  };
+  listDocs('salary/jacquard/breakdowns').forEach(function (d) {
+    if (!(d.at >= since)) return;
+    if (kinds && kinds.indexOf(d.type) < 0) return;
+    (d.history || []).forEach(function (h) {
+      if (h.what === 'passed to master') {
+        var who = Object.keys(ps.byId).filter(function (id) { return ps.byId[id].name === h.by; })[0];
+        if (who) row(who, h.by).asked++;
+      }
+    });
+    if (d.passWhy === 'late') {
+      Object.keys(ps.byId).forEach(function (id) {
+        if (ps.byId[id].types.indexOf(d.type) >= 0 && hasBackup(ps, d.type)) row(id).late++;
+      });
+    }
+    if (d.repairedById) {
+      var r = row(d.repairedById, d.repairedBy);
+      r.done++;
+      var from = d.stage === 'master' && d.passedAt ? d.passedAt : d.at;
+      if (d.startedAt && d.startedById === d.repairedById) {
+        r.startMin += Math.max(0, Math.round((d.startedAt - from) / 60000));
+        r.starts++;
+      }
+      r.fixMin += Math.max(0, Math.round((d.repairedAt - from) / 60000));
+      r.fixes++;
+      if (d.reopened) r.reopened += d.reopened;
+    } else if (d.state === 'open' && d.startedById) {
+      row(d.startedById, d.startedBy).open++;
+    }
+  });
+  var out = Object.keys(rows).map(function (id) {
+    var r = rows[id];
+    return {
+      name: r.name, done: r.done, open: r.open, asked: r.asked, late: r.late, reopened: r.reopened,
+      startMin: r.starts ? Math.round(r.startMin / r.starts) : null,
+      fixMin: r.fixes ? Math.round(r.fixMin / r.fixes) : null,
+      helper: ps.byId[id] ? ps.byId[id].types.some(function (t) { return hasBackup(ps, t); }) : false,
+    };
+  }).sort(function (a, b) { return (b.helper - a.helper) || byName(a, b); });
+  return { days: days, people: out };
+}
+
+// A saree fault goes to the workers of one loom (the supervisor ticks them; old cards send one).
+// kind 'tell': the worker only has to see it; 'work': he does the work and says it is done.
+var FAULT_MAX = 4;
+var FAULT_WORDS = {
+  tell: { en: ['🧵 Saree fault · from ', 'Look at it.'], hi: ['🧵 साड़ी खराबी · ', 'देख लीजिए।'], or: ['🧵 ଶାଢ଼ି ତ୍ରୁଟି · ', 'ଦେଖନ୍ତୁ।'] },
+  work: { en: ['🔧 Saree fault, work to do · from ', 'Do the work, then tap Work done.'], hi: ['🔧 साड़ी खराबी, काम करना है · ', 'काम करके "काम हो गया" दबाइए।'], or: ['🔧 ଶାଢ଼ି ତ୍ରୁଟି, କାମ କରିବାକୁ · ', 'କାମ କରି "କାମ ହୋଇଗଲା" ଦବାନ୍ତୁ।'] },
+};
+
+function faultRing(f, id) {
+  var words = FAULT_WORDS[f.kind];
+  var where = f.machineName ? f.machineName + ': ' : '';
+  if (!words) return ring([f.workerId], 'ring', id, '🧵 Saree fault · come to ' + f.by, where + (f.note || 'Come and see it.'), 'home');
+  var byLang = {};
+  ['hi', 'or'].forEach(function (l) { byLang[l] = { title: words[l][0] + f.by, body: where + (f.note || words[l][1]) }; });
+  return ring([f.workerId], 'ring', id, words.en[0] + f.by, where + (f.note || words.en[1]), 'home', byLang);
+}
+
+function fault(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var asked = Object.prototype.toString.call(req.workerIds) === '[object Array]' ? req.workerIds : [req.workerId];
+  var ids = [];
+  asked.forEach(function (x) {
+    var k = String(x || '');
+    if (ids.indexOf(k) < 0) ids.push(k);
+  });
+  if (!ids.length || ids.length > FAULT_MAX) throw new Error('bad-worker');
+  var tos = ids.map(function (k) {
+    var p = ps.byId[k];
+    if (!p) throw new Error('bad-worker');
+    return p;
+  });
+  var kind = req.kind === 'work' ? 'work' : req.kind === 'tell' ? 'tell' : '';
+  var now = Date.now();
+  var b = readBoard();
+  b.faults = b.faults.filter(function (x) { return x.at > now - 24 * HOUR; });
+  var made = tos.map(function (to) {
+    var id = newId();
+    var path = 'salary/jacquard/faults/' + id;
+    var stamp = istDate(0) + ' ' + cleanName(to.name);
+    var f = {
+      workerId: to.id, worker: to.name, byId: w.id, by: w.name, machineName: cleanName(req.machineName || ''), note: cleanName(req.note || ''),
+      state: 'calling', at: now, nextRing: now + FAULT_EVERY,
+      photo: keepMedia(path, ['Saree faults', to.name], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
+      audio: keepMedia(path, ['Saree faults', to.name], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    };
+    if (kind) f.kind = kind;
+    if (tos.length > 1) f.group = tos.map(function (p) { return p.name; }).join(', ');
+    ownWrite(path, f);
+    f.id = id;
+    b.faults.push(faultSummary(f));
+    return f;
+  });
+  writeBoard(b, ps);
+  ensureRingTimer();
+  var rang = 0;
+  made.forEach(function (f) { rang += faultRing(f, f.id); });
+  return { id: made[0].id, ids: made.map(function (f) { return f.id; }), rang: rang };
+}
+
+function faultSummary(f) {
+  return {
+    id: f.id, workerId: f.workerId, worker: f.worker, byId: f.byId, by: f.by, machineName: f.machineName, note: f.note, state: f.state, at: f.at,
+    nextRing: f.nextRing || 0, comingAt: f.comingAt || 0, photo: !!f.photo, audio: !!f.audio,
+    kind: f.kind || '', group: f.group || '', doneAt: f.doneAt || 0, donePhoto: !!f.donePhoto,
+  };
+}
+
+function faultComing(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var path = 'salary/jacquard/faults/' + req.id;
+  var f = ownRead(path);
+  if (!f) throw new Error('not-found');
+  if (f.workerId !== w.id) throw new Error('not-allowed');
+  if (f.state === 'calling' || f.state === 'missed') {
+    f.state = 'coming';
+    f.comingAt = Date.now();
+    ownWrite(path, f);
+    f.id = req.id;
+    var b = readBoard();
+    b.faults = b.faults.filter(function (x) { return x.id !== req.id; }).concat([faultSummary(f)]);
+    writeBoard(b, ps);
+    ring([w.id], 'stop', req.id);
+    ring([f.byId], 'note', req.id, w.name + ' is coming', 'About the saree fault' + (f.machineName ? ' on ' + f.machineName : '') + '.', 'home');
+  }
+  return { state: 'coming' };
+}
+
+// The worker's answer to a new saree fault: 'seen' (only to tell him), 'doing' (work started),
+// 'done' (work done, a photo with it if he likes). The ringing stops; the supervisor is told.
+var FAULT_STEPS = { seen: ['calling', 'missed'], doing: ['calling', 'missed'], done: ['calling', 'missed', 'doing'] };
+
+function faultReply(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var step = String(req.step || '');
+  if (!FAULT_STEPS[step]) throw new Error('bad-step');
+  var path = 'salary/jacquard/faults/' + req.id;
+  var f = ownRead(path);
+  if (!f) throw new Error('not-found');
+  if (f.workerId !== w.id) throw new Error('not-allowed');
+  if ((step === 'seen') !== (f.kind !== 'work')) throw new Error('bad-step');
+  if (FAULT_STEPS[step].indexOf(f.state) < 0) return { state: f.state };
+  var now = Date.now();
+  f.state = step;
+  if (!f.comingAt) f.comingAt = now;
+  if (step === 'done') {
+    f.doneAt = now;
+    var pic = keepMedia(path, ['Saree faults', w.name], istDate(0) + ' ' + cleanName(w.name) + ' done.jpg', req.photo, 'image/jpeg');
+    if (pic) f.donePhoto = pic;
+  }
+  ownWrite(path, f);
+  f.id = req.id;
+  var b = readBoard();
+  b.faults = b.faults.filter(function (x) { return x.id !== req.id; }).concat([faultSummary(f)]);
+  writeBoard(b, ps);
+  ring([w.id], 'stop', req.id);
+  var on = f.machineName ? ' (' + f.machineName + ')' : '';
+  var say = step === 'seen' ? ['👀 ' + w.name + ' saw the saree fault' + on, 'देख लिया।']
+    : step === 'doing' ? ['🔧 ' + w.name + ' is doing the work' + on, 'काम कर रहा है।']
+      : ['✅ ' + w.name + ': work done' + on, 'काम हो गया।'];
+  ring([f.byId], 'note', req.id, say[0], say[1], 'home');
+  return { state: f.state };
+}
+
+// The office's meter reports for a supervisor's job card: weekly production, worker scorecard and
+// beams finishing soon. Meters, names, looms and beam meters only, never money: the card works the
+// reports out itself with the web app's own code.
+var REPORT_DAYS = 70;
+var REPORT_MAX_DAYS = 150;
+
+function supReports(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var today = istDate(0);
+  var machines = listDocs('salary/jacquard/machines').map(function (m) {
+    return {
+      id: m.id, name: String(m.name || ''), active: m.active !== false, beams: m.beams || [],
+      designs: (m.designs || []).map(function (d) { return { from: d.from, designId: d.designId }; }),
+    };
+  });
+  var beams = listDocs('salary/jacquard/beams').map(function (b) {
+    return {
+      id: b.id, machineId: b.machineId, slot: b.slot, date: b.date, at: b.at || 0, meters: Number(b.meters) || 0, beamNo: String(b.beamNo || ''),
+      finished: b.finished && b.finished.date ? { date: b.finished.date } : null,
+    };
+  });
+  // The days the reports need: the last 10 weeks, and back to the oldest running beam (5 months at most).
+  var from = istDate(-REPORT_DAYS);
+  var floor = istDate(-REPORT_MAX_DAYS);
+  var latest = {};
+  beams.forEach(function (b) {
+    var k = b.machineId + '/' + b.slot;
+    var c = latest[k];
+    if (!c || c.date < b.date || (c.date === b.date && (c.at || 0) < (b.at || 0))) latest[k] = b;
+  });
+  for (var k in latest) {
+    var b = latest[k];
+    if (!b.finished && b.date && b.date < from) from = b.date < floor ? floor : b.date;
+  }
+  var days = {};
+  listDocs('salary/jacquard/days').forEach(function (d) {
+    if (d.id < from || d.id > today) return;
+    days[d.id] = { meters: d.meters || {}, stops: d.stops || {} };
+  });
+  var workers = listDocs('salary/jacquard/workers').map(function (x) { return { id: x.id, name: String(x.name || ''), kind: x.kind || '', active: x.active !== false }; });
+  var names = {};
+  var cfg = ownRead('salary/jacquard') || {};
+  var dn = cfg.designNames || {};
+  for (var id in dn) names[id] = { name: String((dn[id] && dn[id].name) || '') };
+  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names };
+}
+
+// At the start and end of a shift the worker marks each of his looms OK or Problem.
+function shiftCheck(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var shift = req.shift === 'end' ? 'end' : 'start';
+  var items = {};
+  var n = 0;
+  for (var k in req.items || {}) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(k) || ++n > 40) continue;
+    items[k] = req.items[k] === 'ok' ? 'ok' : 'problem';
+  }
+  if (!n) throw new Error('no-looms');
+  var date = istDate(0);
+  var now = Date.now();
+  ownWrite('salary/jacquard/shiftChecks/' + date + '_' + w.id + '_' + shift, { date: date, workerId: w.id, worker: w.name, shift: shift, at: now, items: items });
+  var b = readBoard();
+  var c = b.checks[w.id] && b.checks[w.id].date === date ? b.checks[w.id] : { date: date, name: w.name };
+  c[shift] = now;
+  b.checks[w.id] = c;
+  // A Shift end report is the next worker's shift start: the board keeps each loom's last one.
+  if (shift === 'end') {
+    b.handover = b.handover || {};
+    for (var mid in items) b.handover[mid] = { at: now, workerId: w.id, worker: w.name, state: items[mid] };
+  }
+  for (var hid in b.handover || {}) if (!(b.handover[hid].at > now - 3 * 24 * HOUR)) delete b.handover[hid];
+  for (var id in b.checks) if (b.checks[id].date < addDay(date, -1)) delete b.checks[id];
+  writeBoard(b, ps);
+  return { saved: true };
+}
+
+// The photo or voice message of a breakdown or a fault, for whoever it concerns.
+// The Office screen of the job card (opened with the master PIN) sends its office record's address
+// instead of a card: that record exists only for the right master PIN, so the office may open all.
+function isOffice(id) {
+  if (!CARD.test(String(id || ''))) return false;
+  var o = ownRead('salary/jacquard/cards/' + id);
+  return !!(o && o.office === true);
+}
+
+function media(req) {
+  var office = req.office ? isOffice(req.office) : false;
+  if (req.office && !office) throw new Error('not-allowed');
+  var ps = office ? null : people();
+  var w = office ? null : whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
+  var d = ownRead(path);
+  if (!d) throw new Error('not-found');
+  var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
+  if (!ok) throw new Error('not-allowed');
+  var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : d.photo) || {};
+  if (!ref.id) throw new Error('not-found');
+  var blob = ourFile(ref.id, path).getBlob();
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ---- Designs: the office sends a saree design to looms; the loom's workers copy it to the
+// pendrive from the job card, load it on the loom and send a photo ----
+
+var DESIGN_JOBS = 'salary/jacquard/designJobs';
+
+// The file a loom takes from the pendrive: the office picks EP or BMP; a 960 loom takes BMP until then.
+function pendriveAs(m) {
+  if (m.pendriveAs === 'bmp' || m.pendriveAs === 'ep') return m.pendriveAs;
+  return Number(m.jacquard) === 960 ? 'bmp' : 'ep';
+}
+
+function activeLooms() {
+  return listDocs('salary/jacquard/machines')
+    .filter(function (m) { return m.active !== false && m.name; })
+    .map(function (m) { return { id: m.id, name: String(m.name), as: pendriveAs(m) }; })
+    .sort(byName);
+}
+
+// The looms of a worker: those he wove on in the last 10 days (his job card's days); a supervisor: all.
+function hisLooms(w, card, all) {
+  if (w.supervisor) return all;
+  var c = ownRead('salary/jacquard/cards/' + card) || {};
+  var since = istDate(-10);
+  var names = {};
+  for (var date in c.days || {}) {
+    if (date < since) continue;
+    ((c.days[date] && c.days[date].m) || []).forEach(function (x) {
+      names[Object.prototype.toString.call(x) === '[object Array]' ? x[0] : x && x.n] = true;
+    });
+  }
+  return all.filter(function (m) { return names[m.name]; });
+}
+
+// Who wove on each loom in the last 10 days: { machineId: [workerId] }.
+function loomWorkers(machineIds) {
+  var want = {};
+  machineIds.forEach(function (id) { want[id] = true; });
+  var who = {};
+  for (var n = 0; n < 10; n++) {
+    var meters = (ownRead('salary/jacquard/days/' + istDate(-n)) || {}).meters || {};
+    for (var mid in meters) {
+      if (!want[mid]) continue;
+      for (var wid in meters[mid]) if (meterValue(meters[mid][wid]) > 0) (who[mid] = who[mid] || {})[wid] = true;
+    }
+  }
+  var out = {};
+  for (var k in who) out[k] = Object.keys(who[k]);
+  return out;
+}
+
+// Who wove on each loom on the last day its meters were typed (within 10 days): { machineId: [workerId] }.
+function lastLoomWorkers() {
+  var out = {};
+  for (var n = 0; n < 10; n++) {
+    var meters = (ownRead('salary/jacquard/days/' + istDate(-n)) || {}).meters || {};
+    for (var mid in meters) {
+      if (out[mid]) continue;
+      var who = Object.keys(meters[mid] || {}).filter(function (wid) { return meterValue(meters[mid][wid]) > 0; });
+      if (who.length) out[mid] = who;
+    }
+  }
+  return out;
+}
+
+// The office sent a design to looms (its login just made the jobs): the looms' workers and the
+// supervisors are told, one notification per loom.
+function designAssign(req) {
+  var ids = (req.ids || []).slice(0, 60);
+  if (!ids.length) throw new Error('bad-id');
+  var jobs = [];
+  ids.forEach(function (id) {
+    if (!/^[A-Za-z0-9]{8,40}$/.test(String(id || ''))) throw new Error('bad-id');
+    var j = readDoc(DESIGN_JOBS + '/' + id, req.token);
+    if (!j) throw new Error('not-found');
+    if (j.state !== 'sent' || String(j.email || '').toLowerCase() !== tokenEmail(req.token) || !(j.at > Date.now() - HOUR)) throw new Error('not-allowed');
+    j.id = id;
+    jobs.push(j);
+  });
+  var ps = people();
+  var by = loomWorkers(jobs.map(function (j) { return j.machineId; }));
+  var sups = supervisors(ps);
+  var rang = 0;
+  jobs.forEach(function (j) {
+    var who = (by[j.machineId] || []).concat(sups).filter(function (id, i, a) { return ps.byId[id] && a.indexOf(id) === i; });
+    rang += ring(who, 'ring', 'design-' + j.machineId, '🎨 New design for ' + j.machineName,
+      'Design ' + j.designNo + ' (v' + j.n + '): copy it to the pendrive, load it on the loom, then send a photo.', 'designs');
+  });
+  return { rang: rang };
+}
+
+function versionInfo(id) {
+  var v = id ? ownRead('salary/jacquard/designFiles/' + id) : null;
+  if (!v) return null;
+  return {
+    id: id, n: v.n, kind: v.kind, name: v.name || '', picks: v.picks || 0, feeders: v.feeders || '', remarks: v.remarks || '',
+    ready: !!(v.file && v.file.state === 'kept'), audio: !!(v.audio && v.audio.state === 'kept'),
+  };
+}
+
+function jobInfo(j) {
+  return {
+    id: j.id, designId: j.designId, designNo: j.designNo, versionId: j.versionId, n: j.n, machineId: j.machineId, machineName: j.machineName,
+    state: j.state, at: j.at || 0, by: j.by || '', loadedAt: j.loadedAt || 0, loadedBy: j.loadedBy || '',
+    redoBy: j.redoBy || '', redoAt: j.redoAt || 0, photo: !!(j.photo && j.photo.id),
+  };
+}
+
+// Waiting on the loom: sent (to load) or checking (loaded, the supervisor checks the photo).
+function waitingJob(j) {
+  return j.state === 'sent' || j.state === 'checking';
+}
+
+// For the job card: his looms with the design on each, the designs waiting to be loaded, and the
+// test files kept on his looms.
+function designs(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var mine = hisLooms(w, req.card, activeLooms());
+  var ids = {};
+  mine.forEach(function (m) { ids[m.id] = true; });
+  var lib = {};
+  listDocs('salary/jacquard/designLib').forEach(function (d) { lib[d.id] = d; });
+  var now = {};
+  listDocs(DESIGN_JOBS).forEach(function (j) {
+    if (!ids[j.machineId]) return;
+    var m = now[j.machineId] || (now[j.machineId] = { current: null, pending: null });
+    if (j.state === 'loaded' && (!m.current || j.loadedAt > m.current.loadedAt)) m.current = j;
+    if (waitingJob(j) && (!m.pending || j.at > m.pending.at)) m.pending = j;
+  });
+  var vcache = {};
+  var ver = function (id) {
+    if (!(id in vcache)) vcache[id] = versionInfo(id);
+    return vcache[id];
+  };
+  var looms = mine.map(function (m) {
+    var x = now[m.id] || {};
+    var cur = x.current;
+    var pend = x.pending && !(cur && cur.loadedAt > x.pending.at) ? x.pending : null;
+    var out = { id: m.id, name: m.name, as: m.as, current: cur ? jobInfo(cur) : null, pending: pend ? jobInfo(pend) : null };
+    if (out.current) {
+      var d = lib[cur.designId];
+      out.current.latestN = d && d.latest ? d.latest.n || 0 : 0;
+    }
+    if (out.pending) out.pending.version = ver(pend.versionId);
+    return out;
+  });
+  var tests = [];
+  for (var id in lib) {
+    var d = lib[id];
+    if (d.kind !== 'test' || !d.latest || !d.latest.id) continue;
+    var on = (d.machines || []).filter(function (mid) { return ids[mid]; });
+    if (!on.length) continue;
+    tests.push({ id: id, no: d.no || '', name: d.name || '', machines: on, version: ver(d.latest.id) });
+  }
+  tests.sort(function (a, b) { return String(a.no).localeCompare(String(b.no), 'en', { numeric: true }); });
+  return { looms: looms, tests: tests, supervisor: !!w.supervisor };
+}
+
+// May this card open that version? A supervisor: any. A worker: a design sent to (or running on)
+// one of his looms, or a test file kept on one of them.
+function mayOpenVersion(w, card, v, vid) {
+  if (w.supervisor) return true;
+  var mine = hisLooms(w, card, activeLooms());
+  var ids = {};
+  mine.forEach(function (m) { ids[m.id] = true; });
+  var d = ownRead('salary/jacquard/designLib/' + v.designId);
+  if (d && d.kind === 'test' && (d.machines || []).some(function (mid) { return ids[mid]; })) return true;
+  return listDocs(DESIGN_JOBS).some(function (j) {
+    return j.versionId === vid && ids[j.machineId] && (waitingJob(j) || j.state === 'loaded');
+  });
+}
+
+function designGet(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var vid = String(req.versionId || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(vid)) throw new Error('bad-id');
+  var path = 'salary/jacquard/designFiles/' + vid;
+  var v = ownRead(path);
+  if (!v) throw new Error('not-found');
+  if (!mayOpenVersion(w, req.card, v, vid)) throw new Error('not-allowed');
+  var ref = (req.what === 'audio' ? v.audio : v.file) || {};
+  if (ref.state !== 'kept' || !ref.id) throw new Error('not-found');
+  var file = ourFile(ref.id, path);
+  var blob = file.getBlob();
+  return { name: v.name || file.getName(), kind: v.kind || '', mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// The design is on the loom: the worker sends a photo of the loom's screen, and the supervisor checks
+// it. The design box stays on the job card until the supervisor approves (a supervisor's own: done).
+function designLoaded(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j) throw new Error('not-found');
+  if (j.state === 'loaded' || j.state === 'checking') return { state: j.state, already: true };
+  if (j.state !== 'sent') throw new Error('not-open');
+  var mine = hisLooms(w, req.card, activeLooms());
+  if (!mine.some(function (m) { return m.id === j.machineId; })) throw new Error('not-allowed');
+  if (!req.photo) throw new Error('no-photo');
+  var now = Date.now();
+  j.photo = keepMedia(path, ['Designs', 'Loaded', j.machineName || 'Loom'], istDate(0) + ' ' + cleanName(j.machineName || 'Loom') + ' ' + cleanName(j.designNo || '') + '.jpg', req.photo, 'image/jpeg');
+  j.loadedAt = now;
+  j.loadedBy = w.name;
+  j.loadedById = w.id;
+  var sups = supervisors(ps).filter(function (x) { return x !== w.id; });
+  var who = (loomWorkers([j.machineId])[j.machineId] || []).concat(supervisors(ps));
+  ring(who.filter(function (x) { return x !== w.id; }), 'stop', 'design-' + j.machineId, '', '', 'designs');
+  if (w.supervisor) {
+    j.state = 'loaded';
+    j.approvedAt = now;
+    j.approvedBy = w.name;
+    ownWrite(path, j);
+    ring(sups, 'note', 'loaded-' + j.machineId, '✅ ' + j.machineName + ': design ' + j.designNo + ' loaded', 'By ' + w.name + '.', 'designs');
+    return { state: 'loaded' };
+  }
+  j.state = 'checking';
+  ownWrite(path, j);
+  ring(sups, 'ring', 'check-' + j.machineId, '📷 Check design on ' + j.machineName, 'Design ' + j.designNo + ' loaded by ' + w.name + '. Look at the photo and approve it.', 'designs');
+  return { state: 'checking' };
+}
+
+// The worker who loaded it hears the answer; the supervisors' ringing stops.
+function afterCheck(j, ps, byId) {
+  ring(supervisors(ps).filter(function (x) { return x !== byId; }), 'stop', 'check-' + j.machineId, '', '', 'designs');
+  if (j.state === 'loaded') {
+    if (j.loadedById && j.loadedById !== byId) ring([j.loadedById], 'note', 'loaded-' + j.machineId, '✅ ' + j.machineName + ': design ' + j.designNo + ' approved', 'By ' + j.approvedBy + '.', 'designs');
+  } else {
+    var who = (loomWorkers([j.machineId])[j.machineId] || []).concat(j.loadedById ? [j.loadedById] : []);
+    ring(who.filter(function (x, i, a) { return x !== byId && ps.byId[x] && a.indexOf(x) === i; }), 'ring', 'design-' + j.machineId,
+      '🎨 Load design ' + j.designNo + ' again on ' + j.machineName, 'Asked by ' + j.redoBy + '. Load it again and send a new photo.', 'designs');
+  }
+}
+
+// The supervisor on his job card: approve the photo (the design box goes) or ask to load it again.
+function designCheck(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j) throw new Error('not-found');
+  if (j.state !== 'checking') return { state: j.state, already: true };
+  var now = Date.now();
+  if (req.ok) {
+    j.state = 'loaded';
+    j.approvedAt = now;
+    j.approvedBy = w.name;
+  } else {
+    j.state = 'sent';
+    j.redoAt = now;
+    j.redoBy = w.name;
+  }
+  ownWrite(path, j);
+  afterCheck(j, ps, w.id);
+  return { state: j.state };
+}
+
+// The supervisor sees the worker's photo of the loom's screen.
+function designJobPhoto(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var path = DESIGN_JOBS + '/' + id;
+  var j = ownRead(path);
+  if (!j || !j.photo || !j.photo.id) throw new Error('not-found');
+  var blob = ourFile(j.photo.id, path).getBlob();
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// The office approved (or asked again) in the app just now: the same news to the phones.
+function designChecked(req) {
+  var id = String(req.id || '');
+  if (!/^[A-Za-z0-9]{8,40}$/.test(id)) throw new Error('bad-id');
+  var j = readDoc(DESIGN_JOBS + '/' + id, req.token);
+  if (!j) throw new Error('not-found');
+  var at = j.state === 'loaded' ? j.approvedAt : j.state === 'sent' ? j.redoAt : 0;
+  if (String(j.checkEmail || '').toLowerCase() !== tokenEmail(req.token) || !(Number(at) > Date.now() - HOUR)) throw new Error('not-allowed');
+  var ps = people();
+  afterCheck(j, ps, '');
+  return { ok: true };
+}
+
+// Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a
+// saree fault nobody answered (each 15 minutes, for 2 hours).
+function ringDue() {
+  var now = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('ringTick', String(now));
+  // My Tasks first, so a problem in the repairs check can't hold them up: new tasks from the
+  // inbox folder, then the alerts.
+  try {
+    taskInbox(now);
+    props.deleteProperty('inboxError');
+  } catch (e) {
+    props.setProperty('inboxError', String((e && e.message) || e).slice(0, 200));
+  }
+  try {
+    taskAlerts(now, props);
+    props.deleteProperty('taskError');
+  } catch (e) {
+    props.setProperty('taskError', String((e && e.message) || e).slice(0, 200));
+  }
+  try {
+    withLock(function () { return syncStaff(now); });
+    props.deleteProperty('staffError');
+  } catch (e) {
+    props.setProperty('staffError', String((e && e.message) || e).slice(0, 200));
+  }
+  // The beam check reads many records, so it runs before the lock; its result is saved with it.
+  var biram = null;
+  if (!(readBoard().biramAt > now - HOUR)) {
+    try {
+      biram = {};
+      rebuildBiram(biram, now);
+      props.deleteProperty('biramError');
+    } catch (e) {
+      biram = null;
+      // try again next time; Check it works shows what went wrong
+      props.setProperty('biramError', String((e && e.message) || e).slice(0, 200));
+    }
+  }
+  return withLock(function () { return ringDueNow(now, biram, props); });
+}
+
+function ringDueNow(now, biram, props) {
+  var b = readBoard();
+  var was = JSON.stringify(b.open);
+  if (biram) {
+    b.biram = biram.biram;
+    b.biramAt = biram.biramAt;
+  }
+  try {
+    rebuildRepairs(b);
+    props.deleteProperty('repairError');
+  } catch (e) {
+    props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
+  }
+  var biramChanged = !!biram || JSON.stringify(b.open) !== was;
+  var due = b.open.filter(function (s) { return s.state === 'open' && s.nextRing <= now; });
+  // Nobody started it in time: it goes to the back-up (main master).
+  var late = b.open.filter(function (s) {
+    return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
+  });
+  var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
+  if (!due.length && !calls.length && !late.length) {
+    if (biramChanged) writeBoard(b, people());
+    return { rang: 0 };
+  }
+  var ps = people();
+  var rang = 0;
+  var passed = {};
+  late.forEach(function (s) {
+    if (!hasBackup(ps, s.type)) return;
+    var x = loadBd(s.id);
+    var d = x.d;
+    if (d.state !== 'open' || (d.stage || 'first') !== 'first' || d.startedAt) return;
+    passBd(d, now, 'late', 'timer', '');
+    saveBd(x, b, ps);
+    passed[d.id] = true;
+    var mins = Math.round((now - d.at) / 60000);
+    rang += ring(repairers(ps, d.type, d.reporterId, 'master'), 'ring', d.id, '⏱️ ' + bdTitle(d), 'Nobody started it in ' + mins + ' minutes. ' + bdBody(d), 'repairs');
+  });
+  var quiet = quietNow(now);
+  due.forEach(function (s) {
+    if (passed[s.id]) return;
+    var x = loadBd(s.id);
+    var d = x.d;
+    if (d.state !== 'open') return;
+    if (quiet) {
+      // Night: no reminder now; it rings at 8:30 AM if still open.
+      d.nextRing = nextMorning(now);
+      saveBd(x, b, ps);
+      return;
+    }
+    d.rings = (d.rings || 0) + 1;
+    d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+    var since = Math.max(1, Math.round((now - d.at) / HOUR));
+    saveBd(x, b, ps);
+    // Once someone started it, only he gets the reminder.
+    var who = d.startedById ? [d.startedById] : repairers(ps, d.type, d.reporterId, d.stage || 'first');
+    rang += ring(who, 'ring', d.id, '⏰ ' + bdTitle(d), 'Still not repaired after ' + since + ' hour' + (since > 1 ? 's' : '') + '. ' + bdBody(d), 'repairs');
+  });
+  calls.forEach(function (s) {
+    var path = 'salary/jacquard/faults/' + s.id;
+    var f = ownRead(path);
+    if (!f || f.state !== 'calling') return;
+    if (now - f.at > FAULT_FOR) f.state = 'missed';
+    else if (quiet) f.nextRing = now + FAULT_EVERY;
+    else {
+      f.nextRing = now + FAULT_EVERY;
+      rang += faultRing(f, s.id);
+    }
+    ownWrite(path, f);
+    f.id = s.id;
+    b.faults = b.faults.filter(function (x) { return x.id !== s.id; }).concat([faultSummary(f)]);
+  });
+  writeBoard(b, ps);
+  return { rang: rang };
+}
+
+// ---- My Tasks (the master's personal task organiser) ----
+// The app works out its alerts for the next two weeks and saves them at mytasks/me/plan/alerts.
+// Every 15 minutes the alerts that are due go to the phones the master turned on in My Tasks.
+// These phones are kept apart from the Production phones ('t:' instead of 'p:').
+
+var TASK_PLAN = 'mytasks/me/plan/alerts';
+var TASK_APP = /^https:\/\/[a-z0-9-]{1,63}\.(web\.app|firebaseapp\.com)\/$/;
+
+// The family the master adds in My Tasks (Settings › Family) each have a My Tasks of their own, at
+// mytasks/{their login's uid}; the master's is mytasks/me. A phone turned on in My Tasks gets the
+// alerts of the login that turned it on.
+var TEAM = 'mytasks/_people';
+var SHARED_TASKS = 'mytasks/_shared/tasks';
+var UID = /^[A-Za-z0-9]{10,64}$/;
+
+// The uid inside the login token. Read only after Firebase has accepted the token.
+function tokenUid(token) {
+  var part = String(token || '').split('.')[1] || '';
+  while (part.length % 4) part += '=';
+  var j = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString());
+  return String(j.user_id || j.sub || '');
+}
+
+function team() {
+  var t = ownRead(TEAM) || {};
+  return { master: t.master || {}, people: t.people || [], uids: t.uids || [] };
+}
+
+// Whose My Tasks a login opens: 'me' for the master, else a family member's own uid (Firebase's
+// rules let only that person read it, so its answer tells them apart).
+function taskSpace(token) {
+  try {
+    checkMaster(token);
+    return 'me';
+  } catch (e) {
+    if (String(e.message) === 'login-expired') throw e;
+  }
+  var uid = '';
+  try {
+    uid = tokenUid(token);
+  } catch (x) {
+    uid = '';
+  }
+  if (!UID.test(uid) || team().uids.indexOf(uid) < 0) throw new Error('not-family');
+  readDoc('mytasks/' + uid, token); // throws when this login may not open it
+  return uid;
+}
+
+function spaceOf(uid, tm) {
+  return uid && uid === tm.master.uid ? 'me' : uid;
+}
+
+function nameIn(tm, uid) {
+  if (uid && uid === tm.master.uid) return String(tm.master.name || '');
+  for (var i = 0; i < tm.people.length; i++) if (tm.people[i].uid === uid) return String(tm.people[i].name || '');
+  return '';
+}
+
+function taskPhoneOn(req) {
+  var space = taskSpace(req.token);
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  PropertiesService.getScriptProperties().setProperty('t:' + shortHash(fcm), JSON.stringify({ fcm: fcm, space: space, at: Date.now() }));
+  ensureRingTimer();
+  return { registered: true };
+}
+
+function taskPhoneOff(req) {
+  taskSpace(req.token);
+  PropertiesService.getScriptProperties().deleteProperty('t:' + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+// The phones turned on in one My Tasks ('me' when not given; phones from before families had none).
+function taskPhones(space) {
+  var want = space || 'me';
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf('t:') !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      if (v && v.fcm && (v.space || 'me') === want) out.push({ key: k, fcm: v.fcm });
+    } catch (x) {}
+  }
+  return out;
+}
+
+function taskAlertTest(req) {
+  var list = taskPhones(taskSpace(req.token));
+  if (!list.length) return { sent: 0 };
+  return { sent: sendTask(list, 'My Tasks', 'Alerts work. Your top 3 will come like this at 8 AM.', 'mt-test', '') };
+}
+
+// Sends one alert to each phone; a phone that was removed is forgotten. Returns how many went.
+function sendTask(list, title, body, tag, link) {
+  var auth = ScriptApp.getOAuthToken();
+  var data = { title: String(title).slice(0, 120), body: String(body).slice(0, 300), tag: String(tag).slice(0, 80) };
+  if (link) data.link = link;
+  var reqs = list.map(function (p) {
+    return {
+      url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
+      payload: JSON.stringify({ message: { token: p.fcm, data: data, webpush: { headers: { Urgency: 'high', TTL: '21600' } } } }),
+    };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  var props = PropertiesService.getScriptProperties();
+  var sent = 0;
+  res.forEach(function (r, i) {
+    var code = r.getResponseCode();
+    if (code === 200) return sent++;
+    if (code === 404 || /UNREGISTERED/.test(r.getContentText())) props.deleteProperty(list[i].key);
+  });
+  return sent;
+}
+
+// Alerts whose time has come (up to 2 hours late, so a missed run still sends them), each once,
+// for the master's My Tasks and each family member's.
+function taskAlerts(now, props) {
+  var spaces = ['me'];
+  var tm = team();
+  tm.uids.forEach(function (uid) {
+    var sp = spaceOf(uid, tm);
+    if (UID.test(sp) && spaces.indexOf(sp) < 0) spaces.push(sp);
+  });
+  var sentIds = {};
+  try {
+    sentIds = JSON.parse(props.getProperty('tSent') || '{}') || {};
+  } catch (x) {
+    sentIds = {};
+  }
+  var n = 0;
+  var count = Object.keys(sentIds).length;
+  var any = false;
+  spaces.forEach(function (sp) {
+    var list = taskPhones(sp);
+    if (!list.length) return;
+    var plan = ownRead(sp === 'me' ? TASK_PLAN : 'mytasks/' + sp + '/plan/alerts');
+    if (!plan || !plan.list || !plan.list.length) return;
+    var link = TASK_APP.test(String(plan.app || '')) ? plan.app : '';
+    var key = function (a) { return (sp === 'me' ? '' : sp + ':') + String(a.id); };
+    var due = plan.list.filter(function (a) {
+      var at = Number(a && a.at) || 0;
+      return a && a.id && at <= now && at > now - 2 * HOUR && !sentIds[key(a)];
+    });
+    due.slice(0, 10).forEach(function (a) {
+      any = true;
+      sentIds[key(a)] = now;
+      if (sendTask(list, a.title || 'My Tasks', a.body || '', 'mt-' + String(a.id).slice(0, 60), link)) n++;
+    });
+  });
+  var keep = {};
+  for (var k in sentIds) if (sentIds[k] > now - 3 * 24 * HOUR) keep[k] = sentIds[k];
+  if (any || Object.keys(keep).length !== count) props.setProperty('tSent', JSON.stringify(keep));
+  return n;
+}
+
+// ---- My Tasks inbox ----
+// Claude Duet adds a task by putting a small file in "Tashi files/My Tasks inbox" in this Gmail's
+// Drive. Only files this Gmail owns are read. Each file only ever adds a new task: a task already
+// added is never changed. The file then moves to "Added" (or "Not added" if it can't be read),
+// so nothing is deleted. File: {"title": "...", "due": "2026-12-20", "area": "factory",
+// "owner": "me", "note": "...", "bill": true, "amount": 4500}; only the title is needed.
+var TASK_INBOX = ['My Tasks inbox'];
+var TASK_LIST = 'mytasks/me/tasks';
+var TASK_AREAS = { factory: 1, textile: 1, trading: 1, family: 1, self: 1 };
+var TASK_OWNERS = { me: 1, supervisor: 1, master: 1, dad: 1, claude: 1 };
+var TASK_FILE_BYTES = 8 * 1024;
+var TASK_PER_RUN = 20;
+
+function taskFromFile(raw, now) {
+  if (!raw || typeof raw !== 'object' || Object.prototype.toString.call(raw) === '[object Array]') return null;
+  var title = String(raw.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!title) return null;
+  var due = String(raw.due || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || isNaN(Date.parse(due + 'T00:00:00Z'))) due = '';
+  var amount = Math.max(0, Math.min(100000000, Math.round(Number(raw.amount) || 0)));
+  var bill = raw.bill === true || amount > 0;
+  return {
+    title: title,
+    note: String(raw.note || '').trim().slice(0, 2000),
+    area: TASK_AREAS.hasOwnProperty(raw.area) ? String(raw.area) : 'factory',
+    owner: TASK_OWNERS.hasOwnProperty(raw.owner) ? String(raw.owner) : 'me',
+    due: due,
+    repeat: null,
+    bill: bill,
+    amount: bill ? amount : 0,
+    steps: [],
+    media: [],
+    status: 'open',
+    chases: [],
+    log: {},
+    timer: { start: 0, mins: 0 },
+    firstTop: '',
+    deletedAt: 0,
+    from: 'claude',
+    createdAt: now,
+    createdYmd: new Date(now + IST_OFF).toISOString().slice(0, 10),
+  };
+}
+
+// Adds the record only if there is none with that id yet (true), else leaves it alone (false).
+function ownCreate(list, id, data) {
+  var r = UrlFetchApp.fetch(docUrl(list) + '?documentId=' + encodeURIComponent(id), {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  var code = r.getResponseCode();
+  if (code === 200) return true;
+  if (code === 409) return false;
+  throw new Error('firebase-' + code);
+}
+
+function taskInbox(now) {
+  var inbox = folderFor(TASK_INBOX);
+  var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (!me) return 0;
+  // Collected first, so moving files doesn't upset the list being read.
+  var mine = [];
+  var files = inbox.getFiles();
+  while (files.hasNext() && mine.length < TASK_PER_RUN) {
+    var f = files.next();
+    var owner = '';
+    try {
+      owner = String(f.getOwner().getEmail() || '').toLowerCase();
+    } catch (x) {
+      owner = '';
+    }
+    if (owner === me) mine.push(f); // someone else's file is never read
+  }
+  var done = null;
+  var bad = null;
+  var n = 0;
+  mine.forEach(function (f) {
+    var task = null;
+    if (f.getSize() <= TASK_FILE_BYTES) {
+      try {
+        task = taskFromFile(JSON.parse(f.getBlob().getDataAsString()), now);
+      } catch (x) {
+        task = null;
+      }
+    }
+    if (!task) {
+      f.moveTo(bad || (bad = folderFor(TASK_INBOX.concat(['Not added']))));
+      return;
+    }
+    if (ownCreate(TASK_LIST, 'cd' + sha256hex('inbox:' + f.getId()).slice(0, 18), task)) n++;
+    f.moveTo(done || (done = folderFor(TASK_INBOX.concat(['Added']))));
+  });
+  return n;
+}
+
+// ---- My Tasks: tasks given to factory staff and to family ----
+// A task in My Tasks whose owner is 'w:{worker id}' goes to that worker's Job Card app: the text is
+// put into Hindi and Odia by Google Translate, the phone sounds once (only a notification at night,
+// as for every ring), and the worker taps Done there. Each worker's tasks are kept in a private
+// record at salary/jacquard/cards/{sha256('cashbook-tasks:' + card)}, which only his card can
+// find, as with his saree faults.
+
+var STAFF_LANGS = ['hi', 'or'];
+var STAFF_TEXT = 700;
+var STAFF_DONE_FOR = 24 * HOUR;
+var STAFF_PHOTO_CHARS = 800000;
+var NEW_TASK = { en: '📋 New task', hi: '📋 नया काम', or: '📋 ନୂଆ କାମ' };
+var CHASE_TASK = { en: '⏰ Reminder', hi: '⏰ काम याद दिलाया', or: '⏰ କାମ ମନେ ପକାଇଲେ' };
+
+function staffPath(card) {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-tasks:' + card);
+}
+
+// Changes only the fields given (the rest of the record stays), and only if the record is there.
+function ownPatch(path, data) {
+  var mask = Object.keys(data).map(function (k) { return 'updateMask.fieldPaths=' + encodeURIComponent(k); }).join('&');
+  var r = UrlFetchApp.fetch(docUrl(path) + '?' + mask + '&currentDocument.exists=true', {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+}
+
+function translate(text, lang) {
+  try {
+    return String(LanguageApp.translate(text, '', lang) || '') || text;
+  } catch (e) {
+    return text; // the English stays, so the task still goes
+  }
+}
+
+function staffText(t) {
+  var note = String(t.note || '').trim();
+  return (String(t.title || '').trim() + (note ? '\n' + note : '')).slice(0, STAFF_TEXT);
+}
+
+function staffWorker(t) {
+  var o = String(t.owner || '');
+  return o.indexOf('w:') === 0 ? o.slice(2) : '';
+}
+
+function hasVoice(t) {
+  return (t.media || []).some(function (m) { return m && m.kind === 'voice'; });
+}
+
+function taskWords(head, s) {
+  var out = {};
+  out.en = { title: head.en, body: s.en };
+  STAFF_LANGS.forEach(function (l) { out[l] = { title: head[l], body: s[l] || s.en }; });
+  return out;
+}
+
+// The workers My Tasks can give a task to (master only), with whether his Job Card app rings.
+function staffList(req) {
+  checkMaster(req.token);
+  var ps = people();
+  var rings = {};
+  appPhones(Object.keys(ps.byId)).forEach(function (p) { rings[p.worker] = true; });
+  return {
+    staff: Object.keys(ps.byId)
+      .map(function (id) { var w = ps.byId[id]; return { id: id, name: w.name, supervisor: w.supervisor, phone: !!rings[id] }; })
+      .sort(byName),
+  };
+}
+
+// Puts every staff task where its worker sees it: new and changed text translated, a new task
+// sounded on his phone, each worker's private list rewritten when it changed.
+function syncStaff(now) {
+  var props = PropertiesService.getScriptProperties();
+  var sigs = {};
+  try {
+    sigs = JSON.parse(props.getProperty('stw') || '{}') || {};
+  } catch (x) {
+    sigs = {};
+  }
+  var tasks = listDocs(TASK_LIST).filter(function (t) { return staffWorker(t); });
+  if (!tasks.length && !Object.keys(sigs).length) return 0;
+  var ps = people();
+  var lists = {};
+  var sent = 0;
+  tasks.forEach(function (t) {
+    var wid = staffWorker(t);
+    var w = ps.byId[wid];
+    if (!w || t.repeat || t.deletedAt || t.status === 'dropped') return;
+    var s = t.staff || {};
+    var open = t.status !== 'done';
+    if (!open && !(Number(t.doneAt) > now - STAFF_DONE_FOR)) return;
+    var change = {};
+    var en = staffText(t);
+    if (open && s.en !== en) {
+      change.en = en;
+      STAFF_LANGS.forEach(function (l) { change[l] = translate(en, l); });
+    }
+    if (open && (!s.sentAt || s.worker !== wid)) {
+      var words = {};
+      for (var k in s) words[k] = s[k];
+      for (var c in change) words[c] = change[c];
+      if (ring([wid], 'note', 'mt' + t.id, NEW_TASK.en, en, 'home', taskWords(NEW_TASK, words))) sent++;
+      change.sentAt = now;
+      change.worker = wid;
+    }
+    if (Object.keys(change).length) {
+      var next = {};
+      for (var a in s) next[a] = s[a];
+      for (var b in change) next[b] = change[b];
+      ownPatch(TASK_LIST + '/' + t.id, { staff: next });
+      s = next;
+    }
+    (lists[wid] = lists[wid] || []).push({
+      id: t.id,
+      en: s.en || en,
+      hi: s.hi || '',
+      or: s.or || '',
+      due: String(t.due || ''),
+      at: Number(t.createdAt) || 0,
+      voice: hasVoice(t),
+      state: open ? 'open' : 'done',
+      doneAt: open ? 0 : Number(t.doneAt) || 0,
+    });
+  });
+  var ids = {};
+  Object.keys(sigs).concat(Object.keys(lists)).forEach(function (id) { ids[id] = true; });
+  var keep = {};
+  Object.keys(ids).forEach(function (wid) {
+    var w = ps.byId[wid];
+    if (!w) return;
+    var list = (lists[wid] || []).sort(function (x, y) { return x.at - y.at; });
+    var sig = shortHash(w.card + JSON.stringify(list));
+    if (sigs[wid] !== sig) ownWrite(staffPath(w.card), { tasksDoc: true, at: now, tasks: list });
+    if (list.length) keep[wid] = sig;
+  });
+  props.setProperty('stw', JSON.stringify(keep));
+  return sent;
+}
+
+function staffSync(req) {
+  checkMaster(req.token);
+  return { sent: withLock(function () { return syncStaff(Date.now()); }) };
+}
+
+function staffTask(id) {
+  if (!RID.test(String(id || ''))) throw new Error('bad-id');
+  var t = ownRead(TASK_LIST + '/' + id);
+  if (!t) throw new Error('no-task');
+  t.id = id;
+  return t;
+}
+
+// The master's Chase: the worker's phone sounds again.
+function staffChase(req) {
+  checkMaster(req.token);
+  var t = staffTask(req.id);
+  var wid = staffWorker(t);
+  if (!wid || t.status === 'done') throw new Error('not-staff');
+  var s = t.staff || {};
+  var en = s.en || staffText(t);
+  return { sent: ring([wid], 'note', 'mt' + t.id, CHASE_TASK.en, en, 'home', taskWords(CHASE_TASK, s.en ? s : { en: en })) };
+}
+
+// The worker taps Done (a photo with it if he likes): the task closes in My Tasks too.
+function staffTaskDone(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var t = staffTask(req.id);
+  if (staffWorker(t) !== w.id) throw new Error('not-yours');
+  if (t.status === 'done') return { done: true };
+  var now = Date.now();
+  var media = (t.media || []).slice();
+  var photo = String(req.photo || '');
+  if (photo) {
+    if (photo.length > STAFF_PHOTO_CHARS || !/^[A-Za-z0-9+/=]+$/.test(photo)) throw new Error('bad-photo');
+    var mid = newId();
+    ownWrite('mytasks/me/media/' + mid, { kind: 'photo', data: 'data:image/jpeg;base64,' + photo, at: now });
+    media.push({ id: mid, kind: 'photo' });
+  }
+  var s = t.staff || {};
+  var next = {};
+  for (var k in s) next[k] = s[k];
+  next.doneAt = now;
+  next.doneBy = w.id;
+  var timer = t.timer || {};
+  ownPatch(TASK_LIST + '/' + t.id, { status: 'done', doneAt: now, doneMins: Math.round(Number(timer.mins) || 0), timer: { start: 0, mins: 0 }, media: media, staff: next });
+  try {
+    withLock(function () { return syncStaff(now); });
+  } catch (e) {
+    // his list catches up at the next 15-minute run
+  }
+  var list = taskPhones('me');
+  if (list.length) sendTask(list, '✅ ' + w.name + ' did it' + (photo ? ' 📷' : ''), String(t.title || ''), 'mt-done-' + t.id, taskLink());
+  return { done: true };
+}
+
+function taskLink() {
+  var plan = null;
+  try {
+    plan = ownRead(TASK_PLAN);
+  } catch (e) {
+    plan = null;
+  }
+  var app = plan && String(plan.app || '');
+  return TASK_APP.test(app) ? app : '';
+}
+
+// The voice note the master recorded on a staff task, for the worker's phone to play.
+function staffTaskVoice(req) {
+  var w = whoIs(req.card, people());
+  var t = staffTask(req.id);
+  if (staffWorker(t) !== w.id) throw new Error('not-yours');
+  var m = (t.media || []).filter(function (x) { return x && x.kind === 'voice'; })[0];
+  if (!m || !RID.test(String(m.id || ''))) throw new Error('no-voice');
+  var d = ownRead('mytasks/me/media/' + m.id);
+  var data = String((d && d.data) || '');
+  var hit = /^data:([a-z0-9.+\/-]{3,40})(;[^,]*)?;base64,/i.exec(data);
+  if (!hit) throw new Error('no-voice');
+  return { mime: hit[1], data: data.slice(hit[0].length) };
+}
+
+// A task one family member gave another: the other's phones hear of it (new, done or a chase).
+var SHARED_WHAT = { new: '📋 {n} gave you a task', done: '✅ {n} did it', chase: '⏰ {n} reminds you' };
+
+function sharedNotify(req) {
+  var id = String(req.id || '');
+  if (!/^sh[A-Za-z0-9]{10,40}$/.test(id)) throw new Error('bad-id');
+  var what = SHARED_WHAT.hasOwnProperty(req.what) ? String(req.what) : '';
+  if (!what) throw new Error('bad-request');
+  var t = readDoc(SHARED_TASKS + '/' + id, req.token); // Firebase lets only the two of them read it
+  if (!t) throw new Error('no-task');
+  var uid = tokenUid(req.token);
+  var other = t.giver === uid ? t.taker : t.taker === uid ? t.giver : '';
+  if (!other || other === uid) throw new Error('not-allowed');
+  var props = PropertiesService.getScriptProperties();
+  var key = 'shn:' + shortHash(id + what);
+  var last = Number(props.getProperty(key) || 0);
+  var now = Date.now();
+  if (last > now - 60000) return { sent: 0 };
+  props.setProperty(key, String(now));
+  var tm = team();
+  var name = nameIn(tm, uid) || 'Family';
+  var list = taskPhones(spaceOf(other, tm));
+  if (!list.length) return { sent: 0 };
+  return { sent: sendTask(list, SHARED_WHAT[what].replace('{n}', name), String(t.title || ''), 'mt-sh-' + id.slice(0, 40), taskLink()) };
+}
