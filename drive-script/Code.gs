@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 22;
+var VERSION = 23;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -79,6 +79,7 @@ var ACTIONS = {
   repairReport: repairReport,
   fault: fault,
   faultComing: faultComing,
+  faultReply: faultReply,
   shiftCheck: shiftCheck,
   media: media,
   designAssign: designAssign,
@@ -102,7 +103,7 @@ var ACTIONS = {
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, fault: 1, faultComing: 1, shiftCheck: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -962,6 +963,8 @@ function me(req) {
     supervisor: w.supervisor,
     // The supervisor picks the worker a saree fault goes to.
     workers: w.supervisor ? Object.keys(ps.byId).map(function (id) { return { id: id, name: ps.byId[id].name }; }).sort(byName) : [],
+    // ... and the loom first: its workers come ready ticked.
+    machineWorkers: w.supervisor ? lastLoomWorkers() : {},
   };
 }
 
@@ -1475,35 +1478,73 @@ function repairReport(req) {
   return { days: days, people: out };
 }
 
+// A saree fault goes to the workers of one loom (the supervisor ticks them; old cards send one).
+// kind 'tell': the worker only has to see it; 'work': he does the work and says it is done.
+var FAULT_MAX = 4;
+var FAULT_WORDS = {
+  tell: { en: ['🧵 Saree fault · from ', 'Look at it.'], hi: ['🧵 साड़ी खराबी · ', 'देख लीजिए।'], or: ['🧵 ଶାଢ଼ି ତ୍ରୁଟି · ', 'ଦେଖନ୍ତୁ।'] },
+  work: { en: ['🔧 Saree fault, work to do · from ', 'Do the work, then tap Work done.'], hi: ['🔧 साड़ी खराबी, काम करना है · ', 'काम करके "काम हो गया" दबाइए।'], or: ['🔧 ଶାଢ଼ି ତ୍ରୁଟି, କାମ କରିବାକୁ · ', 'କାମ କରି "କାମ ହୋଇଗଲା" ଦବାନ୍ତୁ।'] },
+};
+
+function faultRing(f, id) {
+  var words = FAULT_WORDS[f.kind];
+  var where = f.machineName ? f.machineName + ': ' : '';
+  if (!words) return ring([f.workerId], 'ring', id, '🧵 Saree fault · come to ' + f.by, where + (f.note || 'Come and see it.'), 'home');
+  var byLang = {};
+  ['hi', 'or'].forEach(function (l) { byLang[l] = { title: words[l][0] + f.by, body: where + (f.note || words[l][1]) }; });
+  return ring([f.workerId], 'ring', id, words.en[0] + f.by, where + (f.note || words.en[1]), 'home', byLang);
+}
+
 function fault(req) {
   var ps = people();
   var w = whoIs(req.card, ps);
   if (!w.supervisor) throw new Error('not-allowed');
-  var to = ps.byId[String(req.workerId || '')];
-  if (!to) throw new Error('bad-worker');
-  var id = newId();
-  var path = 'salary/jacquard/faults/' + id;
+  var asked = Object.prototype.toString.call(req.workerIds) === '[object Array]' ? req.workerIds : [req.workerId];
+  var ids = [];
+  asked.forEach(function (x) {
+    var k = String(x || '');
+    if (ids.indexOf(k) < 0) ids.push(k);
+  });
+  if (!ids.length || ids.length > FAULT_MAX) throw new Error('bad-worker');
+  var tos = ids.map(function (k) {
+    var p = ps.byId[k];
+    if (!p) throw new Error('bad-worker');
+    return p;
+  });
+  var kind = req.kind === 'work' ? 'work' : req.kind === 'tell' ? 'tell' : '';
   var now = Date.now();
-  var stamp = istDate(0) + ' ' + cleanName(to.name);
-  var f = {
-    workerId: to.id, worker: to.name, byId: w.id, by: w.name, machineName: cleanName(req.machineName || ''), note: cleanName(req.note || ''),
-    state: 'calling', at: now, nextRing: now + FAULT_EVERY,
-    photo: keepMedia(path, ['Saree faults', to.name], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
-    audio: keepMedia(path, ['Saree faults', to.name], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
-  };
-  ownWrite(path, f);
-  f.id = id;
   var b = readBoard();
   b.faults = b.faults.filter(function (x) { return x.at > now - 24 * HOUR; });
-  b.faults.push(faultSummary(f));
+  var made = tos.map(function (to) {
+    var id = newId();
+    var path = 'salary/jacquard/faults/' + id;
+    var stamp = istDate(0) + ' ' + cleanName(to.name);
+    var f = {
+      workerId: to.id, worker: to.name, byId: w.id, by: w.name, machineName: cleanName(req.machineName || ''), note: cleanName(req.note || ''),
+      state: 'calling', at: now, nextRing: now + FAULT_EVERY,
+      photo: keepMedia(path, ['Saree faults', to.name], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
+      audio: keepMedia(path, ['Saree faults', to.name], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    };
+    if (kind) f.kind = kind;
+    if (tos.length > 1) f.group = tos.map(function (p) { return p.name; }).join(', ');
+    ownWrite(path, f);
+    f.id = id;
+    b.faults.push(faultSummary(f));
+    return f;
+  });
   writeBoard(b, ps);
   ensureRingTimer();
-  var rang = ring([to.id], 'ring', id, '🧵 Saree fault · come to ' + w.name, (f.machineName ? f.machineName + ': ' : '') + (f.note || 'Come and see it.'), 'home');
-  return { id: id, rang: rang };
+  var rang = 0;
+  made.forEach(function (f) { rang += faultRing(f, f.id); });
+  return { id: made[0].id, ids: made.map(function (f) { return f.id; }), rang: rang };
 }
 
 function faultSummary(f) {
-  return { id: f.id, workerId: f.workerId, worker: f.worker, byId: f.byId, by: f.by, machineName: f.machineName, note: f.note, state: f.state, at: f.at, nextRing: f.nextRing || 0, comingAt: f.comingAt || 0, photo: !!f.photo, audio: !!f.audio };
+  return {
+    id: f.id, workerId: f.workerId, worker: f.worker, byId: f.byId, by: f.by, machineName: f.machineName, note: f.note, state: f.state, at: f.at,
+    nextRing: f.nextRing || 0, comingAt: f.comingAt || 0, photo: !!f.photo, audio: !!f.audio,
+    kind: f.kind || '', group: f.group || '', doneAt: f.doneAt || 0, donePhoto: !!f.donePhoto,
+  };
 }
 
 function faultComing(req) {
@@ -1526,6 +1567,44 @@ function faultComing(req) {
     ring([f.byId], 'note', req.id, w.name + ' is coming', 'About the saree fault' + (f.machineName ? ' on ' + f.machineName : '') + '.', 'home');
   }
   return { state: 'coming' };
+}
+
+// The worker's answer to a new saree fault: 'seen' (only to tell him), 'doing' (work started),
+// 'done' (work done, a photo with it if he likes). The ringing stops; the supervisor is told.
+var FAULT_STEPS = { seen: ['calling', 'missed'], doing: ['calling', 'missed'], done: ['calling', 'missed', 'doing'] };
+
+function faultReply(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  var step = String(req.step || '');
+  if (!FAULT_STEPS[step]) throw new Error('bad-step');
+  var path = 'salary/jacquard/faults/' + req.id;
+  var f = ownRead(path);
+  if (!f) throw new Error('not-found');
+  if (f.workerId !== w.id) throw new Error('not-allowed');
+  if ((step === 'seen') !== (f.kind !== 'work')) throw new Error('bad-step');
+  if (FAULT_STEPS[step].indexOf(f.state) < 0) return { state: f.state };
+  var now = Date.now();
+  f.state = step;
+  if (!f.comingAt) f.comingAt = now;
+  if (step === 'done') {
+    f.doneAt = now;
+    var pic = keepMedia(path, ['Saree faults', w.name], istDate(0) + ' ' + cleanName(w.name) + ' done.jpg', req.photo, 'image/jpeg');
+    if (pic) f.donePhoto = pic;
+  }
+  ownWrite(path, f);
+  f.id = req.id;
+  var b = readBoard();
+  b.faults = b.faults.filter(function (x) { return x.id !== req.id; }).concat([faultSummary(f)]);
+  writeBoard(b, ps);
+  ring([w.id], 'stop', req.id);
+  var on = f.machineName ? ' (' + f.machineName + ')' : '';
+  var say = step === 'seen' ? ['👀 ' + w.name + ' saw the saree fault' + on, 'देख लिया।']
+    : step === 'doing' ? ['🔧 ' + w.name + ' is doing the work' + on, 'काम कर रहा है।']
+      : ['✅ ' + w.name + ': work done' + on, 'काम हो गया।'];
+  ring([f.byId], 'note', req.id, say[0], say[1], 'home');
+  return { state: f.state };
 }
 
 // At the start and end of a shift the worker marks each of his looms OK or Problem.
@@ -1578,7 +1657,7 @@ function media(req) {
   if (!d) throw new Error('not-found');
   var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
-  var ref = (req.what === 'audio' ? d.audio : d.photo) || {};
+  var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
   var blob = ourFile(ref.id, path).getBlob();
   return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
@@ -1631,6 +1710,20 @@ function loomWorkers(machineIds) {
   }
   var out = {};
   for (var k in who) out[k] = Object.keys(who[k]);
+  return out;
+}
+
+// Who wove on each loom on the last day its meters were typed (within 10 days): { machineId: [workerId] }.
+function lastLoomWorkers() {
+  var out = {};
+  for (var n = 0; n < 10; n++) {
+    var meters = (ownRead('salary/jacquard/days/' + istDate(-n)) || {}).meters || {};
+    for (var mid in meters) {
+      if (out[mid]) continue;
+      var who = Object.keys(meters[mid] || {}).filter(function (wid) { return meterValue(meters[mid][wid]) > 0; });
+      if (who.length) out[mid] = who;
+    }
+  }
   return out;
 }
 
@@ -1968,7 +2061,7 @@ function ringDueNow(now, biram, props) {
     else if (quiet) f.nextRing = now + FAULT_EVERY;
     else {
       f.nextRing = now + FAULT_EVERY;
-      rang += ring([f.workerId], 'ring', s.id, '🧵 Saree fault · come to ' + f.by, (f.machineName ? f.machineName + ': ' : '') + (f.note || 'Come and see it.'), 'home');
+      rang += faultRing(f, s.id);
     }
     ownWrite(path, f);
     f.id = s.id;

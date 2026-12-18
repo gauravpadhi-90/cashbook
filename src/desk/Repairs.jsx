@@ -30,7 +30,7 @@ const STATE = {
   repaired: ['warn', 'Repaired: worker to check'],
   closed: ['ok', 'Done'],
 };
-const FSTATE = { calling: ['warn', 'Ringing'], coming: ['ok', 'Coming'], missed: ['bad', 'Did not answer'] };
+const FSTATE = { calling: ['warn', 'Ringing'], coming: ['ok', 'Coming'], missed: ['bad', 'Did not answer'], seen: ['ok', 'Seen'], doing: ['warn', 'Doing the work'], done: ['ok', 'Work done'] };
 
 function MediaLinks({ url, of, item }) {
   const [busy, setBusy] = useState('');

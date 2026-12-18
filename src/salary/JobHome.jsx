@@ -376,7 +376,7 @@ export function VoiceRec({ t, voice, onVoice }) {
 
 // The photo or voice of a breakdown or a fault, fetched through the script when tapped.
 // office: the Office screen's record address (master PIN), in place of a card.
-export function MediaBtns({ t, drive, card, office, of, item }) {
+export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo' }) {
   const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
   const [why, setWhy] = useState('');
   async function open(what) {
@@ -407,10 +407,10 @@ export function MediaBtns({ t, drive, card, office, of, item }) {
   return (
     <div class="media">
       <div class="chips">
-        {item.photo && btn('photo', '📷')}
+        {item.photo && btn(photoWhat, '📷')}
         {item.audio && btn('audio', '▶ ' + t('jcPlay'))}
       </div>
-      {shown.photo && !['loading', 'error'].includes(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
+      {shown[photoWhat] && !['loading', 'error'].includes(shown[photoWhat]) && <img class="cartphoto" src={shown[photoWhat]} alt="" />}
       {shown.audio && !['loading', 'error'].includes(shown.audio) && <Voice t={t} src={shown.audio} autoplay />}
       {why && <p class="small out">⚠️ {why}</p>}
     </div>
@@ -556,19 +556,40 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) 
 
 // ---- Saree fault (supervisor) ----
 
+const FAULT_STATE = {
+  calling: ['warn', '🔔', 'jcCallingState'],
+  missed: ['bad', '✖', 'jcMissedState'],
+  coming: ['good', '🏃', 'jcComingState'],
+  seen: ['good', '👀', 'jcSeenState'],
+  doing: ['warn', '🔧', 'jcDoingState'],
+  done: ['good', '✅', 'jcDoneState'],
+};
+
 export function FaultSheet({ t, drive, card, me, machines, onClose }) {
-  const [wid, setWid] = useState('');
   const [mid, setMid] = useState('');
+  const [wids, setWids] = useState([]);
+  const [more, setMore] = useState(false); // the other workers shown too
+  const [kind, setKind] = useState('');
   const [photo, setPhoto] = useState(null);
   const [voice, setVoice] = useState(null);
   const [note, setNote] = useState('');
   const [state, setState] = useState('');
-  const worker = (me.workers || []).find((w) => w.id === wid);
+  const all = (me.workers || []).filter((w) => w.id !== me.worker.id);
   const machine = machines.find((m) => m.id === mid);
+  // The loom's workers on the last day its meters were typed; none: all workers.
+  const onLoom = mid ? ((me.machineWorkers || {})[mid] || []).filter((id) => all.some((w) => w.id === id)) : [];
+  const shown = !mid ? [] : onLoom.length && !more ? all.filter((w) => onLoom.includes(w.id)) : all;
+  const names = all.filter((w) => wids.includes(w.id)).map((w) => w.name).join(', ');
+  const pickLoom = (id) => {
+    setMid(id);
+    setMore(false);
+    setWids(((me.machineWorkers || {})[id] || []).filter((x) => all.some((w) => w.id === x)).slice(0, 4));
+  };
+  const toggle = (id) => setWids((l) => (l.includes(id) ? l.filter((x) => x !== id) : l.length < 4 ? l.concat([id]) : l));
   async function send() {
     setState('sending');
     try {
-      await files.jobcard(drive, { action: 'fault', card, workerId: wid, machineName: machine ? machine.name : '', note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice)) });
+      await files.jobcard(drive, { action: 'fault', card, workerIds: wids, kind, machineName: machine ? machine.name : '', note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice)) });
       setState('sent');
     } catch (e) {
       setState(errText(t, e));
@@ -578,36 +599,80 @@ export function FaultSheet({ t, drive, card, me, machines, onClose }) {
     <Sheet title={'🧵 ' + t('jcSareeFault')} onClose={onClose}>
       {state === 'sent' ? (
         <>
-          <p class="bigdone">✅ {t('jcFaultSent', { name: worker.name })}</p>
+          <p class="bigdone">✅ {t('jcFaultSent', { name: names })}</p>
           <button class="btn" onClick={onClose}>{t('done')}</button>
         </>
       ) : (
         <>
-          <p class="stepq">1️⃣ {t('jcPickWorker')}</p>
-          <div class="kindgrid">
-            {(me.workers || []).filter((w) => w.id !== me.worker.id).map((w) => (
-              <button key={w.id} class={wid === w.id ? 'on' : ''} onClick={() => setWid(w.id)}>{w.name}</button>
-            ))}
-          </div>
-          <p class="stepq">2️⃣ {t('pickLoom')}</p>
+          <p class="stepq">1️⃣ {t('pickLoom')}</p>
           <div class="machinegrid">
             {machines.map((m) => (
-              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => setMid(mid === m.id ? '' : m.id)}>{m.name}</button>
+              <button key={m.id} class={mid === m.id ? 'on' : ''} onClick={() => pickLoom(m.id)}>{m.name}</button>
             ))}
           </div>
-          <p class="stepq">3️⃣ 📷 🎤</p>
-          <div class="stack">
-            <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
-            <VoiceRec t={t} voice={voice} onVoice={setVoice} />
-            <input class="input" placeholder={t('jcNote')} value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
-          </div>
+          {mid && (
+            <>
+              <p class="stepq">2️⃣ {onLoom.length ? t('jcLoomWorkers') : t('jcPickWorker')}</p>
+              <div class="kindgrid">
+                {shown.map((w) => (
+                  <button key={w.id} class={wids.includes(w.id) ? 'on' : ''} onClick={() => toggle(w.id)}>{wids.includes(w.id) ? '✔️ ' : ''}{w.name}</button>
+                ))}
+              </div>
+              {onLoom.length > 0 && !more && all.length > onLoom.length && (
+                <button class="btn alt small" onClick={() => setMore(true)}>➕ {t('jcOtherWorker')}</button>
+              )}
+              <p class="stepq">3️⃣ {t('jcFaultKindQ')}</p>
+              <div class="two">
+                <button class={'btn' + (kind === 'tell' ? '' : ' alt')} onClick={() => setKind('tell')}>👀 {t('jcKindTell')}</button>
+                <button class={'btn' + (kind === 'work' ? '' : ' alt')} onClick={() => setKind('work')}>🔧 {t('jcKindWork')}</button>
+              </div>
+              <p class="stepq">4️⃣ 📷 🎤</p>
+              <div class="stack">
+                <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
+                <VoiceRec t={t} voice={voice} onVoice={setVoice} />
+                <input class="input" placeholder={t('jcNote')} value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
+              </div>
+            </>
+          )}
           {state && state !== 'sending' && <p class="small out">{state}</p>}
-          <button class="btn sendbtn" disabled={!worker || (!photo && !voice && !note.trim()) || state === 'sending'} onClick={send}>
-            {state === 'sending' ? t('sending') : '📤 ' + t('send') + (worker ? ': ' + worker.name : '')}
+          <button class="btn sendbtn" disabled={!wids.length || !kind || (!photo && !voice && !note.trim()) || state === 'sending'} onClick={send}>
+            {state === 'sending' ? t('sending') : '📤 ' + t('send') + (names ? ': ' + names : '')}
           </button>
         </>
       )}
     </Sheet>
+  );
+}
+
+// A new saree fault on the worker's home: 'tell' → Seen; 'work' → Doing it, then Work done (a photo
+// if he likes); an old one (no kind) → I'm coming.
+function FaultAlert({ t, drive, card, f, busy, act }) {
+  const [photo, setPhoto] = useState(null);
+  const [ending, setEnding] = useState(false);
+  const reply = async (step) => act(f.id, { action: 'faultReply', id: f.id, step, ...(step === 'done' && photo ? { photo: await blobToBase64(photo.blob) } : {}) });
+  return (
+    <section class="alertbox bad">
+      <h3>{f.kind === 'work' ? '🔧' : '🧵'} {t('jcFaultFor', { name: f.by })}</h3>
+      {f.kind && <p><span class="pill warn">{f.kind === 'work' ? '🔧 ' + t('jcKindWork') : '👀 ' + t('jcKindTell')}</span></p>}
+      {(f.machineName || f.note) && <p>{[f.machineName, f.note].filter(Boolean).join(': ')}</p>}
+      <p class="small">{t('jcSince', { t: clock(f.at) })}</p>
+      <MediaBtns t={t} drive={drive} card={card} of="fault" item={f} />
+      {!f.kind && <button class="btn big" disabled={busy} onClick={() => act(f.id, { action: 'faultComing', id: f.id })}>🏃 {t('jcComing')}</button>}
+      {f.kind === 'tell' && <button class="btn big" disabled={busy} onClick={() => reply('seen')}>👀 {t('jcSeen')}</button>}
+      {f.kind === 'work' && !ending && (
+        <div class="two">
+          {f.state !== 'doing' && <button class="btn alt" disabled={busy} onClick={() => reply('doing')}>👍 {t('jcDoing')}</button>}
+          <button class="btn" disabled={busy} onClick={() => setEnding(true)}>✅ {t('jcWorkDone')}</button>
+        </div>
+      )}
+      {f.kind === 'work' && ending && (
+        <div class="stack">
+          <p class="small">📷 {t('jcDonePhoto')}</p>
+          <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
+          <button class="btn big" disabled={busy} onClick={() => reply('done')}>✅ {t('jcWorkDone')}</button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -767,8 +832,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   const own = useMyFaults(ids.cardId);
   const mineF = own.mine.concat(board.faults.filter((f) => f.workerId === myId && !own.mine.some((x) => x.id === f.id)));
   const sentF = own.sent.concat(board.faults.filter((f) => f.byId === myId && !own.sent.some((x) => x.id === f.id)));
-  const myFaults = mineF.filter((f) => f.state === 'calling' || f.state === 'missed');
-  const sentFaults = me.supervisor ? sentF.filter((f) => f.at > Date.now() - 12 * 3600000) : [];
+  const myFaults = mineF.filter((f) => f.state === 'calling' || f.state === 'missed' || f.state === 'doing');
+  // Sent in the last 12 hours, and work not done yet (the board keeps a day).
+  const sentFaults = me.supervisor ? sentF.filter((f) => f.at > Date.now() - 12 * 3600000 || (f.kind === 'work' && f.state !== 'done')) : [];
   const today = todayIST();
   const check = (myId && board.checks[myId] && board.checks[myId].date === today && board.checks[myId]) || {};
 
@@ -798,15 +864,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
 
   return (
     <>
-      {myFaults.map((f) => (
-        <section class="alertbox bad" key={f.id}>
-          <h3>🧵 {t('jcFaultFor', { name: f.by })}</h3>
-          {(f.machineName || f.note) && <p>{[f.machineName, f.note].filter(Boolean).join(': ')}</p>}
-          <p class="small">{t('jcSince', { t: clock(f.at) })}</p>
-          <MediaBtns t={t} drive={drive} card={ids.cardId} of="fault" item={f} />
-          <button class="btn big" disabled={busy[f.id]} onClick={() => act(f.id, { action: 'faultComing', id: f.id })}>🏃 {t('jcComing')}</button>
-        </section>
-      ))}
+      {myFaults.map((f) => <FaultAlert key={f.id} t={t} drive={drive} card={ids.cardId} f={f} busy={busy[f.id]} act={act} />)}
       {toConfirm.map((b) => (
         <section class="alertbox good" key={b.id}>
           <h3>✅ {t('jcRepairedQ', { loom: b.machineName, name: b.repairedBy })}</h3>
@@ -878,12 +936,15 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <section class="jcsec">
           <h3>🧵 {t('jcFaultsSent')}</h3>
           {sentFaults.map((f) => {
-            const st = f.state === 'coming' ? ['good', '🏃 ' + t('jcComingState')] : f.state === 'missed' ? ['bad', '✖ ' + t('jcMissedState')] : ['warn', '🔔 ' + t('jcCallingState')];
+            const st = FAULT_STATE[f.state] || FAULT_STATE.calling;
             return (
-              <div class="jcrow" key={f.id}>
-                <span class="grow"><b>{f.worker}</b> {f.machineName}</span>
-                <span class="small muted">{clock(f.at)}</span>
-                <span class={'pill ' + st[0]}>{st[1]}</span>
+              <div class="jcfault" key={f.id}>
+                <div class="jcrow">
+                  <span class="grow"><b>{f.worker}</b> {f.machineName} {f.kind === 'work' ? '🔧' : f.kind === 'tell' ? '👀' : ''}</span>
+                  <span class="small muted">{clock(f.at)}</span>
+                  <span class={'pill ' + st[0]}>{st[1] + ' ' + t(st[2])}</span>
+                </div>
+                {f.donePhoto && <MediaBtns t={t} drive={drive} card={ids.cardId} of="fault" item={{ id: f.id, photo: true }} photoWhat="donePhoto" />}
               </div>
             );
           })}

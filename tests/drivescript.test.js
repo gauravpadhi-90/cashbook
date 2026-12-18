@@ -808,6 +808,55 @@ test('saree faults: only a supervisor sends; the worker rings until he taps Comi
   assert.equal(w.docs[FAULTS_OF('1111')].mine[0].state, 'coming');
 });
 
+test('saree faults v23: the loom first (its workers ticked), to several, Just tell → Seen, Get work done → Work done', () => {
+  const { w, phone } = factory();
+  phone('1111', 'r1');
+  phone('4444', 'e4');
+  phone('3333', 's3');
+  const ist = (n) => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10);
+  // M3's meters: yesterday w1 and w4; three days ago w2. The last day counts.
+  w.docs['salary/jacquard/days/' + ist(-1)] = { meters: { m3: { w1: 12, w4: '5+3', w2: 0 } } };
+  w.docs['salary/jacquard/days/' + ist(-3)] = { meters: { m3: { w2: 9 }, m7: { w2: 4 } } };
+  const meS = w.post({ action: 'me', card: cardOf('3333') });
+  assert.deepEqual(meS.machineWorkers.m3.sort(), ['w1', 'w4']);
+  assert.deepEqual(meS.machineWorkers.m7, ['w2']);
+  assert.deepEqual(w.post({ action: 'me', card: cardOf('1111') }).machineWorkers, {});
+  assert.equal(w.post({ action: 'fault', card: cardOf('3333'), workerIds: [] }).error, 'bad-worker');
+  assert.equal(w.post({ action: 'fault', card: cardOf('3333'), workerIds: ['w1', 'w9'] }).error, 'bad-worker');
+  w.sent.length = 0;
+  const t = w.post({ action: 'fault', card: cardOf('3333'), workerIds: ['w1', 'w4', 'w1'], kind: 'tell', machineName: 'M3', photo: Buffer.from('p').toString('base64') });
+  assert.equal(t.ids.length, 2);
+  assert.deepEqual(tokensTo(w).sort(), ['e4', 'r1']);
+  const [t1, t4] = t.ids;
+  assert.equal(w.docs['salary/jacquard/faults/' + t1].kind, 'tell');
+  assert.equal(w.docs['salary/jacquard/faults/' + t4].group, 'Ramesh, Electric Suresh');
+  // Each worker's own photo opens for him.
+  assert.equal(w.post({ action: 'media', card: cardOf('4444'), of: 'fault', id: t4, what: 'photo' }).ok, true);
+  // A tell fault is answered with Seen, not Work done.
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: t1, step: 'done' }).error, 'bad-step');
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('4444'), id: t1, step: 'seen' }).error, 'not-allowed');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: t1, step: 'seen' }).state, 'seen');
+  assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort(), ['r1:stop', 's3:note']);
+  assert.equal(w.docs[FAULTS_OF('3333')].sent.find((f) => f.id === t1).state, 'seen');
+  // Get work done: Doing it (ringing stops), then Work done with a photo the supervisor can open.
+  const k = w.post({ action: 'fault', card: cardOf('3333'), workerIds: ['w1'], kind: 'work', machineName: 'M3', note: 'Re-tie' });
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: k.id, step: 'seen' }).error, 'bad-step');
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: k.id, step: 'doing' }).state, 'doing');
+  w.docs[PRIV].faults.find((f) => f.id === k.id).nextRing = Date.now() - 1;
+  w.sent.length = 0;
+  assert.equal(w.ctx.ringDue().rang, 0);
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: k.id, step: 'done', photo: Buffer.from('ok').toString('base64') }).state, 'done');
+  const kd = w.docs[FAULTS_OF('3333')].sent.find((f) => f.id === k.id);
+  assert.equal(kd.state, 'done');
+  assert.equal(kd.donePhoto, true);
+  assert.ok(kd.doneAt > 0);
+  assert.equal(w.post({ action: 'media', card: cardOf('3333'), of: 'fault', id: k.id, what: 'donePhoto' }).ok, true);
+  assert.equal(w.post({ action: 'media', card: cardOf('2222'), of: 'fault', id: k.id, what: 'donePhoto' }).error, 'not-allowed');
+  // Done twice changes nothing.
+  assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: k.id, step: 'done' }).state, 'done');
+});
+
 test('shift checks: each loom OK or problem, kept by day and worker', () => {
   const { w } = factory();
   assert.equal(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: {} }).error, 'no-looms');
