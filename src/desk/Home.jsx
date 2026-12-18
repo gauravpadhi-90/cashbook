@@ -1,5 +1,5 @@
 // Home of the big-screen web app: a control room that fits one 1920×1080 screen without scrolling.
-// Top: the day's numbers in one row (meters, looms running, week and month against before, P&L,
+// Top: the day's numbers in one row (looms running, week and month against before, P&L,
 // profit a meter, cash, bank, challans not billed). Middle: every loom with its meters, worker and
 // design. Right: what needs a look, most urgent first. Bottom: the month against last month and this
 // week by day. Each part shows only when this login may see it; a click opens the full screen.
@@ -183,9 +183,7 @@ export function HomeView({ ctx }) {
   // ---- The numbers along the top ----
   const kpis = [];
   if (seesSheet) {
-    const mToday = boardToday.reduce((s, l) => s + l.meters, 0);
-    const mYday = boardYday.reduce((s, l) => s + l.meters, 0);
-    kpis.push(<Kpi key="mt" icon="📏" label="Meters today" value={fmtInt(mToday)} sub={'Yesterday ' + fmtInt(mYday) + ' m'} onClick={() => go('sheet')} />);
+    // No Meters today tile: meters are typed when the cloth comes off, every 1 or 2 days (his choice, 18 Dec).
     const stopped = boardToday.filter((l) => l.state === 'stop').length;
     kpis.push(
       <Kpi
