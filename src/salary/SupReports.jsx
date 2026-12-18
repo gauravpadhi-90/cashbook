@@ -9,11 +9,13 @@ import { fmtInt } from '../lib/beams.js';
 import { stopIcon } from '../lib/today.js';
 import { beamForecast } from '../lib/forecast.js';
 import { weekOf, production, change, scorecard } from '../lib/weekly.js';
+import { periodOf, periodRange, periodLabel, shiftPeriod } from '../lib/salary.js';
 
 const KINDS = [
   ['week', '📈', 'jrWeek'],
   ['workers', '🏅', 'jrWorkers'],
   ['beams', '⏳', 'jrBeams'],
+  ['cards', '🗂', 'jrCards'],
 ];
 
 function Change({ t, now, before, label }) {
@@ -133,6 +135,99 @@ function Beams({ t, d }) {
   );
 }
 
+// One worker's job card, as he sees it on his phone: a line per day, a column per loom, the meters
+// and the totals (from the daily sheet the Google script sends; never his pay).
+const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const m2 = (v) => (v ? String(r2(v)) : '');
+function datesBetween(from, to) {
+  const out = [];
+  for (let x = from; x <= to; x = addDays(x, 1)) out.push(x);
+  return out;
+}
+
+export function workerCard(d, workerId, from, to) {
+  const names = Object.fromEntries((d.machines || []).map((m) => [m.id, m.name]));
+  const cols = new Set();
+  const rows = datesBetween(from, to < d.today ? to : d.today).map((date) => {
+    const per = {};
+    let total = 0;
+    const meters = ((d.days || {})[date] || {}).meters || {};
+    for (const [mid, byWorker] of Object.entries(meters)) {
+      const v = Number((byWorker || {})[workerId]) || 0;
+      if (!v) continue;
+      const n = names[mid] || mid;
+      cols.add(n);
+      per[n] = r2((per[n] || 0) + v);
+      total += v;
+    }
+    return { date, per, total: r2(total) };
+  });
+  const machines = [...cols].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }));
+  const totals = {};
+  let grand = 0;
+  for (const r of rows) {
+    for (const [n, v] of Object.entries(r.per)) totals[n] = r2((totals[n] || 0) + v);
+    grand += r.total;
+  }
+  return { machines, rows, totals, grand: r2(grand), worked: rows.filter((r) => r.total > 0).length };
+}
+
+function JobCards({ t, d }) {
+  const weavers = useMemo(() => {
+    const has = new Set();
+    for (const day of Object.values(d.days || {})) for (const by of Object.values(day.meters || {})) for (const [w, v] of Object.entries(by || {})) if (Number(v)) has.add(w);
+    return (d.workers || []).filter((w) => has.has(w.id)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  }, [d]);
+  const [wid, setWid] = useState('');
+  const [period, setPeriod] = useState(periodOf(d.today));
+  const at = Math.max(0, weavers.findIndex((w) => w.id === wid));
+  const w = weavers[at];
+  const { from, to } = periodRange(period);
+  const g = useMemo(() => (w ? workerCard(d, w.id, from, to) : null), [d, w && w.id, period]);
+  if (!weavers.length) return <p class="small muted">{t('jrNone')}</p>;
+  return (
+    <>
+      <div class="row jrnav">
+        <button class="btn alt small" disabled={at <= 0} onClick={() => setWid(weavers[at - 1].id)}>‹</button>
+        <select class="grow" aria-label={t('jrPickWorker')} value={w.id} onChange={(e) => setWid(e.target.value)}>
+          {weavers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
+        <button class="btn alt small" disabled={at >= weavers.length - 1} onClick={() => setWid(weavers[at + 1].id)}>›</button>
+      </div>
+      <Nav label={periodLabel(period)} onBack={() => setPeriod(shiftPeriod(period, -1))} onNext={() => setPeriod(shiftPeriod(period, 1))}
+        backOff={periodRange(shiftPeriod(period, -1)).to < d.from} nextOff={period >= periodOf(d.today)} />
+      <div class="grid2" style="margin:8px 0">
+        <div><div class="k">{t('jrMeters')}</div><div class="v">{m2(g.grand) || 0}</div></div>
+        <div><div class="k">{t('jrWorked')}</div><div class="v">{g.worked}</div></div>
+      </div>
+      {!g.machines.length ? <p class="small muted">{t('jrNone')}</p> : (
+        <div class="jgridwrap">
+          <table class="jgrid">
+            <thead>
+              <tr><th class="dcol">{t('jrDate')}</th>{g.machines.map((k) => <th key={k}>{k}</th>)}<th>{t('jrTotal')}</th></tr>
+            </thead>
+            <tbody>
+              {g.rows.map((r) => (
+                <tr key={r.date} class={r.date === d.today ? 'today' : ''}>
+                  <td class="dcol">{Number(r.date.slice(8))}</td>
+                  {g.machines.map((k) => <td key={k}>{m2(r.per[k])}</td>)}
+                  <td class="rtot">{m2(r.total)}</td>
+                </tr>
+              ))}
+              <tr class="tot">
+                <td class="dcol">{t('jrTotal')}</td>
+                {g.machines.map((k) => <td key={k}>{m2(g.totals[k])}</td>)}
+                <td>{m2(g.grand)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p class="small muted">{t('jrCardsHelp')}</p>
+    </>
+  );
+}
+
 export function SupReports({ t, drive, card, onClose }) {
   const [kind, setKind] = useState('week');
   const [d, setD] = useState(null);
@@ -157,6 +252,7 @@ export function SupReports({ t, drive, card, onClose }) {
           {kind === 'week' && <Week t={t} d={d} />}
           {kind === 'workers' && <Workers t={t} d={d} />}
           {kind === 'beams' && <Beams t={t} d={d} />}
+          {kind === 'cards' && <JobCards t={t} d={d} />}
           <p class="small muted">{t('jrMetersHelp')}</p>
         </div>
       )}
