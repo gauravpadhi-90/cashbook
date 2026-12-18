@@ -1,11 +1,11 @@
 // The supervisor's daily checklist: one big row per job, each ticking itself from what was saved
-// that day, then the looms with no meters (tap one and pick why it did not run) and the looms that
-// made much less than usual. Words come in the phone's language; icons and numbers carry the meaning.
+// that day, then the looms that made much less than usual. (No "Looms with no meters" card: meters
+// are typed every 1 or 2 days, his choice, 18 Dec.) Words come in the phone's language; icons and numbers carry the meaning.
 import { useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
-import { Sheet, errorText } from '../app/ui.jsx';
+import { errorText } from '../app/ui.jsx';
 import { addDays, prettyDay } from '../lib/dates.js';
-import { todayJobs, looms, STOPS, stopIcon, stopPatch, checkPatch } from '../lib/today.js';
+import { todayJobs, looms, checkPatch } from '../lib/today.js';
 import { DEL } from '../store/now.js';
 
 const TITLE = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
@@ -22,7 +22,6 @@ function jobHelp(job, t) {
 export function TodayView({ ctx }) {
   const { data, today, t, toast, name } = ctx;
   const [date, setDate] = useState(today);
-  const [pick, setPick] = useState(null); // the loom whose stop reason is being chosen
   const [busy, setBusy] = useState(false);
   const mayMark = ctx.canChange('sal_sheet');
   const seesBeams = ctx.can('sal_beam');
@@ -33,7 +32,6 @@ export function TodayView({ ctx }) {
     [data, date, seesBeams, seesChallans],
   );
   const ls = useMemo(() => looms(data.days, data.machineList, date), [data, date]);
-  const idle = ls.filter((l) => !(l.meters > 0));
   const low = ls.filter((l) => l.low);
   const left = jobs.filter((j) => !j.done).length;
   const doneCount = jobs.length - left;
@@ -46,10 +44,6 @@ export function TodayView({ ctx }) {
       .then(() => toast(t('saved')))
       .catch((e) => toast(errorText(e)))
       .finally(() => setBusy(false));
-  };
-  const setStop = (loom, reason) => {
-    setPick(null);
-    mark(stopPatch(loom.id, reason, DEL), reason ? loom.name + ' not running: ' + reason : loom.name + ' reason cleared');
   };
   const setCheck = (id, on) => mark(checkPatch(id, on, DEL), (on ? '' : 'undo ') + (id === 'design' ? 'no design change' : 'no challan'));
 
@@ -96,26 +90,6 @@ export function TodayView({ ctx }) {
         ))}
       </div>
 
-      <div class="card">
-        <h2>🛑 {t('loomsStopped')}</h2>
-        {idle.length ? (
-          <>
-            <p class="muted small" style="margin-top:0">{t('loomsStoppedHelp')}</p>
-            <div class="loom-grid">
-              {idle.map((l) => (
-                <button key={l.id} class={'loom' + (l.stop ? ' given' : '')} disabled={!mayMark} onClick={() => setPick(l)}>
-                  <b>{l.name}</b>
-                  <span class="loom-ic">{l.stop ? stopIcon(l.stop) : '❔'}</span>
-                  <small>{l.stop ? t('stop_' + l.stop) : '—'}</small>
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div class="empty">✅ {t('allLoomsRan')}</div>
-        )}
-      </div>
-
       {low.length > 0 && (
         <div class="card">
           <h2>📉 {t('lowMeters')}</h2>
@@ -131,21 +105,6 @@ export function TodayView({ ctx }) {
         </div>
       )}
 
-      {pick && (
-        <Sheet title={t('whyStopped', { loom: pick.name })} onClose={() => setPick(null)}>
-          <div class="reason-grid">
-            {STOPS.map((s) => (
-              <button key={s.id} class={'reason' + (pick.stop === s.id ? ' on' : '')} onClick={() => setStop(pick, s.id)}>
-                <span class="reason-ic">{s.icon}</span>
-                {t('stop_' + s.id)}
-              </button>
-            ))}
-          </div>
-          {pick.stop && (
-            <button class="btn alt" style="margin-top:12px" onClick={() => setStop(pick, null)}>🗑️ {t('clear')}</button>
-          )}
-        </Sheet>
-      )}
     </div>
   );
 }

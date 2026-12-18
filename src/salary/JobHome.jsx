@@ -1,4 +1,5 @@
 import { MachineBoard } from './MachineBoard.jsx';
+import { SupReports } from './SupReports.jsx';
 import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
@@ -891,6 +892,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         {me.supervisor && (
           <button class="btn warn wide" onClick={() => setSheet('fault')}><span class="bi">🧵</span>{t('jcSareeFault')}</button>
         )}
+        {me.supervisor && (
+          <button class="btn wide" onClick={() => setSheet('reports')}><span class="bi">📊</span>{t('jrReports')}</button>
+        )}
       </div>
       {me.ready && me.error && me.error !== 'no-card' && (
         <p class="small muted">⚠️ {t('notSent')} <button class="linkbtn" onClick={me.retry}>↻</button></p>
@@ -972,6 +976,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           onProblem={(id) => { setStartLoom(id); setSheet('problem'); }}
         />
       )}
+      {sheet === 'reports' && <SupReports t={t} drive={drive} card={ids.cardId} onClose={() => setSheet('')} />}
       {sheet === 'fault' && <FaultSheet t={t} drive={drive} card={ids.cardId} me={me} machines={machines} onClose={() => setSheet('')} />}
     </>
   );

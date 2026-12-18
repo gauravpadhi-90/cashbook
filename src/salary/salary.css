@@ -495,3 +495,9 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .thist { margin-top: 6px; }
 .thist ol { margin: 6px 0 0; padding-left: 20px; }
 .thist li { margin: 3px 0; }
+
+/* The supervisor's reports on the job card */
+.jreport .jrnav { gap: 8px; align-items: center; margin-bottom: 8px; }
+.jreport .jrbig { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 6px 0 10px; }
+.jreport .jrbig b { font-size: 26px; }
+.jreport td { white-space: normal; }

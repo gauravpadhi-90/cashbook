@@ -69,6 +69,7 @@ export function LinksView({ ctx }) {
     { icon: '🪪', name: 'Job card', url: base + 'salary/card/', note: 'For the workers: each opens his own card with his PIN.', share: true },
     { icon: '📲', name: 'Ringing app (Android)', url: 'https://github.com/gauravpadhi-90/cashbook/releases/latest/download/tashi-jobcard.apk', note: 'Tashi Job Card for the master and helper: their phone rings for repairs. Tap Open on an Android phone to download it.', share: true },
     { icon: '📊', name: 'P&L', url: base + 'pnl/', note: 'This app. Owner login.' },
+    { icon: '✅', name: 'My Tasks', url: 'https://cashbook-8ca4d.web.app', note: 'Your own task app, with the family logins.', share: true },
   ];
   return (
     <div class="page">

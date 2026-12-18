@@ -857,6 +857,28 @@ test('saree faults v23: the loom first (its workers ticked), to several, Just te
   assert.equal(w.post({ action: 'faultReply', card: cardOf('1111'), id: k.id, step: 'done' }).state, 'done');
 });
 
+test('supervisor reports: meters, looms and beams for the job card, no money, supervisor only', () => {
+  const { w } = factory();
+  const ist = (n) => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10);
+  w.docs['salary/jacquard/days/' + ist(-1)] = { meters: { m3: { w1: 12 } }, stops: {}, reading: 1234, rate: 99 };
+  w.docs['salary/jacquard/days/' + ist(-200)] = { meters: { m3: { w1: 5 } } };
+  w.docs['salary/jacquard/beams/b1'] = { machineId: 'm3', slot: 1, date: ist(-100), meters: 900, beamNo: '7', amount: 5000 };
+  w.docs['salary/jacquard'] = { designNames: { d1: { name: 'Rose', rate: 40 } } };
+  w.docs['salary/jacquard/machines/m3'] = { name: 'M3', active: true, beams: ['q1'], designs: [{ from: ist(-5), designId: 'd1', rate: 40 }] };
+  assert.equal(w.post({ action: 'supReports', card: cardOf('1111') }).error, 'not-allowed');
+  const r = w.post({ action: 'supReports', card: cardOf('3333') });
+  assert.equal(r.today, ist(0));
+  // Back to the running beam's day (100 days), not the 200-day-old sheet.
+  assert.equal(r.from, ist(-100));
+  assert.deepEqual(Object.keys(r.days), [ist(-1)]);
+  assert.deepEqual(r.days[ist(-1)], { meters: { m3: { w1: 12 } }, stops: {} });
+  assert.equal(r.beams[0].amount, undefined);
+  assert.equal(r.beams[0].meters, 900);
+  assert.deepEqual(r.designNames, { d1: { name: 'Rose' } });
+  assert.deepEqual(r.machines.find((m) => m.id === 'm3').designs, [{ from: ist(-5), designId: 'd1' }]);
+  assert.ok(!JSON.stringify(r).includes('5000'));
+});
+
 test('shift checks: each loom OK or problem, kept by day and worker', () => {
   const { w } = factory();
   assert.equal(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: {} }).error, 'no-looms');

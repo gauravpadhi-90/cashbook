@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 23;
+var VERSION = 24;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -80,6 +80,7 @@ var ACTIONS = {
   fault: fault,
   faultComing: faultComing,
   faultReply: faultReply,
+  supReports: supReports,
   shiftCheck: shiftCheck,
   media: media,
   designAssign: designAssign,
@@ -1605,6 +1606,55 @@ function faultReply(req) {
       : ['✅ ' + w.name + ': work done' + on, 'काम हो गया।'];
   ring([f.byId], 'note', req.id, say[0], say[1], 'home');
   return { state: f.state };
+}
+
+// The office's meter reports for a supervisor's job card: weekly production, worker scorecard and
+// beams finishing soon. Meters, names, looms and beam meters only, never money: the card works the
+// reports out itself with the web app's own code.
+var REPORT_DAYS = 70;
+var REPORT_MAX_DAYS = 150;
+
+function supReports(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var today = istDate(0);
+  var machines = listDocs('salary/jacquard/machines').map(function (m) {
+    return {
+      id: m.id, name: String(m.name || ''), active: m.active !== false, beams: m.beams || [],
+      designs: (m.designs || []).map(function (d) { return { from: d.from, designId: d.designId }; }),
+    };
+  });
+  var beams = listDocs('salary/jacquard/beams').map(function (b) {
+    return {
+      id: b.id, machineId: b.machineId, slot: b.slot, date: b.date, at: b.at || 0, meters: Number(b.meters) || 0, beamNo: String(b.beamNo || ''),
+      finished: b.finished && b.finished.date ? { date: b.finished.date } : null,
+    };
+  });
+  // The days the reports need: the last 10 weeks, and back to the oldest running beam (5 months at most).
+  var from = istDate(-REPORT_DAYS);
+  var floor = istDate(-REPORT_MAX_DAYS);
+  var latest = {};
+  beams.forEach(function (b) {
+    var k = b.machineId + '/' + b.slot;
+    var c = latest[k];
+    if (!c || c.date < b.date || (c.date === b.date && (c.at || 0) < (b.at || 0))) latest[k] = b;
+  });
+  for (var k in latest) {
+    var b = latest[k];
+    if (!b.finished && b.date && b.date < from) from = b.date < floor ? floor : b.date;
+  }
+  var days = {};
+  listDocs('salary/jacquard/days').forEach(function (d) {
+    if (d.id < from || d.id > today) return;
+    days[d.id] = { meters: d.meters || {}, stops: d.stops || {} };
+  });
+  var workers = listDocs('salary/jacquard/workers').map(function (x) { return { id: x.id, name: String(x.name || ''), kind: x.kind || '', active: x.active !== false }; });
+  var names = {};
+  var cfg = ownRead('salary/jacquard') || {};
+  var dn = cfg.designNames || {};
+  for (var id in dn) names[id] = { name: String((dn[id] && dn[id].name) || '') };
+  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names };
 }
 
 // At the start and end of a shift the worker marks each of his looms OK or Problem.
