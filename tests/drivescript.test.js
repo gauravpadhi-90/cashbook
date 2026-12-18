@@ -860,7 +860,15 @@ test('saree faults v23: the loom first (its workers ticked), to several, Just te
 test('supervisor reports: meters, looms and beams for the job card, no money, supervisor only', () => {
   const { w } = factory();
   const ist = (n) => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10);
-  w.docs['salary/jacquard/days/' + ist(-1)] = { meters: { m3: { w1: 12 } }, stops: {}, reading: 1234, rate: 99 };
+  w.docs['salary/jacquard/days/' + ist(-1)] = { meters: { m3: { w1: 12 } }, stops: {}, attendance: { s1: 'P' }, reading: 1234, rate: 99 };
+  w.docs['salary/jacquard/beamQualities/q1'] = { name: 'KZ', type: 'gada', rate: 4500 };
+  const now = Date.now();
+  w.docs['salary/jacquard/breakdowns/bd1aaaaaaaaa'] = { machineName: 'M3', typeName: 'Jacquard', at: now - 3600000, state: 'closed', reporter: 'Ramesh', photo: { id: 'drivefileid1' } };
+  w.docs['salary/jacquard/breakdowns/bd2aaaaaaaaa'] = { machineName: 'M3', at: now - 400 * 86400000, state: 'closed' };
+  w.docs['salary/jacquard/breakdowns/bd3aaaaaaaaa'] = { machineName: 'M4', at: now - 400 * 86400000, state: 'open' };
+  w.docs['salary/jacquard/faults/f1aaaaaaaaaa'] = { worker: 'Ramesh', machineName: 'M3', at: now - 60000, state: 'seen', by: 'Anand' };
+  w.docs['salary/jacquard/shiftChecks/' + ist(0) + '_w1_start'] = { date: ist(0), workerId: 'w1', worker: 'Ramesh', shift: 'start', at: now, items: { m3: 'ok' } };
+  w.docs['salary/jacquard/shiftChecks/' + ist(-9) + '_w1_start'] = { date: ist(-9), workerId: 'w1', worker: 'Ramesh', shift: 'start', at: now, items: { m3: 'ok' } };
   w.docs['salary/jacquard/days/' + ist(-200)] = { meters: { m3: { w1: 5 } } };
   w.docs['salary/jacquard/beams/b1'] = { machineId: 'm3', slot: 1, date: ist(-100), meters: 900, beamNo: '7', amount: 5000 };
   w.docs['salary/jacquard'] = { designNames: { d1: { name: 'Rose', rate: 40 } } };
@@ -871,7 +879,15 @@ test('supervisor reports: meters, looms and beams for the job card, no money, su
   // Back to the running beam's day (100 days), not the 200-day-old sheet.
   assert.equal(r.from, ist(-100));
   assert.deepEqual(Object.keys(r.days), [ist(-1)]);
-  assert.deepEqual(r.days[ist(-1)], { meters: { m3: { w1: 12 } }, stops: {} });
+  assert.deepEqual(r.days[ist(-1)], { meters: { m3: { w1: 12 } }, stops: {}, attendance: { s1: 'P' }, reading: 1234 });
+  assert.deepEqual(r.beamQualities.q1, { name: 'KZ', type: 'gada', active: true });
+  // Repairs since the same day, and any not done yet; no Drive file ids.
+  assert.deepEqual(r.repairs.map((x) => x.id).sort(), ['bd1aaaaaaaaa', 'bd3aaaaaaaaa']);
+  assert.deepEqual(r.repairs.find((x) => x.id === 'bd1aaaaaaaaa').photo, { id: 1 });
+  assert.equal(r.faults[0].worker, 'Ramesh');
+  assert.deepEqual(r.checks.map((x) => x.date), [ist(0)]);
+  assert.ok(!JSON.stringify(r).includes('drivefileid1'));
+  assert.ok(!JSON.stringify(r).includes('4500'));
   assert.equal(r.beams[0].amount, undefined);
   assert.equal(r.beams[0].meters, 900);
   assert.deepEqual(r.designNames, { d1: { name: 'Rose' } });

@@ -22,7 +22,7 @@ export function Wait({ data }) {
 }
 
 export function Entry({ ctx, id, label }) {
-  return ctx.can(id) ? (
+  return ctx.can(id) && !ctx.readOnly ? (
     <button class="btn small alt" onClick={() => ctx.go(id)}>
       ✏️ {label}
     </button>
