@@ -585,9 +585,59 @@ service cloud.firestore {
           && request.resource.data.parties is map;
       }
     }
-    // My Tasks, the master's personal task organiser (its own app). Only the master login opens it.
-    match /mytasks/{rest=**} {
+    // My Tasks, the master's personal task organiser (its own app). The master's own list is
+    // mytasks/me, and only the master login opens it. Each family member the master adds in My Tasks
+    // (Settings › Family) has a list of their own at mytasks/{their login's uid}, opened only by
+    // that login. A task one of them gives another is kept in mytasks/_shared/tasks, and only those
+    // two see it. Factory staff never log in here: their tasks reach the Job Card app through the
+    // Google script.
+    function teamPath() {
+      return /databases/$(database)/documents/mytasks/_people;
+    }
+    function inTeam() {
+      return signedIn() && exists(teamPath()) && request.auth.uid in get(teamPath()).data.uids;
+    }
+    function member() {
+      return isMe() || inTeam();
+    }
+    function teamHas(uid) {
+      return exists(teamPath()) && uid in get(teamPath()).data.uids;
+    }
+    function oneOfTwo(d) {
+      return d.giver == request.auth.uid || d.taker == request.auth.uid;
+    }
+    match /mytasks/me {
       allow read, write: if isMe();
+    }
+    match /mytasks/me/{rest=**} {
+      allow read, write: if isMe();
+    }
+    match /mytasks/_people {
+      allow read: if member();
+      allow write: if isMe();
+    }
+    match /mytasks/_shared/tasks/{id} {
+      allow read: if member() && oneOfTwo(resource.data);
+      allow create: if member() && id.matches('sh[A-Za-z0-9]{10,40}')
+        && request.resource.data.giver == request.auth.uid
+        && request.resource.data.taker is string && request.resource.data.taker != request.auth.uid
+        && teamHas(request.resource.data.taker);
+      // Either of the two may change it; only the one who gave it may give it to someone else.
+      allow update: if member() && oneOfTwo(resource.data)
+        && request.resource.data.giver == resource.data.giver
+        && (request.resource.data.taker == resource.data.taker
+          || (resource.data.giver == request.auth.uid && request.resource.data.taker != request.auth.uid && teamHas(request.resource.data.taker)));
+      allow delete: if member() && oneOfTwo(resource.data);
+    }
+    // Photos and voice notes on those shared tasks.
+    match /mytasks/_shared/media/{id} {
+      allow read, write: if member() && id.matches('[A-Za-z0-9]{10,40}');
+    }
+    match /mytasks/{uid} {
+      allow read, write: if inTeam() && request.auth.uid == uid;
+    }
+    match /mytasks/{uid}/{rest=**} {
+      allow read, write: if inTeam() && request.auth.uid == uid;
     }
   }
 }

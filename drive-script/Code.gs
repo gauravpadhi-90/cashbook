@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 21;
+var VERSION = 22;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -91,6 +91,12 @@ var ACTIONS = {
   taskPhoneOn: taskPhoneOn,
   taskPhoneOff: taskPhoneOff,
   taskAlertTest: taskAlertTest,
+  staffList: staffList,
+  staffSync: staffSync,
+  staffChase: staffChase,
+  staffTaskDone: staffTaskDone,
+  staffTaskVoice: staffTaskVoice,
+  sharedNotify: sharedNotify,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
@@ -964,10 +970,14 @@ function phoneOn(req) {
   var w = whoIs(req.card, people());
   var fcm = String(req.fcm || '');
   if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
-  PropertiesService.getScriptProperties().setProperty('a:' + shortHash(fcm), JSON.stringify({ fcm: fcm, worker: w.id, at: Date.now() }));
+  // The phone's language (picked on the job card), so a task from My Tasks rings in it.
+  var lang = PHONE_LANGS.indexOf(String(req.lang || '')) >= 0 ? String(req.lang) : '';
+  PropertiesService.getScriptProperties().setProperty('a:' + shortHash(fcm), JSON.stringify({ fcm: fcm, worker: w.id, lang: lang, at: Date.now() }));
   ensureRingTimer();
   return { registered: true };
 }
+
+var PHONE_LANGS = ['en', 'hi', 'or'];
 
 function phoneOff(req) {
   whoIs(req.card, people());
@@ -1012,22 +1022,25 @@ function nextMorning(now) {
   return at > now ? at : at + 24 * HOUR;
 }
 
-function ring(workerIds, kind, id, title, body, page) {
+// byLang (optional): { hi: { title, body }, or: {...}, en: {...} }, the words for a phone in that
+// language; a phone with none of them gets title and body.
+function ring(workerIds, kind, id, title, body, page, byLang) {
   var list = appPhones(workerIds);
   if (!list.length) return 0;
-  if (kind === 'ring' && quietNow(Date.now())) {
-    kind = 'note';
-    title = '🌙 ' + (title || '');
-  }
+  var night = kind === 'ring' && quietNow(Date.now());
+  if (night) kind = 'note';
   var auth = ScriptApp.getOAuthToken();
   var reqs = list.map(function (p) {
+    var w = (byLang && byLang[p.lang]) || { title: title, body: body };
+    var t = (night ? '🌙 ' : '') + (w.title || '');
+    var b = w.body || '';
     return {
       url: 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send',
       method: 'post',
       contentType: 'application/json',
       muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + auth, 'x-goog-user-project': PROJECT },
-      payload: JSON.stringify({ message: { token: p.fcm, data: { kind: kind, id: id, title: title || '', body: body || '', page: page || '' }, android: { priority: 'HIGH', ttl: kind === 'stop' ? '86400s' : '3600s' } } }),
+      payload: JSON.stringify({ message: { token: p.fcm, data: { kind: kind, id: id, title: t, body: b, page: page || '' }, android: { priority: 'HIGH', ttl: kind === 'stop' ? '86400s' : '3600s' } } }),
     };
   });
   var res = UrlFetchApp.fetchAll(reqs);
@@ -1867,6 +1880,12 @@ function ringDue() {
   } catch (e) {
     props.setProperty('taskError', String((e && e.message) || e).slice(0, 200));
   }
+  try {
+    withLock(function () { return syncStaff(now); });
+    props.deleteProperty('staffError');
+  } catch (e) {
+    props.setProperty('staffError', String((e && e.message) || e).slice(0, 200));
+  }
   // The beam check reads many records, so it runs before the lock; its result is saved with it.
   var biram = null;
   if (!(readBoard().biramAt > now - HOUR)) {
@@ -1967,37 +1986,88 @@ function ringDueNow(now, biram, props) {
 var TASK_PLAN = 'mytasks/me/plan/alerts';
 var TASK_APP = /^https:\/\/[a-z0-9-]{1,63}\.(web\.app|firebaseapp\.com)\/$/;
 
+// The family the master adds in My Tasks (Settings › Family) each have a My Tasks of their own, at
+// mytasks/{their login's uid}; the master's is mytasks/me. A phone turned on in My Tasks gets the
+// alerts of the login that turned it on.
+var TEAM = 'mytasks/_people';
+var SHARED_TASKS = 'mytasks/_shared/tasks';
+var UID = /^[A-Za-z0-9]{10,64}$/;
+
+// The uid inside the login token. Read only after Firebase has accepted the token.
+function tokenUid(token) {
+  var part = String(token || '').split('.')[1] || '';
+  while (part.length % 4) part += '=';
+  var j = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString());
+  return String(j.user_id || j.sub || '');
+}
+
+function team() {
+  var t = ownRead(TEAM) || {};
+  return { master: t.master || {}, people: t.people || [], uids: t.uids || [] };
+}
+
+// Whose My Tasks a login opens: 'me' for the master, else a family member's own uid (Firebase's
+// rules let only that person read it, so its answer tells them apart).
+function taskSpace(token) {
+  try {
+    checkMaster(token);
+    return 'me';
+  } catch (e) {
+    if (String(e.message) === 'login-expired') throw e;
+  }
+  var uid = '';
+  try {
+    uid = tokenUid(token);
+  } catch (x) {
+    uid = '';
+  }
+  if (!UID.test(uid) || team().uids.indexOf(uid) < 0) throw new Error('not-family');
+  readDoc('mytasks/' + uid, token); // throws when this login may not open it
+  return uid;
+}
+
+function spaceOf(uid, tm) {
+  return uid && uid === tm.master.uid ? 'me' : uid;
+}
+
+function nameIn(tm, uid) {
+  if (uid && uid === tm.master.uid) return String(tm.master.name || '');
+  for (var i = 0; i < tm.people.length; i++) if (tm.people[i].uid === uid) return String(tm.people[i].name || '');
+  return '';
+}
+
 function taskPhoneOn(req) {
-  checkMaster(req.token);
+  var space = taskSpace(req.token);
   var fcm = String(req.fcm || '');
   if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
-  PropertiesService.getScriptProperties().setProperty('t:' + shortHash(fcm), JSON.stringify({ fcm: fcm, at: Date.now() }));
+  PropertiesService.getScriptProperties().setProperty('t:' + shortHash(fcm), JSON.stringify({ fcm: fcm, space: space, at: Date.now() }));
   ensureRingTimer();
   return { registered: true };
 }
 
 function taskPhoneOff(req) {
-  checkMaster(req.token);
+  taskSpace(req.token);
   PropertiesService.getScriptProperties().deleteProperty('t:' + shortHash(String(req.fcm || '')));
   return { removed: true };
 }
 
-function taskPhones() {
+// The phones turned on in one My Tasks ('me' when not given; phones from before families had none).
+function taskPhones(space) {
+  var want = space || 'me';
   var all = PropertiesService.getScriptProperties().getProperties();
   var out = [];
   for (var k in all) {
     if (k.indexOf('t:') !== 0) continue;
     try {
       var v = JSON.parse(all[k]);
-      if (v && v.fcm) out.push({ key: k, fcm: v.fcm });
+      if (v && v.fcm && (v.space || 'me') === want) out.push({ key: k, fcm: v.fcm });
     } catch (x) {}
   }
   return out;
 }
 
 function taskAlertTest(req) {
-  checkMaster(req.token);
-  var list = taskPhones();
+  var list = taskPhones(taskSpace(req.token));
   if (!list.length) return { sent: 0 };
   return { sent: sendTask(list, 'My Tasks', 'Alerts work. Your top 3 will come like this at 8 AM.', 'mt-test', '') };
 }
@@ -2028,31 +2098,44 @@ function sendTask(list, title, body, tag, link) {
   return sent;
 }
 
-// Alerts whose time has come (up to 2 hours late, so a missed run still sends them), each once.
+// Alerts whose time has come (up to 2 hours late, so a missed run still sends them), each once,
+// for the master's My Tasks and each family member's.
 function taskAlerts(now, props) {
-  var list = taskPhones();
-  if (!list.length) return 0;
-  var plan = ownRead(TASK_PLAN);
-  if (!plan || !plan.list || !plan.list.length) return 0;
-  var link = TASK_APP.test(String(plan.app || '')) ? plan.app : '';
+  var spaces = ['me'];
+  var tm = team();
+  tm.uids.forEach(function (uid) {
+    var sp = spaceOf(uid, tm);
+    if (UID.test(sp) && spaces.indexOf(sp) < 0) spaces.push(sp);
+  });
   var sentIds = {};
   try {
     sentIds = JSON.parse(props.getProperty('tSent') || '{}') || {};
   } catch (x) {
     sentIds = {};
   }
-  var due = plan.list.filter(function (a) {
-    var at = Number(a && a.at) || 0;
-    return a && a.id && at <= now && at > now - 2 * HOUR && !sentIds[a.id];
-  });
   var n = 0;
-  due.slice(0, 10).forEach(function (a) {
-    sentIds[String(a.id)] = now;
-    if (sendTask(list, a.title || 'My Tasks', a.body || '', 'mt-' + String(a.id).slice(0, 60), link)) n++;
+  var count = Object.keys(sentIds).length;
+  var any = false;
+  spaces.forEach(function (sp) {
+    var list = taskPhones(sp);
+    if (!list.length) return;
+    var plan = ownRead(sp === 'me' ? TASK_PLAN : 'mytasks/' + sp + '/plan/alerts');
+    if (!plan || !plan.list || !plan.list.length) return;
+    var link = TASK_APP.test(String(plan.app || '')) ? plan.app : '';
+    var key = function (a) { return (sp === 'me' ? '' : sp + ':') + String(a.id); };
+    var due = plan.list.filter(function (a) {
+      var at = Number(a && a.at) || 0;
+      return a && a.id && at <= now && at > now - 2 * HOUR && !sentIds[key(a)];
+    });
+    due.slice(0, 10).forEach(function (a) {
+      any = true;
+      sentIds[key(a)] = now;
+      if (sendTask(list, a.title || 'My Tasks', a.body || '', 'mt-' + String(a.id).slice(0, 60), link)) n++;
+    });
   });
   var keep = {};
   for (var k in sentIds) if (sentIds[k] > now - 3 * 24 * HOUR) keep[k] = sentIds[k];
-  if (due.length || Object.keys(keep).length !== Object.keys(sentIds).length) props.setProperty('tSent', JSON.stringify(keep));
+  if (any || Object.keys(keep).length !== count) props.setProperty('tSent', JSON.stringify(keep));
   return n;
 }
 
@@ -2152,4 +2235,255 @@ function taskInbox(now) {
     f.moveTo(done || (done = folderFor(TASK_INBOX.concat(['Added']))));
   });
   return n;
+}
+
+// ---- My Tasks: tasks given to factory staff and to family ----
+// A task in My Tasks whose owner is 'w:{worker id}' goes to that worker's Job Card app: the text is
+// put into Hindi and Odia by Google Translate, the phone sounds once (only a notification at night,
+// as for every ring), and the worker taps Done there. Each worker's tasks are kept in a private
+// record at salary/jacquard/cards/{sha256('cashbook-tasks:' + card)}, which only his card can
+// find, as with his saree faults.
+
+var STAFF_LANGS = ['hi', 'or'];
+var STAFF_TEXT = 700;
+var STAFF_DONE_FOR = 24 * HOUR;
+var STAFF_PHOTO_CHARS = 800000;
+var NEW_TASK = { en: '📋 New task', hi: '📋 नया काम', or: '📋 ନୂଆ କାମ' };
+var CHASE_TASK = { en: '⏰ Reminder', hi: '⏰ काम याद दिलाया', or: '⏰ କାମ ମନେ ପକାଇଲେ' };
+
+function staffPath(card) {
+  return 'salary/jacquard/cards/' + sha256hex('cashbook-tasks:' + card);
+}
+
+// Changes only the fields given (the rest of the record stays), and only if the record is there.
+function ownPatch(path, data) {
+  var mask = Object.keys(data).map(function (k) { return 'updateMask.fieldPaths=' + encodeURIComponent(k); }).join('&');
+  var r = UrlFetchApp.fetch(docUrl(path) + '?' + mask + '&currentDocument.exists=true', {
+    method: 'patch',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ fields: encodeFields(data) }),
+    muteHttpExceptions: true,
+  });
+  if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+}
+
+function translate(text, lang) {
+  try {
+    return String(LanguageApp.translate(text, '', lang) || '') || text;
+  } catch (e) {
+    return text; // the English stays, so the task still goes
+  }
+}
+
+function staffText(t) {
+  var note = String(t.note || '').trim();
+  return (String(t.title || '').trim() + (note ? '\n' + note : '')).slice(0, STAFF_TEXT);
+}
+
+function staffWorker(t) {
+  var o = String(t.owner || '');
+  return o.indexOf('w:') === 0 ? o.slice(2) : '';
+}
+
+function hasVoice(t) {
+  return (t.media || []).some(function (m) { return m && m.kind === 'voice'; });
+}
+
+function taskWords(head, s) {
+  var out = {};
+  out.en = { title: head.en, body: s.en };
+  STAFF_LANGS.forEach(function (l) { out[l] = { title: head[l], body: s[l] || s.en }; });
+  return out;
+}
+
+// The workers My Tasks can give a task to (master only), with whether his Job Card app rings.
+function staffList(req) {
+  checkMaster(req.token);
+  var ps = people();
+  var rings = {};
+  appPhones(Object.keys(ps.byId)).forEach(function (p) { rings[p.worker] = true; });
+  return {
+    staff: Object.keys(ps.byId)
+      .map(function (id) { var w = ps.byId[id]; return { id: id, name: w.name, supervisor: w.supervisor, phone: !!rings[id] }; })
+      .sort(byName),
+  };
+}
+
+// Puts every staff task where its worker sees it: new and changed text translated, a new task
+// sounded on his phone, each worker's private list rewritten when it changed.
+function syncStaff(now) {
+  var props = PropertiesService.getScriptProperties();
+  var sigs = {};
+  try {
+    sigs = JSON.parse(props.getProperty('stw') || '{}') || {};
+  } catch (x) {
+    sigs = {};
+  }
+  var tasks = listDocs(TASK_LIST).filter(function (t) { return staffWorker(t); });
+  if (!tasks.length && !Object.keys(sigs).length) return 0;
+  var ps = people();
+  var lists = {};
+  var sent = 0;
+  tasks.forEach(function (t) {
+    var wid = staffWorker(t);
+    var w = ps.byId[wid];
+    if (!w || t.repeat || t.deletedAt || t.status === 'dropped') return;
+    var s = t.staff || {};
+    var open = t.status !== 'done';
+    if (!open && !(Number(t.doneAt) > now - STAFF_DONE_FOR)) return;
+    var change = {};
+    var en = staffText(t);
+    if (open && s.en !== en) {
+      change.en = en;
+      STAFF_LANGS.forEach(function (l) { change[l] = translate(en, l); });
+    }
+    if (open && (!s.sentAt || s.worker !== wid)) {
+      var words = {};
+      for (var k in s) words[k] = s[k];
+      for (var c in change) words[c] = change[c];
+      if (ring([wid], 'note', 'mt' + t.id, NEW_TASK.en, en, 'home', taskWords(NEW_TASK, words))) sent++;
+      change.sentAt = now;
+      change.worker = wid;
+    }
+    if (Object.keys(change).length) {
+      var next = {};
+      for (var a in s) next[a] = s[a];
+      for (var b in change) next[b] = change[b];
+      ownPatch(TASK_LIST + '/' + t.id, { staff: next });
+      s = next;
+    }
+    (lists[wid] = lists[wid] || []).push({
+      id: t.id,
+      en: s.en || en,
+      hi: s.hi || '',
+      or: s.or || '',
+      due: String(t.due || ''),
+      at: Number(t.createdAt) || 0,
+      voice: hasVoice(t),
+      state: open ? 'open' : 'done',
+      doneAt: open ? 0 : Number(t.doneAt) || 0,
+    });
+  });
+  var ids = {};
+  Object.keys(sigs).concat(Object.keys(lists)).forEach(function (id) { ids[id] = true; });
+  var keep = {};
+  Object.keys(ids).forEach(function (wid) {
+    var w = ps.byId[wid];
+    if (!w) return;
+    var list = (lists[wid] || []).sort(function (x, y) { return x.at - y.at; });
+    var sig = shortHash(w.card + JSON.stringify(list));
+    if (sigs[wid] !== sig) ownWrite(staffPath(w.card), { tasksDoc: true, at: now, tasks: list });
+    if (list.length) keep[wid] = sig;
+  });
+  props.setProperty('stw', JSON.stringify(keep));
+  return sent;
+}
+
+function staffSync(req) {
+  checkMaster(req.token);
+  return { sent: withLock(function () { return syncStaff(Date.now()); }) };
+}
+
+function staffTask(id) {
+  if (!RID.test(String(id || ''))) throw new Error('bad-id');
+  var t = ownRead(TASK_LIST + '/' + id);
+  if (!t) throw new Error('no-task');
+  t.id = id;
+  return t;
+}
+
+// The master's Chase: the worker's phone sounds again.
+function staffChase(req) {
+  checkMaster(req.token);
+  var t = staffTask(req.id);
+  var wid = staffWorker(t);
+  if (!wid || t.status === 'done') throw new Error('not-staff');
+  var s = t.staff || {};
+  var en = s.en || staffText(t);
+  return { sent: ring([wid], 'note', 'mt' + t.id, CHASE_TASK.en, en, 'home', taskWords(CHASE_TASK, s.en ? s : { en: en })) };
+}
+
+// The worker taps Done (a photo with it if he likes): the task closes in My Tasks too.
+function staffTaskDone(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var t = staffTask(req.id);
+  if (staffWorker(t) !== w.id) throw new Error('not-yours');
+  if (t.status === 'done') return { done: true };
+  var now = Date.now();
+  var media = (t.media || []).slice();
+  var photo = String(req.photo || '');
+  if (photo) {
+    if (photo.length > STAFF_PHOTO_CHARS || !/^[A-Za-z0-9+/=]+$/.test(photo)) throw new Error('bad-photo');
+    var mid = newId();
+    ownWrite('mytasks/me/media/' + mid, { kind: 'photo', data: 'data:image/jpeg;base64,' + photo, at: now });
+    media.push({ id: mid, kind: 'photo' });
+  }
+  var s = t.staff || {};
+  var next = {};
+  for (var k in s) next[k] = s[k];
+  next.doneAt = now;
+  next.doneBy = w.id;
+  var timer = t.timer || {};
+  ownPatch(TASK_LIST + '/' + t.id, { status: 'done', doneAt: now, doneMins: Math.round(Number(timer.mins) || 0), timer: { start: 0, mins: 0 }, media: media, staff: next });
+  try {
+    withLock(function () { return syncStaff(now); });
+  } catch (e) {
+    // his list catches up at the next 15-minute run
+  }
+  var list = taskPhones('me');
+  if (list.length) sendTask(list, '✅ ' + w.name + ' did it' + (photo ? ' 📷' : ''), String(t.title || ''), 'mt-done-' + t.id, taskLink());
+  return { done: true };
+}
+
+function taskLink() {
+  var plan = null;
+  try {
+    plan = ownRead(TASK_PLAN);
+  } catch (e) {
+    plan = null;
+  }
+  var app = plan && String(plan.app || '');
+  return TASK_APP.test(app) ? app : '';
+}
+
+// The voice note the master recorded on a staff task, for the worker's phone to play.
+function staffTaskVoice(req) {
+  var w = whoIs(req.card, people());
+  var t = staffTask(req.id);
+  if (staffWorker(t) !== w.id) throw new Error('not-yours');
+  var m = (t.media || []).filter(function (x) { return x && x.kind === 'voice'; })[0];
+  if (!m || !RID.test(String(m.id || ''))) throw new Error('no-voice');
+  var d = ownRead('mytasks/me/media/' + m.id);
+  var data = String((d && d.data) || '');
+  var hit = /^data:([a-z0-9.+\/-]{3,40})(;[^,]*)?;base64,/i.exec(data);
+  if (!hit) throw new Error('no-voice');
+  return { mime: hit[1], data: data.slice(hit[0].length) };
+}
+
+// A task one family member gave another: the other's phones hear of it (new, done or a chase).
+var SHARED_WHAT = { new: '📋 {n} gave you a task', done: '✅ {n} did it', chase: '⏰ {n} reminds you' };
+
+function sharedNotify(req) {
+  var id = String(req.id || '');
+  if (!/^sh[A-Za-z0-9]{10,40}$/.test(id)) throw new Error('bad-id');
+  var what = SHARED_WHAT.hasOwnProperty(req.what) ? String(req.what) : '';
+  if (!what) throw new Error('bad-request');
+  var t = readDoc(SHARED_TASKS + '/' + id, req.token); // Firebase lets only the two of them read it
+  if (!t) throw new Error('no-task');
+  var uid = tokenUid(req.token);
+  var other = t.giver === uid ? t.taker : t.taker === uid ? t.giver : '';
+  if (!other || other === uid) throw new Error('not-allowed');
+  var props = PropertiesService.getScriptProperties();
+  var key = 'shn:' + shortHash(id + what);
+  var last = Number(props.getProperty(key) || 0);
+  var now = Date.now();
+  if (last > now - 60000) return { sent: 0 };
+  props.setProperty(key, String(now));
+  var tm = team();
+  var name = nameIn(tm, uid) || 'Family';
+  var list = taskPhones(spaceOf(other, tm));
+  if (!list.length) return { sent: 0 };
+  return { sent: sendTask(list, SHARED_WHAT[what].replace('{n}', name), String(t.title || ''), 'mt-sh-' + id.slice(0, 40), taskLink()) };
 }

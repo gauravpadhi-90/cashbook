@@ -115,7 +115,18 @@ function world(source) {
         return resp(200, '{}');
       }
       if (method === 'patch') {
-        docs[path] = fromFields(JSON.parse(opts.payload).fields || {});
+        const data = fromFields(JSON.parse(opts.payload).fields || {});
+        const q = new URLSearchParams(url.split('?')[1] || '');
+        if (q.get('currentDocument.exists') === 'true' && !(path in docs)) return resp(404, '{}');
+        const mask = q.getAll('updateMask.fieldPaths');
+        if (mask.length) {
+          const next = { ...(docs[path] || {}) };
+          for (const k of mask) {
+            if (k in data) next[k] = data[k];
+            else delete next[k];
+          }
+          docs[path] = next;
+        } else docs[path] = data;
         return resp(200, '{}');
       }
       if (url.includes('?pageSize')) {
@@ -127,13 +138,23 @@ function world(source) {
       return resp(200, JSON.stringify({ fields: fsFields(docs[path]) }));
     }
     let email = '';
+    let uid = '';
     if (auth) {
       const t = auth.slice(7);
       if (t === 'expired') return resp(401, '{}');
-      email = JSON.parse(Buffer.from(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString()).email;
+      const claims = JSON.parse(Buffer.from(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString());
+      email = claims.email;
+      uid = claims.user_id || '';
     }
     const path = m[2];
-    if (!canRead(email, path)) return resp(403, '{}');
+    // My Tasks: a family login reads its own list and the tasks between it and someone else.
+    const famRead = () => {
+      if (!uid) return false;
+      if (path === 'mytasks/' + uid) return true;
+      const sh = path.match(/^mytasks\/_shared\/tasks\/(.+)$/);
+      return !!(sh && docs[path] && (docs[path].giver === uid || docs[path].taker === uid));
+    };
+    if (!canRead(email, path) && !famRead()) return resp(403, '{}');
     if (url.includes('?pageSize')) return resp(200, '{"documents":[]}');
     if (!(path in docs)) return resp(404, '{}');
     return resp(200, JSON.stringify({ fields: fsFields(docs[path]) }));
@@ -200,6 +221,12 @@ function world(source) {
   const triggers = [];
   let uuids = 0;
   const ctx = {
+    LanguageApp: {
+      translate: (text, from, to) => {
+        if (state.translateOff) throw new Error('quota');
+        return '[' + to + '] ' + text;
+      },
+    },
     UrlFetchApp: { fetch: fetchOne, fetchAll: (reqs) => reqs.map((r) => fetchOne(r.url, r)) },
     Utilities: {
       base64Decode: (s) => [...Buffer.from(s, 'base64')],
@@ -1007,7 +1034,7 @@ test('the Office screen (master PIN) opens a breakdown photo and voice; a wrong 
 test('my tasks: the master turns on a phone; due alerts go once, to those phones only', () => {
   const w = world();
   const SUPT = tokenFor('sup@example.com');
-  assert.equal(w.post({ action: 'taskPhoneOn', token: SUPT, fcm: 'x'.repeat(40) }).error, 'not-master');
+  assert.equal(w.post({ action: 'taskPhoneOn', token: SUPT, fcm: 'x'.repeat(40) }).error, 'not-family');
   assert.equal(w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'short' }).error, 'bad-token');
   assert.equal(w.post({ action: 'taskAlertTest', token: MASTER }).sent, 0);
   assert.equal(w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'mt' + 'a'.repeat(40) }).registered, true);
@@ -1093,4 +1120,101 @@ test('my tasks inbox: a file from this Gmail adds one task, once; nothing is cha
   w.ctx.ringDue();
   assert.equal(w.docs[t1.k].title, 'Edited by Gaurav');
   assert.equal(Object.keys(w.docs).filter((k) => k.startsWith('mytasks/me/tasks/')).length, 2);
+});
+
+const TASKS_OF = (pin) => 'salary/jacquard/cards/' + sha('cashbook-tasks:' + cardOf(pin));
+
+test('my tasks to staff: translated, sounded once, done from the job card closes it in My Tasks', () => {
+  const { w, phone } = factory();
+  assert.equal(phone('1111', 'r1').registered, true);
+  w.post({ action: 'phoneOn', card: cardOf('2222'), fcm: 'f2'.padEnd(30, 'x'), lang: 'or' });
+  w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'mt' + 'a'.repeat(40) });
+  // Only the master gets the staff list.
+  assert.equal(w.post({ action: 'staffList', token: SUP }).error, 'not-master');
+  const list = w.post({ action: 'staffList', token: MASTER }).staff;
+  assert.deepEqual(list.map((x) => [x.id, x.phone]), [['w4', false], ['w2', true], ['w1', true], ['w3', false]]);
+  // A task for Ramesh (w1), with a voice note; one for Ravi (w2), whose phone is in Odia.
+  w.docs['mytasks/me/media/voice1234567'] = { kind: 'voice', data: 'data:audio/mp4;base64,' + Buffer.from('hello').toString('base64'), at: 1 };
+  w.docs['mytasks/me/tasks/taskAAAA11112222'] = { title: 'Clean loom 3', note: 'Before lunch', owner: 'w:w1', status: 'open', repeat: null, deletedAt: 0, due: '2026-12-19', createdAt: 5, media: [{ id: 'voice1234567', kind: 'voice' }], timer: { start: 0, mins: 0 } };
+  w.docs['mytasks/me/tasks/taskBBBB11112222'] = { title: 'Fix motor', note: '', owner: 'w:w2', status: 'open', repeat: null, deletedAt: 0, createdAt: 6, media: [] };
+  w.docs['mytasks/me/tasks/taskCCCC11112222'] = { title: 'My own', owner: 'me', status: 'open', createdAt: 7 };
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'staffSync', token: MASTER }).sent, 2);
+  const byToken = Object.fromEntries(w.sent.map((x) => [x.body.message.token.slice(0, 2), x.body.message.data]));
+  assert.equal(byToken.r1.title, '📋 New task'); // Ramesh's phone has no language yet: English
+  assert.equal(byToken.r1.kind, 'note');
+  assert.equal(byToken.f2.title, '📋 ନୂଆ କାମ');
+  assert.equal(byToken.f2.body, '[or] Fix motor');
+  const t1 = w.docs['mytasks/me/tasks/taskAAAA11112222'];
+  assert.equal(t1.staff.hi, '[hi] Clean loom 3\nBefore lunch');
+  assert.equal(t1.title, 'Clean loom 3'); // the rest of the task is untouched
+  const mine = w.docs[TASKS_OF('1111')];
+  assert.deepEqual(mine.tasks.map((x) => [x.id, x.state, x.voice, x.hi]), [['taskAAAA11112222', 'open', true, '[hi] Clean loom 3\nBefore lunch']]);
+  assert.equal(w.docs[TASKS_OF('2222')].tasks.length, 1);
+  // Sent once: the next run sounds nothing.
+  w.sent.length = 0;
+  w.ctx.ringDue();
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.props.staffError, undefined);
+  // Chase: his phone sounds again.
+  assert.equal(w.post({ action: 'staffChase', token: SUP, id: 'taskAAAA11112222' }).error, 'not-master');
+  assert.equal(w.post({ action: 'staffChase', token: MASTER, id: 'taskAAAA11112222' }).sent, 1);
+  assert.equal(w.sent[0].body.message.data.title, '⏰ Reminder');
+  // The voice note: only to that worker.
+  assert.equal(w.post({ action: 'staffTaskVoice', card: cardOf('2222'), id: 'taskAAAA11112222' }).error, 'not-yours');
+  const v = w.post({ action: 'staffTaskVoice', card: cardOf('1111'), id: 'taskAAAA11112222' });
+  assert.equal(v.mime, 'audio/mp4');
+  assert.equal(Buffer.from(v.data, 'base64').toString(), 'hello');
+  // Done, with a photo: closed in My Tasks, the photo kept with it, the master's phone told.
+  assert.equal(w.post({ action: 'staffTaskDone', card: cardOf('2222'), id: 'taskAAAA11112222' }).error, 'not-yours');
+  assert.equal(w.post({ action: 'staffTaskDone', card: cardOf('1111'), id: 'taskAAAA11112222', photo: '<script>' }).error, 'bad-photo');
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'staffTaskDone', card: cardOf('1111'), id: 'taskAAAA11112222', photo: Buffer.from('jpeg').toString('base64') }).done, true);
+  const after = w.docs['mytasks/me/tasks/taskAAAA11112222'];
+  assert.equal(after.status, 'done');
+  assert.equal(after.staff.doneBy, 'w1');
+  assert.equal(after.media.length, 2);
+  assert.match(w.docs['mytasks/me/media/' + after.media[1].id].data, /^data:image\/jpeg;base64,/);
+  assert.deepEqual(w.sent.map((x) => x.body.message.data.title), ['✅ Ramesh did it 📷']);
+  assert.equal(w.docs[TASKS_OF('1111')].tasks[0].state, 'done');
+  // Given back to the master: it leaves Ravi's list.
+  w.docs['mytasks/me/tasks/taskBBBB11112222'].owner = 'me';
+  w.ctx.ringDue();
+  assert.equal(w.docs[TASKS_OF('2222')].tasks.length, 0);
+  // Translate down: the English still goes.
+  w.state.translateOff = true;
+  w.docs['mytasks/me/tasks/taskDDDD11112222'] = { title: 'Sweep', owner: 'w:w2', status: 'open', createdAt: 9 };
+  w.ctx.ringDue();
+  assert.equal(w.docs['mytasks/me/tasks/taskDDDD11112222'].staff.hi, 'Sweep');
+});
+
+test('my tasks family: each login has its own alerts; a shared task tells the other person', () => {
+  const w = world();
+  const famToken = (uid) => 'h.' + b64url(JSON.stringify({ email: uid + '@example.com', user_id: uid })) + '.sig';
+  const DAD = famToken('dadUid123456');
+  const WIFE = famToken('wifeUid12345');
+  const STRANGER = famToken('strangerUid1');
+  w.docs['mytasks/_people'] = { master: { uid: 'masterUid123', name: 'Gaurav' }, people: [{ uid: 'dadUid123456', name: 'Dad' }, { uid: 'wifeUid12345', name: 'Wife' }], uids: ['masterUid123', 'dadUid123456', 'wifeUid12345'] };
+  assert.equal(w.post({ action: 'taskPhoneOn', token: STRANGER, fcm: 'zz' + 'a'.repeat(40) }).error, 'not-family');
+  assert.equal(w.post({ action: 'taskPhoneOn', token: DAD, fcm: 'dd' + 'a'.repeat(40) }).registered, true);
+  assert.equal(w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'mm' + 'a'.repeat(40) }).registered, true);
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'taskAlertTest', token: DAD }).sent, 1);
+  assert.deepEqual(tokensTo(w), ['dd']);
+  // Dad's alerts come from his own plan, to his phone only.
+  const now = Date.now();
+  w.docs['mytasks/dadUid123456/plan/alerts'] = { app: 'https://cashbook-8ca4d.web.app/', list: [{ id: 'top-1', at: now - 1000, title: 'Dad top 3', body: '' }] };
+  w.docs['mytasks/me/plan/alerts'] = { app: 'https://cashbook-8ca4d.web.app/', list: [{ id: 'top-1', at: now - 1000, title: 'Gaurav top 3', body: '' }] };
+  w.sent.length = 0;
+  w.ctx.ringDue();
+  assert.deepEqual(w.sent.map((x) => [x.body.message.token.slice(0, 2), x.body.message.data.title]).sort(), [['dd', 'Dad top 3'], ['mm', 'Gaurav top 3']]);
+  // A task the master gave Dad.
+  w.docs['mytasks/_shared/tasks/shTask1234567'] = { giver: 'masterUid123', taker: 'dadUid123456', title: 'Pay electricity' };
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'sharedNotify', token: WIFE, id: 'shTask1234567', what: 'new' }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'sharedNotify', token: DAD, id: 'shTask1234567', what: 'bad' }).error, 'bad-request');
+  assert.equal(w.post({ action: 'sharedNotify', token: DAD, id: 'shTask1234567', what: 'done' }).sent, 1);
+  assert.deepEqual(w.sent.map((x) => [x.body.message.token.slice(0, 2), x.body.message.data.title, x.body.message.data.body]), [['mm', '✅ Dad did it', 'Pay electricity']]);
+  // Not twice within a minute.
+  assert.equal(w.post({ action: 'sharedNotify', token: DAD, id: 'shTask1234567', what: 'done' }).sent, 0);
 });

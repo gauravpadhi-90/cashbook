@@ -697,6 +697,11 @@ export function faultsId(cardId) {
   return sha256hex('cashbook-faults:' + cardId);
 }
 
+// A worker's tasks from the master's My Tasks (in his language), kept by the Google script.
+export function tasksId(cardId) {
+  return sha256hex('cashbook-tasks:' + cardId);
+}
+
 // The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where
 // only that PIN finds it, like a worker's card.
 export async function masterId(pin) {

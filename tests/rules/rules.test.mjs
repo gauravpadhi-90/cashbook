@@ -609,3 +609,48 @@ test('my tasks: only the master login reads or writes it', async () => {
     await assertFails(setDoc(doc(db, 'mytasks/me/tasks/t2'), { title: 'x' }));
   }
 });
+
+test('my tasks family: own lists, and shared tasks only between the two', async () => {
+  const DAD = 'dad@test.app';
+  const WIFE = 'wife@test.app';
+  const STRANGER = 'stranger@test.app';
+  const uid = (e) => e.replace(/\W/g, '_');
+  const M = uid(ME);
+  // Before the master adds the family, a family login opens nothing.
+  await assertFails(getDoc(doc(as(DAD), 'mytasks/' + uid(DAD))));
+  await assertFails(setDoc(doc(as(DAD), 'mytasks/_people'), { uids: [uid(DAD)] }));
+  await assertSucceeds(setDoc(doc(as(ME), 'mytasks/_people'), { master: { uid: M, name: 'G' }, people: [{ uid: uid(DAD), name: 'Dad' }, { uid: uid(WIFE), name: 'Wife' }], uids: [M, uid(DAD), uid(WIFE)] }));
+  await assertSucceeds(getDoc(doc(as(DAD), 'mytasks/_people')));
+  await assertFails(getDoc(doc(as(STRANGER), 'mytasks/_people')));
+  await assertFails(setDoc(doc(as(DAD), 'mytasks/_people'), { uids: [uid(DAD), uid(STRANGER)] }));
+  // Each has a list of their own.
+  await assertSucceeds(setDoc(doc(as(DAD), 'mytasks/' + uid(DAD)), { name: 'Dad' }));
+  await assertSucceeds(setDoc(doc(as(DAD), 'mytasks/' + uid(DAD) + '/tasks/t1'), { title: 'Walk' }));
+  await assertSucceeds(getDocs(collection(as(DAD), 'mytasks/' + uid(DAD) + '/tasks')));
+  await assertFails(getDocs(collection(as(WIFE), 'mytasks/' + uid(DAD) + '/tasks')));
+  await assertFails(getDocs(collection(as(ME), 'mytasks/' + uid(DAD) + '/tasks')));
+  await assertFails(getDocs(collection(as(DAD), 'mytasks/me/tasks')));
+  await assertFails(setDoc(doc(as(STRANGER), 'mytasks/' + uid(STRANGER) + '/tasks/t1'), { title: 'x' }));
+  // The master gives Dad a task: only those two see it.
+  const T = 'mytasks/_shared/tasks/shAAAA1111BBBB';
+  await assertFails(setDoc(doc(as(ME), T), { giver: uid(DAD), taker: M, title: 'x' })); // not in his name
+  await assertFails(setDoc(doc(as(ME), T), { giver: M, taker: uid(STRANGER), title: 'x' })); // not family
+  await assertFails(setDoc(doc(as(ME), 'mytasks/_shared/tasks/bad'), { giver: M, taker: uid(DAD), title: 'x' }));
+  await assertSucceeds(setDoc(doc(as(ME), T), { giver: M, taker: uid(DAD), title: 'Pay electricity' }));
+  await assertSucceeds(getDoc(doc(as(DAD), T)));
+  await assertFails(getDoc(doc(as(WIFE), T)));
+  const { query, where } = await import('firebase/firestore');
+  await assertSucceeds(getDocs(query(collection(as(DAD), 'mytasks/_shared/tasks'), where('taker', '==', uid(DAD)))));
+  await assertFails(getDocs(collection(as(DAD), 'mytasks/_shared/tasks')));
+  // Dad ticks it done; he can't hand it to someone else, the master can.
+  await assertSucceeds(updateDoc(doc(as(DAD), T), { status: 'done' }));
+  await assertFails(updateDoc(doc(as(DAD), T), { taker: uid(WIFE) }));
+  await assertFails(updateDoc(doc(as(WIFE), T), { status: 'open' }));
+  await assertSucceeds(updateDoc(doc(as(ME), T), { taker: uid(WIFE) }));
+  await assertFails(getDoc(doc(as(DAD), T)));
+  await assertSucceeds(deleteDoc(doc(as(WIFE), T)));
+  // Photos on shared tasks: family only.
+  await assertSucceeds(setDoc(doc(as(WIFE), 'mytasks/_shared/media/med1234567890'), { kind: 'photo', data: 'x' }));
+  await assertSucceeds(getDoc(doc(as(DAD), 'mytasks/_shared/media/med1234567890')));
+  await assertFails(getDoc(doc(as(STRANGER), 'mytasks/_shared/media/med1234567890')));
+});

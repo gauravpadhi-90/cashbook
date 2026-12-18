@@ -3,7 +3,8 @@ import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { Sheet, PhotoViewer } from '../app/ui.jsx';
-import { boardId, faultsId } from '../lib/salary.js';
+import { boardId, faultsId, tasksId } from '../lib/salary.js';
+import { storedLang } from '../lib/i18n.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
 import { todayIST } from '../lib/dates.js';
@@ -82,6 +83,97 @@ function useMyFaults(card) {
   return { mine: d.mine || [], sent: d.sent || [] };
 }
 
+// The tasks the master gave this worker in My Tasks, already put into Hindi and Odia.
+function useMyTasks(card) {
+  const [id, setId] = useState('');
+  useEffect(() => {
+    if (card) tasksId(card).then(setId);
+  }, [card]);
+  const f = useWatch(id ? S('cards', id) : null);
+  return (f.data && f.data.tasks) || [];
+}
+
+const dueText = (ymd) => {
+  if (!ymd) return '';
+  const d = new Date(ymd + 'T00:00:00Z');
+  return d.toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+};
+
+// Each task in the worker's language (the English under it, small), its voice note, and Done (a
+// photo with it if he likes). Done closes it in the master's My Tasks too.
+function StaffTasks({ t, drive, card }) {
+  const tasks = useMyTasks(card);
+  const lang = storedLang();
+  const [doing, setDoing] = useState('');
+  const [photo, setPhoto] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [voice, setVoice] = useState({});
+  const openL = tasks.filter((x) => x.state === 'open');
+  const doneL = tasks.filter((x) => x.state === 'done' && x.doneAt > Date.now() - 12 * 3600000);
+  if (!openL.length && !doneL.length) return null;
+  const textOf = (x) => (lang !== 'en' && x[lang]) || x.en;
+  async function listen(x) {
+    setBusy('v' + x.id);
+    setErr('');
+    try {
+      const r = await files.jobcard(drive, { action: 'staffTaskVoice', card, id: x.id });
+      setVoice((v) => ({ ...v, [x.id]: URL.createObjectURL(base64ToBlob(r.data, r.mime)) }));
+    } catch (e) {
+      setErr(errText(t, e));
+    }
+    setBusy('');
+  }
+  async function send(x) {
+    setBusy(x.id);
+    setErr('');
+    try {
+      const body = { action: 'staffTaskDone', card, id: x.id };
+      if (photo) body.photo = await blobToBase64(photo.blob);
+      await files.jobcard(drive, body);
+      setDoing('');
+      setPhoto(null);
+    } catch (e) {
+      setErr(errText(t, e));
+    }
+    setBusy('');
+  }
+  return (
+    <section class="jcsec" id="tasks">
+      <h3>📋 {t('jtTitle')} {openL.length ? <span class="pill warn">{openL.length}</span> : null}</h3>
+      {openL.map((x) => (
+        <div class="alertbox" key={x.id}>
+          <p style="white-space:pre-line;font-size:1.1em"><b>{textOf(x)}</b></p>
+          {lang !== 'en' && textOf(x) !== x.en && <p class="small muted" style="white-space:pre-line">{t('jtEnglish')}: {x.en}</p>}
+          {x.due && <p class="small">📅 {t('jtDue', { d: dueText(x.due) })}</p>}
+          {x.voice && (voice[x.id] ? <Voice t={t} src={voice[x.id]} autoplay /> : (
+            <button class="btn alt" disabled={busy === 'v' + x.id} onClick={() => listen(x)}>▶️ {t('jtListen')}</button>
+          ))}
+          {doing === x.id ? (
+            <>
+              <p class="small">{t('jtPhotoQ')}</p>
+              <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
+              <div class="two">
+                <button class="btn big" disabled={busy === x.id} onClick={() => send(x)}>✅ {t('jtSend')}</button>
+                <button class="btn alt" disabled={busy === x.id} onClick={() => { setDoing(''); setPhoto(null); }}>{t('jtBack')}</button>
+              </div>
+            </>
+          ) : (
+            <button class="btn big" onClick={() => { setDoing(x.id); setPhoto(null); }}>✅ {t('jtDone')}</button>
+          )}
+        </div>
+      ))}
+      {doneL.map((x) => (
+        <div class="jcrow" key={x.id}>
+          <span class="grow">{textOf(x).split('\n')[0]}</span>
+          <span class="pill good">✅ {t('jtFinished')}</span>
+        </div>
+      ))}
+      {err && <p class="small out">{err}</p>}
+    </section>
+  );
+}
+
 // Who this card is to the repairs: his name and id, the repair kinds he does, supervisor or not.
 export function useMe(drive, card) {
   const [me, setMe] = useState({ ready: false });
@@ -105,10 +197,13 @@ export function useRingPhone(drive, card, me) {
   useEffect(() => {
     if (!inApp || !drive || !card || !me.worker || previewOn()) return undefined;
     const send = (tok) => {
-      if (!tok || store.get(FCM_KEY + ':' + card) === tok) return;
+      // The phone's language goes too, so a task from the office rings in it.
+      const lang = storedLang();
+      const key = FCM_KEY + ':' + card + ':' + lang;
+      if (!tok || store.get(key) === tok) return;
       files
-        .jobcard(drive, { action: 'phoneOn', card, fcm: tok })
-        .then(() => store.set(FCM_KEY + ':' + card, tok))
+        .jobcard(drive, { action: 'phoneOn', card, fcm: tok, lang })
+        .then(() => store.set(key, tok))
         .catch(() => {});
     };
     try {
@@ -119,7 +214,7 @@ export function useRingPhone(drive, card, me) {
     const on = (e) => send(e.detail);
     window.addEventListener('tashitoken', on);
     return () => window.removeEventListener('tashitoken', on);
-  }, [drive, card, me.worker && me.worker.id]);
+  }, [drive, card, me.worker && me.worker.id, storedLang()]);
 }
 
 export function rememberBeam(id) {
@@ -723,6 +818,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         </section>
       ))}
       {err && <p class="small out">{err}</p>}
+
+      <StaffTasks t={t} drive={drive} card={ids.cardId} />
 
       <div class="jcbtns">
         <button class="btn bad" onClick={() => { setStartLoom(''); setSheet('problem'); }} disabled={!me.ready}>
