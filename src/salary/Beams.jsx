@@ -1,4 +1,4 @@
-import { beamLeft, forecastText } from '../lib/forecast.js';
+import { beamLeft } from '../lib/forecast.js';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { beamStore, files, sal } from './store.js';
 import {
@@ -892,16 +892,6 @@ function NotifySheet({ ctx, onClose }) {
 // ---- The tab ----
 
 // When a running beam should finish, from its meters and the loom's usual day (see lib/forecast.js).
-function ForecastLine({ beam, days, today }) {
-  const f = beamLeft({ beam, days, today });
-  const tone = f.level === 'due' || f.level === 'soon' ? 'chip bad' : f.level === 'week' ? 'chip warn' : 'muted';
-  return (
-    <div class="small" style="margin-top:3px">
-      <span class={tone}>{f.left !== null && f.level !== 'due' ? fmtInt(f.left) + ' m left · ' : ''}{forecastText(f, dayShort)}</span>
-    </div>
-  );
-}
-
 export function BeamsView({ ctx }) {
   const { data, today, toast } = ctx;
   const canAdd = ctx.can('sal_beam', 'add');
@@ -995,40 +985,58 @@ export function BeamsView({ ctx }) {
       {!withBeams.length && (
         <div class="card empty">No machine has its beams set yet. In the Salary app: More › Beam qualities, then More › Machines.</div>
       )}
-      {withBeams.map((m) => {
-        const cur = currentBeams(data.beams, m.id);
-        const slots = machineBeams(m, data.beamQualities);
-        const anyRunning = Object.values(cur).some((b) => !(b.finished && b.finished.date));
-        return (
-          <div class="card beamcard" key={m.id}>
-            <div class="row">
-              <b class="grow" style="font-size:17px">{m.name}</b>
-              {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ Pessing</button>}
-            </div>
-            {slots.map((s) => {
-              const b = cur[s.slot];
-              const st = beamStatus(b, data.days, today);
-              return (
-                <button class={'beamline ' + st.state} key={s.slot} disabled={!b} onClick={() => b && setDetail(b.id)}>
-                  <div><b>{s.name}</b> · {s.quality ? s.quality.name + ' · ' + fmtInt(patternEnds(s.quality.pattern)) + ' ends' : 'no beam quality'}</div>
-                  <div class="small">
-                    {!b && <span class="muted">No pessing saved yet</span>}
-                    {b && st.state === 'finished' && <span><span class="chip warn">Waiting for pessing</span> beran {shortDate(st.on)} · {fmtInt(st.meters)} m woven</span>}
-                    {b && st.state === 'running' && (
-                      <span>
-                        <span class="chip ok">Running</span> {isPasrami(b) ? <>{b.qualityName}{b.beamNo ? ' · No. ' + b.beamNo : ''}{b.meters > 0 ? ' · ' + fmtInt(b.meters) + ' m' : ''} · pasrami {shortDate(b.date)}</> : <>No. {b.beamNo}{b.colour ? ' · ' + b.colour : ''} · {fmtInt(b.meters)} m · pessing {shortDate(b.date)}</>} · {fmtInt(st.meters)} m woven
-                        {waiting.includes(b.id) ? ' · ⏳' : b.photo && b.photo.state === 'kept' ? ' · 📷' : ''}
-                        <ForecastLine beam={b} days={data.days} today={today} />
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-            {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>Mark a beam beran</button>}
-          </div>
-        );
-      })}
+      {withBeams.length > 0 && (
+        <div class="card tablecard tscroll">
+          <table class="ctable btable">
+            <thead>
+              <tr><th>Machine</th><th>Beam</th><th>Quality</th><th>Beam no.</th><th class="num">Meters</th><th class="num">Woven</th><th class="num">Left</th><th>Date</th><th>Type</th><th>Status</th>{(canAdd || canEdit) && <th aria-label="Actions"></th>}</tr>
+            </thead>
+            <tbody>
+              {withBeams.flatMap((m) => {
+                const cur = currentBeams(data.beams, m.id);
+                const slots = machineBeams(m, data.beamQualities);
+                const anyRunning = Object.values(cur).some((b) => !(b.finished && b.finished.date));
+                const span = slots.length;
+                return slots.map((s, i) => {
+                  const b = cur[s.slot];
+                  const st = beamStatus(b, data.days, today);
+                  const f = b && st.state === 'running' ? beamLeft({ beam: b, days: data.days, today }) : null;
+                  const mark = b ? (waiting.includes(b.id) ? ' ⏳' : b.photo && b.photo.state === 'kept' ? ' 📷' : '') : '';
+                  const open = () => b && setDetail(b.id);
+                  return (
+                    <tr key={m.id + ':' + s.slot} class={(i < span - 1 ? 'cont' : '') + (b ? '' : ' nob')} tabIndex={b ? 0 : -1} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
+                      {i === 0 && <td class="no" rowSpan={span}>{m.name}</td>}
+                      <td>{s.name.replace(' beam', '')}</td>
+                      <td>{b ? b.qualityName || (s.quality && s.quality.name) || '–' : s.quality ? s.quality.name : '–'}</td>
+                      <td>{b && b.beamNo ? b.beamNo : '–'}</td>
+                      <td class="num">{b && b.meters > 0 ? fmtInt(b.meters) : '–'}</td>
+                      <td class="num">{b ? fmtInt(st.meters) : '–'}</td>
+                      <td class="num">{f && f.left !== null ? fmtInt(f.left) : '–'}</td>
+                      <td class="dt">{b ? shortDate(b.date) : '–'}</td>
+                      <td>{b ? (isPasrami(b) ? 'Pasrami' : 'Pessing') : '–'}</td>
+                      <td class="st">
+                        {!b && <span class="muted">No beam yet</span>}
+                        {b && st.state === 'finished' && <span class="chip warn">Beran {shortDate(st.on)}</span>}
+                        {f && (f.level === 'due' ? <span class="chip bad">Beran any time</span>
+                          : f.level === 'soon' ? <span class="chip bad">Beran in ~{f.daysLeft} day{f.daysLeft === 1 ? '' : 's'}</span>
+                          : f.level === 'week' ? <span class="chip warn">Beran in ~{f.daysLeft} days</span>
+                          : <span class="chip ok">Running</span>)}
+                        {mark}
+                      </td>
+                      {(canAdd || canEdit) && i === 0 && (
+                        <td class="act" rowSpan={span} onClick={(e) => e.stopPropagation()}>
+                          {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ Pessing</button>}
+                          {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>Mark beran</button>}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                });
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
       {without.length > 0 && <p class="small muted">No beams set for {without.map((m) => m.name).join(', ')}.</p>}
 
       <div class="menubar" style="margin-top:8px">
@@ -1036,17 +1044,31 @@ export function BeamsView({ ctx }) {
         <div class="menu-date">Pessing · {monthLabel(month)}</div>
         <button class="menu-btn" disabled={month >= monthKey(today)} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
       </div>
-      <div class="card">
+      <div class="card tablecard tscroll">
         {!list.length && <div class="empty">No pessing in {monthLabel(month)}.</div>}
-        {list.map((b) => (
-          <button class="entry" key={b.id} onClick={() => setDetail(b.id)}>
-            <div class="grow">
-              <div class="cat">{b.machineName} · {beamName(b.slot)}{isPasrami(b) ? ' · Pasrami · ' + b.qualityName : ' · No. ' + b.beamNo}</div>
-              <div class="meta">{shortDate(b.date)} · {b.qualityName}{b.colour ? ' · ' + b.colour : ''}{b.meters > 0 ? ' · ' + fmtInt(b.meters) + ' m' : ''}{b.passerName ? ' · ' + b.passerName : ''}{b.finished && b.finished.date ? ' · finished ' + shortDate(b.finished.date) : ''}</div>
-            </div>
-            <span>{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : ''}</span>
-          </button>
-        ))}
+        {list.length > 0 && (
+          <table class="ctable btable">
+            <thead>
+              <tr><th>Date</th><th>Machine</th><th>Beam</th><th>Beam no.</th><th>Quality</th><th>Colour</th><th class="num">Meters</th><th>Passer</th><th>Finished</th><th class="ph" aria-label="Photo">📷</th></tr>
+            </thead>
+            <tbody>
+              {list.map((b) => (
+                <tr key={b.id} tabIndex={0} onClick={() => setDetail(b.id)} onKeyDown={(e) => e.key === 'Enter' && setDetail(b.id)}>
+                  <td class="dt">{shortDate(b.date)}</td>
+                  <td class="no">{b.machineName}</td>
+                  <td>{beamName(b.slot).replace(' beam', '')}{isPasrami(b) ? ' · Pasrami' : ''}</td>
+                  <td>{b.beamNo || '–'}</td>
+                  <td>{b.qualityName || '–'}</td>
+                  <td>{b.colour || '–'}</td>
+                  <td class="num">{b.meters > 0 ? fmtInt(b.meters) : '–'}</td>
+                  <td>{b.passerName || '–'}</td>
+                  <td class="dt">{b.finished && b.finished.date ? shortDate(b.finished.date) : '–'}</td>
+                  <td class="ph">{waiting.includes(b.id) ? '⏳' : b.photo && b.photo.state === 'kept' ? '📷' : '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       </div>

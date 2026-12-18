@@ -512,3 +512,16 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .supbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--primary); color: #fff; }
 .supbar b { font-size: 17px; }
 .supframe iframe { flex: 1; width: 100%; border: 0; }
+
+/* Beams page as tables (beams on machines, month's pessing). */
+.tscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ctable.btable { font-size: 14px; min-width: 760px; }
+.ctable.btable th, .ctable.btable td { padding-left: 5px; padding-right: 5px; white-space: nowrap; vertical-align: middle; }
+.ctable.btable tr.cont td { border-bottom-style: dashed; }
+.ctable.btable td.no { font-size: 15px; }
+.ctable.btable tr.nob { cursor: default; }
+.ctable.btable tr.nob td:not(.no):not(.act) { color: var(--muted); }
+.ctable.btable td.st .chip { margin-right: 2px; }
+.ctable.btable td.act { cursor: default; text-align: right; }
+.ctable.btable td.act .btn { display: block; margin: 0 0 4px auto; }
+.ctable.btable td.act .linkbtn { font-size: 13px; }
