@@ -3,7 +3,8 @@
 // charges (pay side) and the machine list the job cards read.
 import { guardSend } from '../lib/previewGate.js';
 import { NOW, DEL } from './now.js';
-import { patternEnds, slotsText, beamName } from '../lib/beams.js';
+import { patternEnds, slotsText, beamName, beranReportId, overlappingSlotSets } from '../lib/beams.js';
+import { todayIST, addDays } from '../lib/dates.js';
 
 export function makeBeamStore(backend) {
   const S = (...r) => ['salary', 'jacquard', ...r];
@@ -179,17 +180,51 @@ export function makeBeamStore(backend) {
     },
 
     // From a worker's job card (no login): card = his card's id, worker = the name on it.
-    async sendReport({ card, worker, machine, slots }) {
+    // Beam beran, from a worker's job card. Only one report per beam: if one for the same beam is
+    // still waiting for the office (sent in the last 7 days), or was sent today and answered Yes,
+    // nothing new goes and the worker is told who sent it and when (error code 'already-sent').
+    async sendReport({ card, worker, machine, slots, allSlots, today = todayIST() }) {
       const no = guardSend();
       if (no) throw no;
-      const id = backend.newId();
-      await backend.commit([
-        {
-          path: S('beamReports', id),
-          mode: 'create',
-          data: { machineId: machine.id, machineName: machine.name, slots, card, worker, state: 'new', at: NOW },
-        },
-      ]);
+      const already = (r) => {
+        const e = new Error('already-sent');
+        e.code = 'already-sent';
+        e.report = { worker: String(r.worker || ''), at: r.at, slots: r.slots || [], state: r.state };
+        return e;
+      };
+      const sets = overlappingSlotSets(allSlots && allSlots.length ? allSlots : slots, slots);
+      const keys = [];
+      const TRIES = 4; // today's tries: a new one only after the office said Not yet to the one before
+      for (let i = 0; i < 7; i++) for (const set of sets) for (let n = 0; n < (i ? 1 : TRIES); n++) keys.push({ date: addDays(today, -i), set, n });
+      const found = await Promise.all(
+        keys.map(async (k) => {
+          try {
+            return { k, r: await backend.read(S('beamReports', await beranReportId(machine.id, k.date, k.set, k.n))) };
+          } catch (e) {
+            return { k, r: null }; // no internet for the check: the address itself still stops a same-day copy
+          }
+        }),
+      );
+      const waiting = found.find((x) => x.r && (x.r.state === 'new' || (x.r.state === 'yes' && x.k.date === today)));
+      if (waiting) throw already(waiting.r);
+      const mine = [...slots].map(Number).sort((a, b) => a - b).join('-');
+      let n = 0;
+      while (n < TRIES - 1 && found.some((x) => x.r && x.k.date === today && x.k.n === n && x.k.set.join('-') === mine)) n += 1;
+      const id = await beranReportId(machine.id, today, slots, n);
+      const data = { machineId: machine.id, machineName: machine.name, slots, card, worker, state: 'new', at: NOW };
+      try {
+        await backend.commit([{ path: S('beamReports', id), mode: 'create', data }]);
+      } catch (e) {
+        if (e && e.code === 'preview') throw e;
+        let r = null;
+        try {
+          r = await backend.read(S('beamReports', id));
+        } catch (e2) {
+          r = null;
+        }
+        if (r && r.state !== 'no') throw already(r);
+        throw e;
+      }
       return id;
     },
 

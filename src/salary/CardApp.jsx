@@ -6,7 +6,7 @@ import {
   cardIds, masterId, viewerId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, monthCompare,
 } from '../lib/salary.js';
-import { todayIST, ddmm, shortDate } from '../lib/dates.js';
+import { todayIST, ddmm, shortDate, dateOfMs, timeIST } from '../lib/dates.js';
 import { rupees } from '../lib/ledger.js';
 import { Menu, MenuItem, Sheet } from '../app/ui.jsx';
 import { machinesListId } from '../lib/salary.js';
@@ -245,13 +245,20 @@ function BeamFinished({ ids, workerName, t, onClose }) {
     if (!chosen.length) return setState(t('pickBeam'));
     setState('sending');
     beamStore
-      .sendReport({ card: ids.cardId, worker: workerName, machine, slots: chosen })
+      .sendReport({ card: ids.cardId, worker: workerName, machine, slots: chosen, allSlots: slots })
       .then((id) => {
         setState('sent');
         rememberBeam(id);
         files.notify(looms.drive, id).catch(() => {});
       })
-      .catch((e) => setState(e && e.code === 'preview' ? t('jcPreviewOnly') : t('notSent')));
+      .catch((e) => {
+        if (e && e.code === 'already-sent') {
+          const r = e.report || {};
+          const when = r.at ? shortDate(dateOfMs(Number(r.at))) + ', ' + timeIST(Number(r.at)) : '';
+          return setState(t(r.state === 'yes' ? 'beranDone' : 'beranAlready', { name: r.worker || '?', when, beams: slotsText(r.slots) }));
+        }
+        setState(e && e.code === 'preview' ? t('jcPreviewOnly') : t('notSent'));
+      });
   }
   return (
     <Sheet title={'🧵 ' + t('beamFinished')} onClose={onClose}>

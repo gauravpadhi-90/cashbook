@@ -379,3 +379,26 @@ export function checkPasramiPay({ beamIds, settles, bill, paid, discount, earlie
 export function pasramiPaysOn(pays, date) {
   return (pays || []).filter((p) => p.date === date && (Number(p.paid) || 0) > 0).map((p) => ({ pay: p, amount: toPaise(p.paid) }));
 }
+
+// One Beam beran report per beam: the report's address comes from the loom, the day (IST) and the
+// beams, so a second phone (or a second tap) on the same day lands on the same address and is
+// turned away. n: the day's next try after the office answered Not yet. Letters and digits only, 32 long (the Google script checks report ids that way).
+export async function beranReportId(machineId, date, slots, n = 0) {
+  const key = 'beran|' + machineId + '|' + date + '|' + [...slots].map(Number).sort((a, b) => a - b).join('-') + (n ? '|' + n : '');
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return 'f' + Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 31);
+}
+
+// The beam groups a waiting report could have been sent for: every group of the loom's beams that
+// shares a beam with the chosen ones (a loom has 1 to 3 beams; more than 4, only the chosen group).
+export function overlappingSlotSets(allSlots, chosen) {
+  const all = [...new Set((allSlots || []).map(Number))].sort((a, b) => a - b);
+  const want = new Set((chosen || []).map(Number));
+  if (all.length > 4 || !all.length) return [[...want].sort((a, b) => a - b)];
+  const out = [];
+  for (let mask = 1; mask < 1 << all.length; mask++) {
+    const set = all.filter((_, i) => mask & (1 << i));
+    if (set.some((x) => want.has(x))) out.push(set);
+  }
+  return out;
+}

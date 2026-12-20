@@ -354,3 +354,26 @@ test('a pessing saved in the office after a worker sent Beam beran clears the pu
   assert.equal(purpleNow([{ machineId: 'm8', slot: 1, date: '2026-12-12', at: 1 }], [rep], now).m8, undefined);
   assert.equal(purpleNow([{ machineId: 'm8', slot: 1, date: '2026-12-11', at: Date.parse('2026-12-11T12:00:00Z') }], [rep], now).m8, undefined);
 });
+
+test('beam beran from the job card: one report per beam until the office answers', async () => {
+  const backend = checked(createLocalBackend());
+  const b = makeBeamStore(backend);
+  const M7 = { id: 'm7', name: 'M7', active: true, beams: ['kz', 'bd'] };
+  const card = 'c'.repeat(64);
+  const today = '2026-12-20';
+  const id1 = await b.sendReport({ card, worker: 'Ramesh Shah', machine: M7, slots: [1], allSlots: [1, 2], today });
+  assert.match(id1, /^[A-Za-z0-9]{32}$/);
+  // A second worker, the same beam: turned away with who sent it.
+  await assert.rejects(b.sendReport({ card, worker: 'Suresh Patel', machine: M7, slots: [1], allSlots: [1, 2], today }), (e) => e.code === 'already-sent' && e.report.worker === 'Ramesh Shah');
+  // Both beams, or the next day: still turned away (the first is still waiting).
+  await assert.rejects(b.sendReport({ card, worker: 'Suresh Patel', machine: M7, slots: [1, 2], allSlots: [1, 2], today }), { code: 'already-sent' });
+  await assert.rejects(b.sendReport({ card, worker: 'Suresh Patel', machine: M7, slots: [1], allSlots: [1, 2], today: '2026-12-21' }), { code: 'already-sent' });
+  // The other beam alone is fine.
+  await b.sendReport({ card, worker: 'Suresh Patel', machine: M7, slots: [2], allSlots: [1, 2], today });
+  // The office says Not yet: the worker may send again the same day.
+  const r1 = await backend.read(['salary', 'jacquard', 'beamReports', id1]);
+  await b.rejectReport({ id: id1, ...r1 }, 'Supervisor');
+  const id2 = await b.sendReport({ card, worker: 'Ramesh Shah', machine: M7, slots: [1], allSlots: [1, 2], today });
+  assert.notEqual(id2, id1);
+  await assert.rejects(b.sendReport({ card, worker: 'Ramesh Shah', machine: M7, slots: [1], allSlots: [1, 2], today }), { code: 'already-sent' });
+});
