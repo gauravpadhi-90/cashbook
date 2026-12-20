@@ -130,7 +130,7 @@ export function GridPage({ ctx }) {
           </table>
         </div>
         <p class="glegend muted">
-          <span class="gkey low" /> under half the loom's usual day <span class="gkey stop" /> stopped (the icon says why) <span class="gkey sun" /> Sunday <span class="gkey wait" /> not typed yet: meters come 3 days later (a late day's date is underlined) · click a name for its last 14 days
+          <span class="gkey low" /> under half the loom's usual day <span class="gkey stop" /> stopped (the icon says why) <span class="gkey sun" /> Sunday <span class="gkey wait" /> not final yet: meters come 3 days later (a late day's date is underlined) · click a name for its last 14 days
         </p>
       </div>
       {by === 'workers' && wg.staff.length > 0 && (
