@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend } from './store.js';
 import { makeAccessStore } from '../store/accessActions.js';
-import { AREAS, RIGHTS, RIGHT_NAMES, PRESETS, toggleRight, tidyAreas, rightsSummary, sameAreas, validEmail } from '../lib/access.js';
+import { AREAS, RIGHTS, RIGHT_NAMES, PRESETS, toggleRight, tidyAreas, rightsSummary, sameAreas, validEmail, MASTER_NAME } from '../lib/access.js';
 import { Sheet, errorText } from '../app/ui.jsx';
 import { RulesSteps, OwnLoginCard } from '../app/OwnLogin.jsx';
 
@@ -17,6 +17,7 @@ export function LoginsSheet({ ctx, onClose }) {
   const [form, setForm] = useState(null); // null | 'new' | a login
   const [rules, setRules] = useState(false);
   const [sharedDraft, setSharedDraft] = useState('');
+  const [myName, setMyName] = useState(null); // null: not changing; text: the name being typed
   const brought = useRef('');
   const logins = access.logins || {};
   useEffect(() => acc.watchAll(setSt), []);
@@ -58,6 +59,19 @@ export function LoginsSheet({ ctx, onClose }) {
     );
   }
 
+  // Your own name on what you save, from any phone or computer (other logins have theirs below).
+  async function saveMyName() {
+    const n = String(myName || '').trim();
+    if (!n) return toast('Type your name, as it should show on your entries.');
+    try {
+      await acc.setMasterName(n);
+      setMyName(null);
+      toast('Saved. Your entries are marked ' + n + '.');
+    } catch (x) {
+      toast(errorText(x));
+    }
+  }
+
   async function saveShared() {
     const e = sharedDraft.trim().toLowerCase();
     if (!validEmail(e)) return toast('Type the email the shared login uses.');
@@ -86,8 +100,17 @@ export function LoginsSheet({ ctx, onClose }) {
             <b>You · master</b>
             <small>{mine}</small>
             <small>Everything, the logins, and the personal and trading accounts</small>
+            <small>Your entries are marked <b>{logins.meName || MASTER_NAME}</b></small>
           </span>
+          {myName === null && <button class="btn small alt" onClick={() => setMyName(logins.meName || MASTER_NAME)}>Change name</button>}
         </div>
+        {myName !== null && (
+          <div class="row" style="gap:8px;padding:0 0 12px">
+            <input class="grow plain" maxLength={40} value={myName} onInput={(e) => setMyName(e.target.value)} aria-label="Your name" autofocus />
+            <button class="btn small" onClick={saveMyName}>Save</button>
+            <button class="btn small alt" onClick={() => setMyName(null)}>Cancel</button>
+          </div>
+        )}
       </div>
 
       {!logins.shared && (

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { backend } from '../store/index.js';
-import { accessFrom, makeAccess, SUPERVISOR } from '../lib/access.js';
+import { accessFrom, makeAccess, personName, SUPERVISOR } from '../lib/access.js';
 
 // What the signed-in login may see and do, in every app (see src/lib/access.js).
 // Trial mode (data kept in this browser): ?as=<email> tries the app as that login, with the ticks
@@ -44,6 +44,9 @@ export function useAccess(user) {
     if (local) a = trialAccess(own, params);
     else if (!own.ready || !book.ready || !config.ready || !personal.ready) a = makeAccess({ ready: false });
     else a = accessFrom({ email, own, book, config, personal });
-    return { ...a, logins, supervisors };
+    // person: the name this login writes on what it saves ('' = the shared login: the phone says who
+    // is using it). Trial mode as the master keeps asking; ?as=<email> works as the live apps do.
+    const person = local && !params.get('as') ? '' : personName({ access: a, email, own, logins });
+    return { ...a, logins, supervisors, person };
   }, [local, email, own, book, config, personal]);
 }

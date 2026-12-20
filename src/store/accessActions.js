@@ -59,6 +59,13 @@ export function makeAccessStore(backend) {
 
     // Which email is the master (yours) and which the shared login (Dad's phone), kept on the jacquard
     // book: the rules copied from the apps are filled in from it.
+    // Your own name (the master's), written on what you save from any phone or computer. Kept with the
+    // logins record; unlike the emails it keeps its capitals.
+    setMasterName(name) {
+      const n = String(name || '').trim().slice(0, 40);
+      return backend.commit([{ path: ['books', 'jacquard'], mode: 'merge', data: { logins: { meName: n } } }]);
+    },
+
     recordLogins(fields) {
       const logins = {};
       for (const [k, v] of Object.entries(fields)) if (v) logins[k] = String(v).trim().toLowerCase();

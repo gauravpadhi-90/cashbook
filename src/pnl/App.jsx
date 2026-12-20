@@ -54,7 +54,9 @@ function Main({ user }) {
   const tabOf = (h) => (['logins', 'drive'].includes(h) ? 'setup' : h === 'day' || TABS.some((t) => t.id === h) ? h : '');
   const [tab, setTab] = useState(() => tabOf(hashTab()) || 'month');
   useHashTab((h) => tabOf(h) && setTab(tabOf(h)));
-  const [name, setName] = useState(storedName());
+  // A person's own login names what it saves (Setup › Logins); only the shared login asks.
+  const [phoneName, setPhoneName] = useState(storedName());
+  const name = access.person || phoneName;
   const today = useToday();
   const [loanView, setView] = useState(storedView);
   const { data, pd, book, input, start, ready, err } = usePnlInput(owner, today, loanView);
@@ -88,7 +90,7 @@ function Main({ user }) {
       <div class="center">
         <h2 style="text-align:center">Who is using this phone?</h2>
         <p class="muted" style="text-align:center;margin-top:0">Every change from this phone will show this name.</p>
-        <NamePicker current="" onPick={(n) => (storeName(n), setName(n))} />
+        <NamePicker current="" onPick={(n) => (storeName(n), setPhoneName(n))} />
       </div>
     );
   }
@@ -100,7 +102,7 @@ function Main({ user }) {
     window.scrollTo(0, 0);
   };
   const ctx = {
-    data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView,
+    data, pd, book, input, today, start, toast, name, setName: (n) => (storeName(n), setPhoneName(n)), date, setDate, pick, goTab: setTab, loanView, setLoanView,
     access, can: access.can, canChange: access.canChange, user, startSheet: access.master ? startPage() : '',
   };
 

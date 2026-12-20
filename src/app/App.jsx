@@ -104,7 +104,10 @@ function Books({ user, access, units }) {
   // The address's #tab (the big-screen web app's menu) picks the tab; otherwise the book.
   const [tab, setTab] = useState(() => hashTab() || (seesBook ? 'book' : 'bank'));
   useHashTab(setTab);
-  const [name, setName] = useState(storedName());
+  // A person's own login names its entries (P&L › Setup › Logins); only the shared login, used by
+  // several people, asks each phone who is using it.
+  const [phoneName, setPhoneName] = useState(storedName());
+  const name = access.person || phoneName;
   const data = useUnitData(unit, seesBook);
   const today = useToday();
   const [toastEl, toast] = useToast();
@@ -123,7 +126,7 @@ function Books({ user, access, units }) {
 
   const pickName = (n) => {
     storeName(n);
-    setName(n);
+    setPhoneName(n);
   };
 
   if (!name) return <NameGate onPick={pickName} />;

@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   tidyAreas, toggleRight, makeAccess, accessFrom, rightsSummary, changeKind, sameAreas, validEmail,
-  EVERYTHING, SUPERVISOR, PRESETS, AREA_IDS,
+  EVERYTHING, SUPERVISOR, PRESETS, AREA_IDS, personName, MASTER_NAME,
 } from '../src/lib/access.js';
 import { makeAccessStore } from '../src/store/accessActions.js';
 import { makeSalaryStore, describeSalaryLog } from '../src/store/salaryActions.js';
@@ -178,4 +178,38 @@ test('a worker saved by a login without pay ticks keeps his pay and PIN; pay alo
   assert.notEqual(w2.cardId, w0.cardId);
   assert.equal((await backend.read(['salary', 'jacquard', 'workerPay', id])).amount, 9500);
   assert.equal(await backend.read(['salary', 'jacquard', 'cards', w0.cardId]), null);
+});
+
+test('a person\'s own login names what it saves; only the shared login asks the phone', () => {
+  const logins = { me: 'gp@trader.com', shared: 'shop@x.com' };
+  const doc = (data) => ({ ready: true, data });
+  const master = makeAccess({ master: true, email: 'gp@trader.com' });
+  // The master: their own name from the logins record, Gaurav until it is set.
+  assert.equal(personName({ access: master, email: 'gp@trader.com', own: doc(null), logins }), MASTER_NAME);
+  assert.equal(personName({ access: master, email: 'gp@trader.com', own: doc(null), logins: { ...logins, meName: ' Gaurav Padhi ' } }), 'Gaurav Padhi');
+  // Another person's login: the name given in Logins.
+  const dad = makeAccess({ areas: { cash_viscose: ['see', 'add'] }, email: 'dad@x.com' });
+  assert.equal(personName({ access: dad, email: 'Dad@x.com', own: doc({ name: 'Dad', areas: {} }), logins }), 'Dad');
+  // The shared login, used by several people, has no name of its own, even with a Logins entry.
+  const shop = makeAccess({ areas: EVERYTHING, email: 'shop@x.com' });
+  assert.equal(personName({ access: shop, email: 'shop@x.com', own: doc({ name: 'Shared login', areas: EVERYTHING }), logins }), '');
+  // A removed login, a login with no Logins entry yet, a refused read, or access still loading: none.
+  assert.equal(personName({ access: dad, email: 'dad@x.com', own: doc({ name: 'Dad', removed: true }), logins }), '');
+  assert.equal(personName({ access: dad, email: 'dad@x.com', own: doc(null), logins }), '');
+  assert.equal(personName({ access: dad, email: 'dad@x.com', own: { ready: true, error: 'permission-denied' }, logins }), '');
+  assert.equal(personName({ access: makeAccess({ ready: false }), email: 'dad@x.com', own: doc({ name: 'Dad' }), logins }), '');
+});
+
+test('the master\'s own name is saved with the logins record, keeping its capitals', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const acc = makeAccessStore(backend);
+  await acc.recordLogins({ me: 'GP@Trader.com', shared: 'shop@x.com' });
+  await acc.setMasterName('  Gaurav  ');
+  let book = await backend.read(['books', 'jacquard']);
+  assert.deepEqual(book.logins, { me: 'gp@trader.com', shared: 'shop@x.com', meName: 'Gaurav' });
+  // Recording the logins again keeps the name.
+  await acc.recordLogins({ me: 'gp@trader.com' });
+  book = await backend.read(['books', 'jacquard']);
+  assert.equal(book.logins.meName, 'Gaurav');
 });

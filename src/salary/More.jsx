@@ -898,11 +898,18 @@ export function MoreView({ ctx }) {
 
   return (
     <div class="page">
-      <div class="card">
-        <h2>This phone</h2>
-        <p class="muted" style="margin-top:-4px">Changes from this phone are marked <b>{name}</b>.</p>
-        {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>}
-      </div>
+      {access.person ? (
+        <div class="card">
+          <h2>Your name</h2>
+          <p class="muted" style="margin-top:-4px">What you save is marked <b>{name}</b>, the name of your login. {access.master ? 'You can change it in P&L › Setup › Logins.' : 'The owner can change it in P&L › Setup › Logins.'}</p>
+        </div>
+      ) : (
+        <div class="card">
+          <h2>This phone</h2>
+          <p class="muted" style="margin-top:-4px">Changes from this phone are marked <b>{name}</b>.</p>
+          {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>}
+        </div>
+      )}
 
       {!production && (seesStaff || ctx.can('pnl') || ctx.can('sal_bill') || access.master) && (
         <div class="card">

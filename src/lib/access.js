@@ -133,6 +133,21 @@ export function changeKind(before, after) {
   return JSON.stringify(before) === JSON.stringify(after) ? null : 'edit';
 }
 
+// The name a login writes on what it saves (the "by" on every entry and history line). A person's
+// own login has one: the name given in P&L › Setup › Logins, and for the master their own name, set
+// on the same page (Gaurav until it is changed). The shared login, used by several people, has none,
+// so each phone still says who is using it. own: the login's access document as watchDoc gives it.
+export const MASTER_NAME = 'Gaurav';
+export function personName({ access, email, own, logins }) {
+  if (!access || !access.ready) return '';
+  const me = String(email || '').trim().toLowerCase();
+  if (!me) return '';
+  if (logins && logins.shared && String(logins.shared).trim().toLowerCase() === me) return '';
+  if (access.master) return String((logins && logins.meName) || MASTER_NAME).trim().slice(0, 40);
+  const d = own && own.ready && !own.error ? own.data : null;
+  return d && !d.removed ? String(d.name || '').trim().slice(0, 40) : '';
+}
+
 // The words a login sees when it may not do something.
 export const NOT_ALLOWED = {
   add: "This login can't add here.",

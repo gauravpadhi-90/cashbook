@@ -356,7 +356,7 @@ function Main({ user }) {
     );
   }
 
-  const name = sal.mode === 'local' ? 'Trial' : storedName() || user.email || '';
+  const name = sal.mode === 'local' ? 'Trial' : access.person || storedName() || user.email || '';
   const first = name.includes('@') ? '' : name.split(' ')[0];
   const ctx = { access, data, today, go, pnl, bank, prices, openPanel: setPanel, can: (id) => items.some((x) => x.id === id) };
   const shownPage = item.page ? pageOf(item, access) : '';

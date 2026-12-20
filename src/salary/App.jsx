@@ -123,7 +123,10 @@ function Main({ user, production }) {
   // check), and the big-screen web app at any tab. Followed even when the app was already open.
   const [tab, setTab] = useState(hashTab);
   useHashTab(setTab);
-  const [name, setName] = useState(storedName());
+  // A person's own login names what it saves (P&L › Setup › Logins); only the shared login asks
+  // each phone who is using it.
+  const [phoneName, setPhoneName] = useState(storedName());
+  const name = access.person || phoneName;
   const [lang, setLang] = useState(storedLang());
   const [langOpen, setLangOpen] = useState(false);
   const t = useMemo(() => words(lang), [lang]);
@@ -266,7 +269,7 @@ function Main({ user, production }) {
 
   const pickName = (n) => {
     storeName(n);
-    setName(n);
+    setPhoneName(n);
   };
 
   if (!access.ready) return <Loading />;

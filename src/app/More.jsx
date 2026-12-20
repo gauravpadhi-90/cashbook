@@ -155,21 +155,28 @@ function BinSheet({ ctx, onClose }) {
 }
 
 export function More({ ctx }) {
-  const { unit, data, name, setName } = ctx;
+  const { unit, data, name, setName, access } = ctx;
   const [sheet, setSheet] = useState('');
   const [changing, setChanging] = useState(false);
 
   return (
     <div class="page">
-      <div class="card">
-        <h2>This phone</h2>
-        <p class="muted" style="margin-top:-4px">Entries from this phone are marked <b>{name}</b>.</p>
-        {changing ? (
-          <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} />
-        ) : (
-          <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>
-        )}
-      </div>
+      {access.person ? (
+        <div class="card">
+          <h2>Your name</h2>
+          <p class="muted" style="margin-top:-4px">What you save is marked <b>{name}</b>, the name of your login. {access.master ? 'You can change it in P&L › Setup › Logins.' : 'The owner can change it in P&L › Setup › Logins.'}</p>
+        </div>
+      ) : (
+        <div class="card">
+          <h2>This phone</h2>
+          <p class="muted" style="margin-top:-4px">Entries from this phone are marked <b>{name}</b>.</p>
+          {changing ? (
+            <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} />
+          ) : (
+            <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>
+          )}
+        </div>
+      )}
 
       {ctx.can('see') && data.settings && (
         <div class="card">
