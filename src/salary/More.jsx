@@ -22,6 +22,8 @@ function WorkerForm({ ctx, worker, onClose }) {
   const [wname, setWname] = useState(old ? old.name : '');
   const [kind, setKind] = useState(old ? old.kind : 'meter');
   const [amount, setAmount] = useState(oldPay && oldPay.amount ? String(oldPay.amount) : '');
+  // His usual upad cut each pay (₹): Pay starts his cut there instead of all he owes.
+  const [upadCut, setUpadCut] = useState(oldPay && oldPay.upadCut ? String(oldPay.upadCut) : '');
   const [pin, setPin] = useState(oldPay && oldPay.pin ? oldPay.pin : payEdit ? newPin(usedPins) || '' : '');
   const [active, setActive] = useState(old ? old.active !== false : true);
   const [busy, setBusy] = useState(false);
@@ -41,7 +43,7 @@ function WorkerForm({ ctx, worker, onClose }) {
     try {
       await sal.saveWorker({
         worker: { id: old ? old.id : undefined, name: n, kind, active },
-        pay: { amount: kind === 'meter' || kind === 'beam' ? 0 : Number(amount), pin },
+        pay: { amount: kind === 'meter' || kind === 'beam' ? 0 : Number(amount), pin, upadCut: Number(upadCut) || 0 },
         parts: { staff: staffEdit || canOff, pay: payEdit },
         old,
         oldPay,
@@ -89,6 +91,10 @@ function WorkerForm({ ctx, worker, onClose }) {
             </div>
           </label>
           <p class="small muted" style="margin-top:-6px">He types this PIN to see his own job card. Changing it moves his card to the new PIN.</p>
+          <label class="f">Upad cut each pay (₹)
+            <input type="number" inputMode="numeric" min="0" step="1" value={upadCut} placeholder="Empty: all he owes" onInput={(e) => setUpadCut(e.target.value)} />
+          </label>
+          <p class="small muted" style="margin-top:-6px">When he has upad to pay back, Pay takes this much from each pay (never more than he owes or earned). You can still change it on pay day.</p>
         </fieldset>
       )}
       {!seesPay && !old && <p class="small muted">His salary and job card PIN are set by a login that may change pay.</p>}

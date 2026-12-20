@@ -67,6 +67,50 @@ export function makeSalaryStore(backend) {
     ];
   }
 
+  // The writes of one worker's pay for a period (a cash pay also writes the jacquard cashbook).
+  function payWrites({ period, worker, payInfo, calc, advanceCut, mode, by }) {
+    const net = Math.max(0, calc.gross - advanceCut);
+    const pid = period + '_' + worker.id;
+    const today = todayIST();
+    const record = {
+      period,
+      workerId: worker.id,
+      name: worker.name,
+      kind: worker.kind,
+      meters: calc.meters,
+      incMeters: calc.incMeters,
+      meterPay: calc.meterPay,
+      incPay: calc.incPay,
+      base: calc.base,
+      absentCut: calc.absentCut,
+      ...(worker.kind === 'beam' ? { beams: calc.beams || 0, beamPay: calc.beamPay || 0 } : {}),
+      gross: calc.gross,
+      advanceCut,
+      net,
+      mode,
+      paidOn: today,
+      paidBy: by,
+      paidAt: NOW,
+    };
+    const writes = [];
+    if (mode === 'cash' && net > 0) {
+      const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + (worker.kind === 'beam' ? 'Beam pessing ' + (calc.beams || 0) + ' · ' : '') + periodLabel(period), salaryPay: pid }, by);
+      record.cashEntryId = c.id;
+      writes.push(...c.writes);
+    }
+    writes.push({ path: S('pays', pid), mode: 'set', data: record });
+    if (payInfo && payInfo.payId) {
+      writes.push({
+        path: S('cardPay', payInfo.payId),
+        mode: 'merge',
+        data: { name: worker.name, periods: { [period]: { meters: calc.meters, gross: calc.gross, paidOn: today, mode, kind: worker.kind } } },
+      });
+    }
+    writes.push(log({ action: 'pay', period, name: worker.name, gross: calc.gross, advanceCut, net, mode, by }));
+    return writes;
+  }
+
+
   return {
     mode: backend.mode,
     onAuth: backend.onAuth,
@@ -102,7 +146,7 @@ export function makeSalaryStore(backend) {
         parts.staff || !old
           ? { path: S('workers', id), mode: 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId } }
           : { path: S('workers', id), mode: 'merge', data: { cardId } },
-        { path: S('workerPay', id), mode: 'set', data: { amount: Number(pay.amount) || 0, pin: pay.pin, payId } },
+        { path: S('workerPay', id), mode: 'set', data: { amount: Number(pay.amount) || 0, pin: pay.pin, payId, upadCut: Math.max(0, Math.round(Number(pay.upadCut) || 0)) } },
       ];
       if (!parts.staff && old && old.cardId === cardId) writes.shift(); // same PIN: his worker record stays as it is
       const pinChanged = !oldPay || oldPay.pin !== pay.pin;
@@ -308,46 +352,18 @@ export function makeSalaryStore(backend) {
     },
 
     // Finalises one worker's pay for a period. Cash pays also go into the jacquard cashbook.
-    payWorker({ period, worker, payInfo, calc, advanceCut, mode, by }) {
-      const net = Math.max(0, calc.gross - advanceCut);
-      const pid = period + '_' + worker.id;
-      const today = todayIST();
-      const record = {
-        period,
-        workerId: worker.id,
-        name: worker.name,
-        kind: worker.kind,
-        meters: calc.meters,
-        incMeters: calc.incMeters,
-        meterPay: calc.meterPay,
-        incPay: calc.incPay,
-        base: calc.base,
-        absentCut: calc.absentCut,
-        ...(worker.kind === 'beam' ? { beams: calc.beams || 0, beamPay: calc.beamPay || 0 } : {}),
-        gross: calc.gross,
-        advanceCut,
-        net,
-        mode,
-        paidOn: today,
-        paidBy: by,
-        paidAt: NOW,
-      };
-      const writes = [];
-      if (mode === 'cash' && net > 0) {
-        const c = cashEntry({ date: today, amount: net / 100, category: worker.kind === 'monthly' ? 'Salary' : 'Wages', note: worker.name + ' · ' + (worker.kind === 'beam' ? 'Beam pessing ' + (calc.beams || 0) + ' · ' : '') + periodLabel(period), salaryPay: pid }, by);
-        record.cashEntryId = c.id;
-        writes.push(...c.writes);
+    payWorker(args) {
+      return backend.commit(payWrites(args));
+    },
+
+    // Pay day: several workers paid together (Pay all in cash), all or none. items: [{ worker,
+    // payInfo, calc, advanceCut }]. Big lists go in parts of 80 workers (a save holds 500 writes).
+    async payWorkers({ period, items, mode, by }) {
+      for (let i = 0; i < items.length; i += 80) {
+        const writes = [];
+        for (const it of items.slice(i, i + 80)) writes.push(...payWrites({ ...it, period, mode, by }));
+        await backend.commit(writes);
       }
-      writes.push({ path: S('pays', pid), mode: 'set', data: record });
-      if (payInfo && payInfo.payId) {
-        writes.push({
-          path: S('cardPay', payInfo.payId),
-          mode: 'merge',
-          data: { name: worker.name, periods: { [period]: { meters: calc.meters, gross: calc.gross, paidOn: today, mode, kind: worker.kind } } },
-        });
-      }
-      writes.push(log({ action: 'pay', period, name: worker.name, gross: calc.gross, advanceCut, net, mode, by }));
-      return backend.commit(writes);
     },
 
     undoPay(pay, payInfo, by) {
