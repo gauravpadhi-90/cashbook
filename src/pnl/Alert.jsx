@@ -11,7 +11,8 @@ const hourText = (h) => (h > 12 ? h - 12 : h) + ' pm';
 // P&L › Setup › Evening check (the master only): once a day, at the hour picked here, the Google
 // script looks at the day's production and sends your phone a notification only when something is
 // wrong (a loom with no meters and no reason, low meters, no meter reading, missing attendance,
-// beam reports not checked). On a normal day nothing comes.
+// beam reports not checked, cash not counted, beams near beran; on Mondays bank statements over a
+// week old). On a normal day nothing comes. On Saturdays a second message sums up the week.
 export function AlertSheet({ ctx, onClose }) {
   const { toast } = ctx;
   const url = useDriveUrl();
@@ -43,6 +44,16 @@ export function AlertSheet({ ctx, onClose }) {
     }
     setBusy('');
   }
+  async function week() {
+    setBusy('week');
+    try {
+      const r = await files.weekTest(url);
+      toast(r.sent ? 'Sent the week’s summary to your phone.' : 'The summary: ' + (r.lines || []).join(' · '));
+    } catch (e) {
+      toast(fileErrorText(e));
+    }
+    setBusy('');
+  }
   async function test() {
     setBusy('test');
     try {
@@ -57,7 +68,10 @@ export function AlertSheet({ ctx, onClose }) {
   return (
     <Sheet title="🌙 Evening check" onClose={onClose}>
       <p class="muted" style="margin-top:0">
-        Every evening your phone gets one message with what went wrong in the day: looms with no meters and no reason, looms not running and why, low meters, no meter reading, missing attendance, beam reports not checked. On a normal day nothing comes.
+        Every evening your phone gets one message with what went wrong in the day: looms with no meters and no reason, looms not running and why, low meters, no meter reading, missing attendance, beam reports not checked, cash not counted yet, beams beran within 3 days, and on Mondays bank statements over a week old. On a normal day nothing comes.
+      </p>
+      <p class="muted">
+        On Saturdays a second message sums up the week: meters against the week before, the month's profit or loss (as the P&L last worked it out), cash in hand and the pay still to give.
       </p>
       {!ready && <div class="warn">Set up Google Drive first (Setup › Google Drive).</div>}
       {ready && err && <div class="warn">{err}</div>}
@@ -83,6 +97,7 @@ export function AlertSheet({ ctx, onClose }) {
           </div>
           <button class="btn" disabled={!!busy} onClick={() => save(true)}>{st.on ? 'Save the time' : 'Turn on'}</button>
           <button class="btn alt" style="margin-top:8px" disabled={!!busy} onClick={test}>Check today now</button>
+          <button class="btn alt" style="margin-top:8px" disabled={!!busy} onClick={week}>Send the Saturday summary now</button>
           {st.on && (
             <button class="btn alt" style="margin-top:8px" disabled={!!busy} onClick={() => save(false)}>Turn off</button>
           )}

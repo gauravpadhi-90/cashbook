@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { challanStore, files } from './store.js';
 import {
-  nextChallanNo, sameNo, sameParty, partyNames, monthChallans, checkChallan, photoFolders, photoName, tableLines, designChoices,
+  nextChallanNo, sameNo, sameParty, partyNames, closeParty, monthChallans, checkChallan, photoFolders, photoName, tableLines, designChoices,
 } from '../lib/challans.js';
 import { fmtInt } from '../lib/beams.js';
 import { monthKey, shiftMonth, monthLabel, shortDate, timeIST, dateOfMs } from '../lib/dates.js';
@@ -115,6 +115,8 @@ function ChallanForm({ ctx, challan, onClose, inline }) {
   const [photo, setPhoto] = useState({ blob: null, url: '' });
   const [busy, setBusy] = useState(false);
   const parties = useMemo(() => partyNames(list), [list]);
+  // A new name close to one already used: "Did you mean …?"
+  const close = useMemo(() => (party.trim().length >= 3 ? closeParty(party, parties) : ''), [party, parties]);
   const dup = sameNo(list, no, editing ? challan.id : '');
   useEffect(() => () => photo.url && URL.revokeObjectURL(photo.url), [photo.url]);
 
@@ -164,6 +166,11 @@ function ChallanForm({ ctx, challan, onClose, inline }) {
       <label class="f">Party name
         <input value={party} placeholder={parties.length ? 'Tap one below, or type a new one' : 'The process house'} onInput={(e) => setParty(e.target.value)} />
       </label>
+      {close && (
+        <div class="warn small" style="margin:-4px 0 10px">
+          Did you mean <button class="linkbtn" style="padding:0;font-weight:700" onClick={() => setParty(close)}>{close}</button>? A new spelling becomes a new party, with no prices.
+        </div>
+      )}
       {parties.length > 0 && (
         <div class="chips wrap" style="margin:-4px 0 12px">
           {parties.slice(0, 8).map((p) => (

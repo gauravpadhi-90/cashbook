@@ -1364,3 +1364,132 @@ test('my tasks family: each login has its own alerts; a shared task tells the ot
   // Not twice within a minute.
   assert.equal(w.post({ action: 'sharedNotify', token: DAD, id: 'shTask1234567', what: 'done' }).sent, 0);
 });
+
+// ---- The reminders in the evening message and the Saturday summary ----
+
+test('evening reminders (cash count, beams, Monday bank statements) and the Saturday summary', async () => {
+  const { workerPay, advanceBalance } = await import('../src/lib/salary.js');
+  const { startCut } = await import('../src/lib/payday.js');
+  const w = world();
+  w.props['p:a'] = JSON.stringify({ fcm: 'master-phone-token-123456', email: 'me@example.com', name: 'Gaurav' });
+  w.props.alert = JSON.stringify({ on: true, hour: 19, email: 'me@example.com' });
+  const sat = '2026-12-19'; // a Saturday; the sheet due today is 16 Dec (meters come 3 days late)
+  const day = (n) => '2026-12-' + String(n).padStart(2, '0');
+  const machines = {
+    m1: { name: 'M1', beams: ['q1'], designs: [{ from: '2026-11-01', designId: 'd1' }] },
+    m2: { name: 'M2', designs: [{ from: '2026-11-01', designId: 'd2' }] },
+  };
+  for (const [id, m] of Object.entries(machines)) w.docs['salary/jacquard/machines/' + id] = m;
+  const designs = { d1: { name: 'Butta', rate: 19 }, d2: { name: 'Pallu', rate: 24 } };
+  for (const [id, d] of Object.entries(designs)) w.docs['salary/jacquard/designs/' + id] = d;
+  const workers = [
+    { id: 'w1', name: 'Shanker', kind: 'meter' },
+    { id: 'w2', name: 'Gautam', kind: 'meter' },
+    { id: 's1', name: 'Ravi', kind: 'monthly' },
+    { id: 'h1', name: 'Helper', kind: 'daily' },
+    { id: 'b1', name: 'Passer', kind: 'beam' },
+    { id: 'x1', name: 'Left', kind: 'monthly', active: false },
+  ];
+  for (const x of workers) w.docs['salary/jacquard/workers/' + x.id] = { name: x.name, kind: x.kind, ...(x.active === false ? { active: false } : {}) };
+  const pay = { w1: { upadCut: 500 }, s1: { amount: 30000 }, h1: { amount: 500 }, x1: { amount: 9000 } };
+  for (const [id, p] of Object.entries(pay)) w.docs['salary/jacquard/workerPay/' + id] = p;
+  w.docs['salary/jacquard/workerPay/_beamRates'] = { rates: [{ ends: 4000, from: '2026-01-01', amount: 900 }] };
+  const days = {};
+  for (let n = 1; n <= 16; n++) {
+    const d = { meters: { m1: { w1: 20, w2: 0 }, m2: { w1: n >= 3 && n <= 9 ? 10 : '10+5' } }, attendance: {} };
+    if (n <= 14) d.attendance.s1 = 'P';
+    if (n === 15) d.attendance.s1 = 'A';
+    if (n <= 10) d.attendance.h1 = 'P';
+    if (n === 11) d.attendance.h1 = 'H';
+    if (n === 5) d.incentive = { w1: { machineId: 'm1', meters: 5, reason: 'Beam change' } };
+    days[day(n)] = d;
+    w.docs['salary/jacquard/days/' + day(n)] = d;
+  }
+  const pays = [{ period: '2026-12-1', workerId: 'w2', net: 100, advanceCut: 0 }];
+  w.docs['salary/jacquard/pays/p1'] = pays[0];
+  const advances = [{ workerId: 'w1', amount: 2000 }, { workerId: 'h1', amount: 1000 }, { workerId: 'h1', amount: 700, deleted: true }];
+  advances.forEach((a, i) => (w.docs['salary/jacquard/advances/a' + i] = a));
+  // Beams: M1's Gada beam (260 m, put on 5 Dec) has 20 m left at 20 m a day; an older one is replaced.
+  w.docs['salary/jacquard/beams/bm0'] = { machineId: 'm1', slot: 1, date: '2026-11-20', meters: 900, at: 1, passerId: 'b1', ends: 4000 };
+  w.docs['salary/jacquard/beams/bm1'] = { machineId: 'm1', slot: 1, date: day(5), meters: 260, at: 2, passerId: 'b1', ends: 4000 };
+  // The cash books: Jacquard counted on 17 Dec (in use), Viscose never counted.
+  w.docs['books/jacquard'] = { settings: { startDate: '2026-12-01', openingBalance: 1000 } };
+  w.docs['books/jacquard/days/2026-12-17'] = { countedAt: 1765960000000, difference: 0 };
+  w.docs['books/jacquard/entries/e1'] = { date: day(2), type: 'in', amount: 500 };
+  w.docs['books/jacquard/entries/e2'] = { date: day(5), type: 'out', amount: 300 };
+  w.docs['books/jacquard/entries/e3'] = { date: day(6), type: 'out', amount: 200, deleted: true };
+  w.docs['books/jacquard/entries/e4'] = { date: day(20), type: 'in', amount: 100 };
+  w.docs['books/viscose'] = { settings: { startDate: '2026-11-01', openingBalance: 2300 } };
+  w.docs['bank/jacquard'] = { accounts: { a1: { name: 'SBI', kind: 'bank', last: { date: day(10), bal: 5000 } }, c1: { name: 'Card', kind: 'card', last: { date: '2026-11-01', bal: 1 } } } };
+  w.docs['bank/viscose'] = { accounts: { a2: { name: 'HDFC OD', kind: 'od', last: { date: day(18), bal: 0 } } } };
+  w.docs['salary/jacquard/pnl/snapshot'] = { month: '2026-12', from: day(1), to: day(16), meters: 560, earning: 2500000, cost: 3734000, result: -1234000 };
+
+  // The evening lines: cash not counted (Jacquard only: Viscose isn't counted at all), and the beam.
+  const lines = w.ctx.dayProblems(sat);
+  assert.ok(lines.includes('Cash not counted yet today: Jacquard'), lines.join('\n'));
+  assert.ok(lines.includes('Beams beran within 3 days: M1 Gada beam (1 day)'), lines.join('\n'));
+  assert.ok(!lines.some((l) => l.startsWith('Bank statements'))); // Mondays only
+  w.docs['books/jacquard/days/2026-12-19'] = { countedAt: 1766130000000, difference: 0 };
+  assert.ok(!w.ctx.dayProblems(sat).some((l) => l.startsWith('Cash not counted')));
+  const mon = w.ctx.dayProblems('2026-12-21');
+  assert.ok(mon.includes('Bank statements over a week old: SBI to 10 Dec'), mon.join('\n')); // the card and a new one left out
+  assert.ok(mon.includes('Cash not counted yet today: Jacquard'));
+  // A beam with no meters given, or finished, says nothing.
+  w.docs['salary/jacquard/beams/bm1'] = { ...w.docs['salary/jacquard/beams/bm1'], finished: { date: day(16) } };
+  assert.ok(!w.ctx.dayProblems(sat).some((l) => l.startsWith('Beams')));
+  w.docs['salary/jacquard/beams/bm1'] = { machineId: 'm1', slot: 1, date: day(5), meters: 0, at: 2 };
+  assert.ok(!w.ctx.dayProblems(sat).some((l) => l.startsWith('Beams')));
+
+  // The Saturday summary.
+  const week = w.ctx.weekLines(sat, w.ctx.factoryNow());
+  assert.equal(week[0], 'Meters 10–16 Dec: 245 m (week before 210 m, ▲17%)');
+  assert.equal(week[1], 'Loss for December to 16 Dec: ₹12,340 (earning ₹25,000, costs ₹37,340)');
+  assert.equal(week[2], 'Cash in hand: Jacquard ₹1,200, Viscose ₹2,300');
+  // Pay: the Pay tab's own sums for 1–15 Dec, less the upad cut it starts with; a worker with days
+  // with no attendance (Helper: 12–15 Dec; Left: none at all) is named, to check first.
+  const { unmarkedDays } = await import('../src/lib/payday.js');
+  const byId = Object.fromEntries(workers.map((x) => [x.id, x]));
+  let expected = 0;
+  const ready = [];
+  const check = [];
+  for (const x of workers) {
+    if (pays.some((p) => p.period === '2026-12-1' && p.workerId === x.id)) continue;
+    const info = pay[x.id] || {};
+    const calc = workerPay({ worker: byId[x.id], amount: info.amount || 0, days, machines, designs, period: '2026-12-1' });
+    if (calc.gross <= 0) continue;
+    const net = calc.gross - startCut({ gross: calc.gross, balance: advanceBalance(advances, pays, x.id), usual: Math.round((info.upadCut || 0) * 100) });
+    const unmarked = x.kind === 'monthly' || x.kind === 'daily' ? unmarkedDays(days, x.id, '2026-12-1', sat) : [];
+    if (calc.missing.length || unmarked.length || net <= 0) check.push(x.name);
+    else {
+      expected += net;
+      ready.push(x.name);
+    }
+  }
+  assert.equal(expected, 2385500); // Shanker 9,855 (upad cut 500) and Ravi 14,000 (one day absent)
+  assert.deepEqual(ready, ['Shanker', 'Ravi']);
+  assert.deepEqual(check, ['Helper', 'Left']);
+  assert.equal(week[3], 'Pay for 1–15 Dec: ₹23,855 to give, 2 workers; check 2 in Pay first: Helper, Left');
+  // The second half: the passer is paid with it (his Beam pessing at its charge); meters still to come.
+  w.docs['salary/jacquard/beams/bm2'] = { machineId: 'm2', slot: 1, date: day(17), meters: 300, at: 3, passerId: 'b1', ends: 4000 };
+  const jan = w.ctx.payDue('2027-01-02', w.ctx.factoryNow());
+  assert.match(jan, /^Pay for 16–31 Dec: (₹[\d,]+ to give, \d workers?; )?check \d in Pay first: [A-Za-z, ]+ \(meters of its last days still to come\)$/);
+  const febOff = w.ctx.payDue('2026-12-19', { ...w.ctx.factoryNow(), workers: [] });
+  assert.equal(febOff, 'Pay for 1–15 Dec: all given');
+  // No snapshot yet: a line saying how to get it.
+  delete w.docs['salary/jacquard/pnl/snapshot'];
+  assert.equal(w.ctx.weekLines(sat, w.ctx.factoryNow())[1], 'Profit or loss: open the P&L once and it comes here');
+
+  // On a Saturday the evening check sends the summary too, even when nothing is wrong.
+  w.ctx.istDate = () => sat;
+  w.ctx.eveningCheck();
+  const titles = w.sent.map((s) => s.body.message.data.title);
+  assert.equal(titles[0], 'Tashi Creation: your week');
+  assert.match(titles[1], /^Tashi Creation: \d+ things? needs? you today$/);
+  assert.equal(w.sent[0].body.message.data.tag, 'week-' + sat);
+  // Send the Saturday summary now (the master only), any day.
+  assert.equal(w.post({ action: 'weekTest', token: SUP }).error, 'not-master');
+  const r = w.post({ action: 'weekTest', token: MASTER });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.sent, 1);
+  assert.equal(r.lines[0], 'Meters 10–16 Dec: 245 m (week before 210 m, ▲17%)');
+});

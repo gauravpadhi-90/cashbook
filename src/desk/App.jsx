@@ -370,7 +370,7 @@ function Main({ user }) {
 
   const name = sal.mode === 'local' ? 'Trial' : access.person || storedName() || user.email || '';
   const first = name.includes('@') ? '' : name.split(' ')[0];
-  const ctx = { access, data, today, go, pnl, bank, prices, openPanel: setPanel, can: (id) => items.some((x) => x.id === id) };
+  const ctx = { access, data, today, go, pnl, bank, prices, name, openPanel: setPanel, can: (id) => items.some((x) => x.id === id) };
   const shownPage = item.page ? pageOf(item, access) : '';
   const groupOpen = (g) => rail || !g.group || !!openGroups[g.group] || g.items.some((it) => it.id === item.id);
   const toCheck = openReports(data.beamReports).length;

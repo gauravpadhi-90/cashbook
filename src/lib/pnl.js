@@ -554,6 +554,92 @@ export function machinesFor(input, from, to) {
   return { from: f, to: t, rows: list, totals };
 }
 
+// Looms or designs (by: 'machine' | 'design') ranked by profit a meter after all costs, for the
+// P&L's days (up to the last complete day, as the P&L itself): each one's earning and meter wages
+// (a loom also its Beam pessing and pasrami), and a share of every other cost by its meters. And the
+// break-even: the meters a day the unit needs to cover all its costs, against what it wove.
+export function profitRanking(input, from, to, by = 'machine') {
+  const p = pnlFor(input, from, to);
+  const out = { from: p.from, to: p.to, rows: [], totals: null, breakEven: null };
+  if (p.from > p.to) return out;
+  const machines = input.machines || {};
+  const designs = input.designs || {};
+  const prep = prepare(input);
+  const rows = {};
+  const keyOf = (mid, date) => (by === 'design' ? designOn(machines[mid], date) || '-' : mid);
+  const nameOf = (k) => (by === 'design' ? (k === '-' ? 'No design' : designName(designs, k) || '?') : machineName(machines, k));
+  const row = (k) => (rows[k] = rows[k] || { key: k, name: nameOf(k), meters: 0, earning: 0, wages: 0, noPrice: 0, noRate: 0 });
+  for (const date of datesIn(p.from, p.to)) {
+    const day = (input.days || {})[date];
+    if (!day) continue;
+    for (const [mid, cells] of Object.entries(day.meters || {})) {
+      let m = 0;
+      for (const v of Object.values(cells || {})) m += meterValue(v);
+      m = r2(m);
+      if (!m) continue;
+      const r = row(keyOf(mid, date));
+      r.meters = r2(r.meters + m);
+      const did = designOn(machines[mid], date);
+      const price = did ? amountOn((input.prices || {})[did], date) : null;
+      if (price === null) r.noPrice = r2(r.noPrice + m);
+      else r.earning += Math.round(m * price * 100);
+      const rate = rateOn(machines, designs, mid, date);
+      for (const [w, v] of Object.entries(cells || {})) {
+        const worker = prep.workerById[w];
+        const wm = meterValue(v);
+        if (!wm || !worker || worker.kind !== 'meter') continue;
+        if (rate === null) r.noRate = r2(r.noRate + wm);
+        else r.wages += Math.round(wm * rate * 100);
+      }
+    }
+    for (const [w, inc] of Object.entries(day.incentive || {})) {
+      const worker = prep.workerById[w];
+      const im = inc ? meterValue(inc.meters) : 0;
+      if (!im || !worker || worker.kind !== 'meter' || !inc.machineId) continue;
+      const r = row(keyOf(inc.machineId, date));
+      const rate = rateOn(machines, designs, inc.machineId, date);
+      if (rate === null) r.noRate = r2(r.noRate + im);
+      else r.wages += Math.round(im * rate * 100);
+    }
+  }
+  // A loom also carries its Beam pessing and pasrami (as the Machines table does); for designs they
+  // are shared like the other costs.
+  if (by === 'machine') {
+    const loom = machinesFor(input, p.from, p.to);
+    for (const r of loom.rows) if (r.passing && rows[r.machineId]) rows[r.machineId].wages += r.passing;
+  }
+  const list = Object.values(rows).filter((r) => r.meters > 0);
+  const meters = r2(list.reduce((s, r) => s + r.meters, 0));
+  const earning = list.reduce((s, r) => s + r.earning, 0);
+  const wages = list.reduce((s, r) => s + r.wages, 0);
+  // Every other cost of these days, as the P&L counts it (with the loan view picked there).
+  const other = Math.max(0, p.totals.cost - wages);
+  const perMeter = meters > 0 ? other / meters : 0;
+  out.rows = list
+    .map((r) => {
+      const share = Math.round(r.meters * perMeter);
+      const profit = r.earning - r.wages - share;
+      return { ...r, other: share, profit, perMeter: Math.round((profit / r.meters) * 100) / 100 };
+    })
+    .sort((a, b) => b.perMeter - a.perMeter || b.meters - a.meters);
+  out.totals = { meters, earning, wages, other, profit: earning - wages - other };
+  // Break-even: what is left a meter after the wages and electricity (they grow with the meters)
+  // has to cover the rest of the costs, which come every day.
+  const days = daysBetween(p.from, p.to) + 1;
+  const power = p.totals.groups.Electricity || 0;
+  const margin = meters > 0 ? (earning - wages - power) / meters : 0;
+  const fixed = Math.max(0, p.totals.cost - wages - power);
+  out.breakEven = {
+    days,
+    meters: meters,
+    perDay: Math.round(meters / days),
+    fixedPerDay: Math.round(fixed / days),
+    margin: Math.round(margin),
+    need: margin > 0 ? Math.round(fixed / days / margin) : null,
+  };
+  return out;
+}
+
 // The expense list kept in Firestore ({ items: { id: item } }) as a list in the order it was added.
 export function expenseList(doc) {
   return Object.entries((doc && doc.items) || {})

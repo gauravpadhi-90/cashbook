@@ -11,6 +11,40 @@ export const cleanNo = (s) => squash(s).slice(0, 20);
 export const cleanParty = (s) => squash(s).slice(0, 60);
 export const sameParty = (a, b) => !!key(a) && key(a) === key(b);
 
+// A name close to one already used (a typo, a missing letter, the words in another order, M/s or
+// Pvt Ltd added): "Did you mean …?". Returns the closest existing name, or ''.
+const plainWords = (s) => key(s).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !/^(m\/?s|ms|pvt|ltd|private|limited|and|the|co|company)$/.test(w));
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+export function closeParty(name, names) {
+  const typed = plainWords(name);
+  if (!typed.length || (names || []).some((n) => sameParty(n, name))) return '';
+  const flat = typed.join('');
+  const sorted = [...typed].sort().join(' ');
+  let best = '';
+  let bestD = 99;
+  for (const n of names || []) {
+    const w = plainWords(n);
+    if (!w.length) continue;
+    if ([...w].sort().join(' ') === sorted) return n; // the same words in another order, or with M/s
+    const d = editDistance(flat, w.join(''));
+    const allowed = flat.length < 5 ? 1 : flat.length < 12 ? 2 : 3;
+    if (d <= allowed && d < bestD) {
+      best = n;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 // A challan saved a moment ago has no server time yet: it counts as the newest.
 const time = (c) => (c && c.at != null ? c.at : Infinity);
 

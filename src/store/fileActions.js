@@ -69,6 +69,9 @@ export function makeFileStore(backend) {
     async alertTest(url) {
       return call(url, { action: 'alertTest', token: await token() });
     },
+    async weekTest(url) {
+      return call(url, { action: 'weekTest', token: await token() });
+    },
     // A design was just sent to looms (by this login): the script tells the looms' workers.
     async designAssign(url, ids) {
       if (trial) return { rang: 0 };

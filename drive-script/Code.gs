@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 29;
+var VERSION = 30;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -68,6 +68,7 @@ var ACTIONS = {
   alertStatus: alertStatus,
   alertSetup: alertSetup,
   alertTest: alertTest,
+  weekTest: weekTest,
   me: me,
   phoneOn: phoneOn,
   phoneOff: phoneOff,
@@ -711,18 +712,40 @@ function alertTest(req) {
   return { problems: problems, sent: r.sent };
 }
 
-// Run by the daily trigger.
+// The master taps Send the Saturday summary now: this week's summary, whatever the day.
+function weekTest(req) {
+  var email = checkMaster(req.token);
+  var date = istDate(0);
+  var mine = phones().filter(function (p) { return p.email === email; });
+  if (!mine.length) throw new Error('no-phone');
+  var lines = weekLines(date, factoryNow());
+  var r = send(mine, 'Tashi Creation: your week', lines.join('\n'), 'week-' + date, 'today');
+  return { lines: lines, sent: r.sent };
+}
+
+// Run by the daily trigger. On Saturdays the week's summary comes too, even when all is fine.
 function eveningCheck() {
   var a = alertSettings();
   if (!a.on || !a.email) return;
   var date = istDate(0);
-  var problems = dayProblems(date);
+  var f = factoryNow();
+  var problems = dayProblems(date, f);
   var sent = 0;
-  if (problems.length) {
-    var mine = phones().filter(function (p) { return p.email === a.email; });
-    sent = send(mine, alertTitle(problems), problems.join('\n'), 'evening-' + date, 'today').sent;
+  var mine = phones().filter(function (p) { return p.email === a.email; });
+  if (weekday(date) === 6) {
+    try {
+      sent += send(mine, 'Tashi Creation: your week', weekLines(date, f).join('\n'), 'week-' + date, 'today').sent;
+    } catch (e) {
+      // the summary failed: the problems still go
+    }
   }
+  if (problems.length) sent += send(mine, alertTitle(problems), problems.join('\n'), 'evening-' + date, 'today').sent;
   PropertiesService.getScriptProperties().setProperty('alert:last', JSON.stringify({ date: date, problems: problems.length, sent: sent, at: Date.now() }));
+}
+
+// 0 Sunday … 6 Saturday, for a "2026-12-19" date.
+function weekday(ymd) {
+  return new Date(ymd + 'T00:00:00Z').getUTCDay();
 }
 
 function alertTitle(problems) {
@@ -791,14 +814,23 @@ function byName(a, b) {
 // 14 days before that day (a new one, or one standing) isn't expected to have meters.
 var SHEET_LAG = 3;
 
-function dayProblems(date) {
+// The day sheets (all of them, in one list), the machines and the workers, read once a check.
+function factoryNow() {
+  var days = {};
+  listDocs('salary/jacquard/days').forEach(function (d) {
+    days[d.id] = d;
+  });
+  return { days: days, machines: listDocs('salary/jacquard/machines'), workers: listDocs('salary/jacquard/workers') };
+}
+
+function dayProblems(date, f) {
+  f = f || factoryNow();
   var days = {};
   for (var i = 0; i <= LOOK_BACK + SHEET_LAG; i++) {
     var ymd = addDay(date, -i);
-    days[ymd] = readDoc('salary/jacquard/days/' + ymd, ScriptApp.getOAuthToken()) || {};
+    days[ymd] = f.days[ymd] || {};
   }
-  var machines = listDocs('salary/jacquard/machines').filter(function (m) { return m.active !== false; }).sort(byName);
-  var workers = listDocs('salary/jacquard/workers');
+  var machines = f.machines.filter(function (m) { return m.active !== false; }).sort(byName);
   var reports = listDocs('salary/jacquard/beamReports');
   var open = [];
   try {
@@ -806,7 +838,29 @@ function dayProblems(date) {
   } catch (e) {
     // the repairs board can't be read: the rest still goes
   }
-  return problemLines(date, days, machines, workers, reports, addDay(date, -SHEET_LAG), open);
+  var out = problemLines(date, days, machines, f.workers, reports, addDay(date, -SHEET_LAG), open);
+  // The reminders: each is left out on its own if it can't be read.
+  try {
+    var cash = cashNotCounted(cashBooks(false), date);
+    if (cash) out.push(cash);
+  } catch (e) {
+    // the cash books can't be read
+  }
+  try {
+    var beams = beamsLine(beamsDue(date, f.days, machines));
+    if (beams) out.push(beams);
+  } catch (e) {
+    // the beams can't be read
+  }
+  if (weekday(date) === 1) {
+    try {
+      var bank = staleBanks(date);
+      if (bank.length) out.push('Bank statements over a week old: ' + bank.map(function (a) { return a.name + ' to ' + dayWords(a.date); }).join(', '));
+    } catch (e) {
+      // the bank can't be read
+    }
+  }
+  return out;
 }
 
 // "17 Dec", for the message.
@@ -861,6 +915,381 @@ function problemLines(date, days, machines, workers, reports, sheetDate, repairs
     }).join(', '));
   }
   return out;
+}
+
+// ---- The reminders in the evening message, and the Saturday summary ----
+//
+// Cash not counted: a day's count can only be done that day, so the evening message says when a
+// cash book in use (a count in the last 14 days) has no count yet today. Beams near beran: the beam
+// on each slot of a running loom, its meters less the meters woven since it was put on, over the
+// loom's usual day, as the web app's Home shows them (src/lib/forecast.js); it runs a few days
+// behind, like the meters. On Mondays: the business bank accounts whose last statement is over a
+// week old. On Saturdays a second message sums up the week: meters, the month's profit or loss (as
+// the P&L last worked it out: the app saves it in salary/jacquard/pnl/snapshot), cash in hand and
+// the pay still to give for the last finished half (the Pay tab's own sums, src/lib/salary.js).
+
+var UNIT_NAMES = { jacquard: 'Jacquard', viscose: 'Viscose' };
+var BEAM_SLOTS = ['Gada beam', 'Pattern beam'];
+
+// The cash books in use: saved settings, with each counted date (and the entries when asked).
+function cashBooks(withEntries) {
+  var out = [];
+  ['jacquard', 'viscose'].forEach(function (u) {
+    var book = ownRead('books/' + u);
+    if (!book || !book.settings) return;
+    var counted = {};
+    listDocs('books/' + u + '/days').forEach(function (d) {
+      if (d.countedAt) counted[d.id] = true;
+    });
+    out.push({ unit: u, name: UNIT_NAMES[u], settings: book.settings, counted: counted, entries: withEntries ? listDocs('books/' + u + '/entries') : null });
+  });
+  return out;
+}
+
+function cashNotCounted(books, date) {
+  var late = books.filter(function (b) {
+    if (b.counted[date]) return false;
+    for (var i = 1; i <= LOOK_BACK; i++) if (b.counted[addDay(date, -i)]) return true;
+    return false;
+  });
+  return late.length ? 'Cash not counted yet today: ' + late.map(function (b) { return b.name; }).join(', ') : '';
+}
+
+// Cash the book says is in hand at the end of a date (src/lib/ledger.js closingOn), in paise.
+function cashInHand(book, date) {
+  var start = book.settings.startDate || '0000-00-00';
+  var total = Math.round((Number(book.settings.openingBalance) || 0) * 100);
+  (book.entries || []).forEach(function (e) {
+    if (e.deleted || !e.date || e.date < start || e.date > date) return;
+    total += (e.type === 'in' ? 1 : -1) * Math.round((Number(e.amount) || 0) * 100);
+  });
+  return total;
+}
+
+// A loom's usual day: its average over the days it ran in the two weeks before a date (3 at least).
+function usualDay(days, machineId, date) {
+  var runs = [];
+  for (var i = 1; i <= 14; i++) {
+    var m = loomMeters(days[addDay(date, -i)], machineId);
+    if (m > 0) runs.push(m);
+  }
+  if (runs.length < 3) return 0;
+  return Math.round(runs.reduce(function (a, b) { return a + b; }, 0) / runs.length);
+}
+
+// What is left on a beam (src/lib/forecast.js beamLeft): level due, soon (3 days or less), week, ok.
+function beamLeft(beam, days, today) {
+  var woven = 0;
+  var sum = 0;
+  var ran = 0;
+  for (var d in days) {
+    if (d < beam.date || d > today) continue;
+    var m = loomMeters(days[d], beam.machineId);
+    woven += m;
+    if (m > 0) {
+      sum += m;
+      ran += 1;
+    }
+  }
+  woven = Math.round(woven * 100) / 100;
+  var total = Math.round(Number(beam.meters) || 0);
+  var perDay = usualDay(days, beam.machineId, addDay(today, 1)) || (ran ? Math.round(sum / ran) : 0);
+  if (!total) return { level: 'unknown', left: null, daysLeft: null };
+  var left = Math.max(0, Math.round(total - woven));
+  if (left === 0) return { level: 'due', left: 0, daysLeft: 0 };
+  if (!perDay) return { level: 'unknown', left: left, daysLeft: null };
+  var daysLeft = Math.ceil(left / perDay);
+  return { level: daysLeft <= 3 ? 'soon' : daysLeft <= 7 ? 'week' : 'ok', left: left, daysLeft: daysLeft };
+}
+
+// The beams due off within 3 days on the running looms (machines: active, by name), soonest first.
+function beamsDue(date, days, machines) {
+  var cur = {};
+  listDocs('salary/jacquard/beams').forEach(function (b) {
+    if (!b.machineId) return;
+    var k = b.machineId + ':' + b.slot;
+    var c = cur[k];
+    if (!c || b.date > c.date || (b.date === c.date && (b.at || 0) > (c.at || 0))) cur[k] = b;
+  });
+  var out = [];
+  machines.forEach(function (m, order) {
+    (m.beams || []).forEach(function (q, i) {
+      if (!q) return;
+      var b = cur[m.id + ':' + (i + 1)];
+      if (!b || (b.finished && b.finished.date)) return;
+      var f = beamLeft(b, days, date);
+      if (f.level === 'due' || f.level === 'soon') out.push({ name: m.name + ' ' + (BEAM_SLOTS[i] || 'Beam ' + (i + 1)), daysLeft: f.daysLeft, order: order });
+    });
+  });
+  return out.sort(function (a, b) { return a.daysLeft - b.daysLeft || a.order - b.order; });
+}
+
+function beamsLine(list) {
+  if (!list.length) return '';
+  return 'Beams beran within 3 days: ' + list.map(function (b) { return b.name + (b.daysLeft ? ' (' + b.daysLeft + (b.daysLeft === 1 ? ' day)' : ' days)') : ' (now)'); }).join(', ');
+}
+
+// The business bank accounts (cards left out) whose last statement is over a week old, oldest first.
+function staleBanks(date) {
+  var out = [];
+  ['jacquard', 'viscose'].forEach(function (g) {
+    var doc = ownRead('bank/' + g);
+    var accounts = (doc && doc.accounts) || {};
+    Object.keys(accounts).forEach(function (id) {
+      var a = accounts[id] || {};
+      if (a.kind === 'card' || !a.last || !a.last.date || a.last.bal == null) return;
+      if (daysApart(a.last.date, date) > 7) out.push({ name: String(a.name || id), date: a.last.date });
+    });
+  });
+  return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+}
+
+// "10–16 Dec", or "28 Nov–4 Dec" across two months.
+function rangeWords(from, to) {
+  return from.slice(0, 7) === to.slice(0, 7) ? Number(from.slice(8)) + '–' + dayWords(to) : dayWords(from) + '–' + dayWords(to);
+}
+
+function daysApart(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+}
+
+// "₹1,23,456" (whole rupees, Indian grouping), from paise.
+function rupeeText(paise) {
+  var neg = paise < 0;
+  var s = String(Math.round(Math.abs(paise) / 100));
+  if (s.length > 3) s = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + s.slice(-3);
+  return (neg ? '-' : '') + '₹' + s;
+}
+
+function meterText(m) {
+  var s = String(Math.round(m));
+  if (s.length > 3) s = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + s.slice(-3);
+  return s + ' m';
+}
+
+var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// The Saturday summary, line by line. Each part is left out on its own if it can't be read.
+function weekLines(date, f) {
+  var out = [];
+  // Meters: the 7 days to the sheet due today (meters come SHEET_LAG days late), and the 7 before.
+  var to = addDay(date, -SHEET_LAG);
+  var week = 0;
+  var before = 0;
+  for (var i = 0; i < 14; i++) {
+    var day = f.days[addDay(to, -i)];
+    var m = 0;
+    for (var mid in (day && day.meters) || {}) m += loomMeters(day, mid);
+    if (i < 7) week += m;
+    else before += m;
+  }
+  var change = before > 0 ? Math.round(((week - before) * 100) / before) : null;
+  out.push('Meters ' + rangeWords(addDay(to, -6), to) + ': ' + meterText(week) + (before > 0 ? ' (week before ' + meterText(before) + (change ? ', ' + (change > 0 ? '▲' : '▼') + Math.abs(change) + '%' : ', the same') + ')' : ''));
+  try {
+    var s = ownRead('salary/jacquard/pnl/snapshot');
+    if (s && s.month && s.to) {
+      var name = MONTH_NAMES[Number(s.month.slice(5, 7)) - 1];
+      out.push((s.result < 0 ? 'Loss' : 'Profit') + ' for ' + name + ' to ' + dayWords(s.to) + ': ' + rupeeText(Math.abs(s.result || 0)) + ' (earning ' + rupeeText(s.earning || 0) + ', costs ' + rupeeText(s.cost || 0) + ')');
+    } else out.push('Profit or loss: open the P&L once and it comes here');
+  } catch (e) {
+    // no P&L line
+  }
+  try {
+    var books = cashBooks(true);
+    if (books.length) out.push('Cash in hand: ' + books.map(function (b) { return b.name + ' ' + rupeeText(cashInHand(b, date)); }).join(', '));
+  } catch (e) {
+    // no cash line
+  }
+  try {
+    var due = payDue(date, f);
+    if (due) out.push(due);
+  } catch (e) {
+    // no pay line
+  }
+  return out;
+}
+
+// ---- Pay still to give (the Salary app's Pay tab, src/lib/salary.js workerPay) ----
+
+// "2026-12-1": 1–15 Dec, "2026-12-2": 16 Dec to the month's end.
+function halfOf(ymd) {
+  return ymd.slice(0, 7) + (Number(ymd.slice(8, 10)) <= 15 ? '-1' : '-2');
+}
+
+function halfBefore(key) {
+  if (key.slice(8) === '2') return key.slice(0, 7) + '-1';
+  var y = Number(key.slice(0, 4));
+  var m = Number(key.slice(5, 7)) - 1;
+  if (m < 1) {
+    m = 12;
+    y -= 1;
+  }
+  return y + '-' + (m < 10 ? '0' : '') + m + '-2';
+}
+
+function halfDates(key) {
+  var month = key.slice(0, 7);
+  if (key.slice(8) === '1') return { from: month + '-01', to: month + '-15' };
+  var end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return { from: month + '-16', to: end };
+}
+
+// The design on a machine on a date: its latest change on or before it.
+function designOnDate(machine, date) {
+  var found = null;
+  ((machine && machine.designs) || []).forEach(function (d) {
+    if (d && d.from <= date && (!found || d.from >= found.from)) found = d;
+  });
+  return found ? found.designId : null;
+}
+
+function rateOnDate(machines, designs, machineId, date) {
+  var id = designOnDate(machines[machineId], date);
+  var d = id && designs[id];
+  return d && typeof d.rate === 'number' ? d.rate : null;
+}
+
+// One worker's gross pay for a half, in paise: meters × the design rate (meter workers), days
+// present × the day's wage (daily), half the salary less absent days (monthly), or, with the
+// month's second half, his beams at their charges (a passing worker). missing: meters with no
+// design rate, or a beam with no charge (the Pay tab leaves him out until it is set).
+function grossPay(w, amount, days, machines, designs, key, beams, rates) {
+  var r = halfDates(key);
+  var gross = 0;
+  var missing = false;
+  var present = 0;
+  var half = 0;
+  var absent = 0;
+  for (var date = r.from; date <= r.to; date = addDay(date, 1)) {
+    var day = days[date];
+    if (!day) continue;
+    if (w.kind === 'meter') {
+      var meters = day.meters || {};
+      for (var mid in meters) {
+        var m = meterValue((meters[mid] || {})[w.id]);
+        if (!m) continue;
+        var rate = rateOnDate(machines, designs, mid, date);
+        if (rate === null) missing = true;
+        else gross += Math.round(m * rate * 100);
+      }
+      var inc = (day.incentive || {})[w.id];
+      var im = inc ? meterValue(inc.meters) : 0;
+      if (im) {
+        var irate = rateOnDate(machines, designs, inc.machineId, date);
+        if (irate === null) missing = true;
+        else gross += Math.round(im * irate * 100);
+      }
+    } else {
+      var a = (day.attendance || {})[w.id];
+      if (a === 'P') present += 1;
+      else if (a === 'H') half += 1;
+      else if (a === 'A') absent += 1;
+    }
+  }
+  var pay = Math.round((Number(amount) || 0) * 100);
+  if (w.kind === 'beam') return key.slice(8) === '2' ? passingTotal(beams, rates, w.id, key.slice(0, 7)) : { gross: 0, missing: false };
+  if (w.kind === 'meter') return { gross: gross, missing: missing };
+  if (w.kind === 'daily') return { gross: Math.round(pay * (present + half / 2)), missing: false };
+  var base = Math.round(pay / 2);
+  return { gross: base - Math.min(base, Math.round((pay / 30) * (absent + half / 2))), missing: false };
+}
+
+// A passing worker's month: each Beam pessing he did at its charge for its ends (src/lib/beams.js).
+function passingTotal(beams, rates, workerId, month) {
+  var total = 0;
+  var missing = false;
+  (beams || []).forEach(function (b) {
+    if (b.how === 'pasrami' || b.passerId !== workerId || String(b.date || '').slice(0, 7) !== month) return;
+    var best = null;
+    (rates || []).forEach(function (x) {
+      if (!x || x.kind === 'pasrami' || Math.round(Number(x.ends)) !== Math.round(Number(b.ends)) || !x.from || x.from > b.date) return;
+      if (!best || x.from > best.from) best = x;
+    });
+    if (best) total += Math.round(Number(best.amount) * 100);
+    else missing = true;
+  });
+  return { gross: total, missing: missing };
+}
+
+function dayRan(day) {
+  for (var mid in (day && day.meters) || {}) if (loomMeters(day, mid) > 0) return true;
+  return false;
+}
+
+// Days of the half when the looms ran and someone else was marked but this staff member wasn't
+// (every day the looms ran, when he has no mark at all in the half): src/lib/payday.js unmarkedDays.
+function unmarkedCount(days, workerId, r, today) {
+  var to = r.to < today ? r.to : today;
+  var dates = [];
+  for (var d = r.from; d <= to; d = addDay(d, 1)) dates.push(d);
+  var att = function (x) { return (days[x] || {}).attendance || {}; };
+  var hasAny = dates.some(function (x) { return att(x)[workerId]; });
+  return dates.filter(function (x) {
+    var a = att(x);
+    if (!dayRan(days[x]) || a[workerId]) return false;
+    if (!hasAny) return true;
+    for (var k in a) if (k !== workerId && a[k]) return true;
+    return false;
+  }).length;
+}
+
+// The pay still to give for the last finished half, as the Pay tab's pay-day card has it: each
+// unpaid worker's gross less the upad cut it starts with (his usual cut, never more than his upad
+// left or his pay); a worker with something to check first (meters with no rate, a beam with no
+// charge, days with no attendance, nothing to pay) is named instead.
+function payDue(date, f) {
+  var key = halfBefore(halfOf(date));
+  var r = halfDates(key);
+  var label = rangeWords(r.from, r.to);
+  var machines = {};
+  f.machines.forEach(function (m) {
+    machines[m.id] = m;
+  });
+  var designs = {};
+  listDocs('salary/jacquard/designs').forEach(function (d) {
+    designs[d.id] = d;
+  });
+  var info = {};
+  listDocs('salary/jacquard/workerPay').forEach(function (x) {
+    info[x.id] = x;
+  });
+  var pays = listDocs('salary/jacquard/pays');
+  var advances = listDocs('salary/jacquard/advances');
+  var beams = key.slice(8) === '2' ? listDocs('salary/jacquard/beams') : [];
+  var rates = (info._beamRates && info._beamRates.rates) || [];
+  var total = 0;
+  var ready = 0;
+  var check = [];
+  f.workers.slice().sort(byName).forEach(function (w) {
+    var paid = pays.some(function (p) { return p.period === key && p.workerId === w.id; });
+    if (paid) return;
+    var wi = info[w.id] || {};
+    var calc = grossPay(w, wi.amount || 0, f.days, machines, designs, key, beams, rates);
+    if (calc.gross <= 0) return;
+    var given = 0;
+    var cut = 0;
+    advances.forEach(function (a) {
+      if (a.workerId === w.id && !a.deleted) given += Math.round((Number(a.amount) || 0) * 100);
+    });
+    pays.forEach(function (p) {
+      if (p.workerId === w.id) cut += Number(p.advanceCut) || 0;
+    });
+    var max = Math.max(0, Math.min(calc.gross, given - cut));
+    var usual = Math.round((Number(wi.upadCut) || 0) * 100);
+    var net = Math.max(0, calc.gross - (usual > 0 ? Math.min(max, usual) : max));
+    var staff = w.kind === 'monthly' || w.kind === 'daily';
+    if (calc.missing || (staff && unmarkedCount(f.days, w.id, r, date) > 0) || net <= 0) check.push(String(w.name || ''));
+    else {
+      total += net;
+      ready += 1;
+    }
+  });
+  if (!ready && !check.length) return 'Pay for ' + label + ': all given';
+  var late = r.to > addDay(date, -SHEET_LAG) ? ' (meters of its last days still to come)' : '';
+  var line = 'Pay for ' + label + ': ';
+  if (ready) line += rupeeText(total) + ' to give, ' + ready + (ready === 1 ? ' worker' : ' workers');
+  if (check.length) line += (ready ? '; ' : '') + 'check ' + check.length + ' in Pay first: ' + check.join(', ');
+  return line + late;
 }
 
 // ---- Breakdowns, saree faults and shift checks (the job card's Android app) ----

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { periodOf, monthsSince, sortRows, challanRows, billRows, partyRows, partyPrices, sumRows, pnlMonths } from '../src/lib/deskSales.js';
+import { periodOf, monthsSince, sortRows, challanRows, billRows, partyRows, partyPrices, sumRows, pnlMonths, partyLedger } from '../src/lib/deskSales.js';
 
 // Made-up parties, prices and challans (never real business figures).
 const prices = { gst: 5, parties: { 'amit-tex': { name: 'Amit tex', designs: { d1: [{ from: '2026-11-01', price: 200 }] } } } };
@@ -108,4 +108,51 @@ test('the sales pages make their Excel files', async () => {
   assert.equal(b[0].rows[3][7], 3150);
   const p = partySheets(partyRows({ challans, invoices, prices, today: '2026-12-13', period: null }), 'Parties', true);
   for (const s of [c, b, p]) assert.ok(buildXlsx(s).length > 100);
+});
+
+test('what each party owes: bills against its bank money, oldest bill first', () => {
+  // Two Amit tex bills (the Vyapar total, then one worked out from its challan), one Ravi bill.
+  const ch = [
+    ...challans,
+    { id: 'c5', no: '14', date: '2026-12-08', party: 'Amit tex', sarees: 3, lines: [{ design: 'd1', name: 'Kota', sarees: 3 }], invoice: { id: 'i2', no: '170', date: '2026-12-09' } },
+    { id: 'c6', no: '15', date: '2026-12-08', party: 'Ravi', sarees: 1, lines: [{ design: 'd9', name: 'New', sarees: 1 }], invoice: { id: 'i3', no: '171', date: '2026-12-10' } },
+  ];
+  const inv = [...invoices, { id: 'i2', no: '170', date: '2026-12-09', party: 'Amit Tex' }, { id: 'i3', no: '171', date: '2026-12-10', party: 'Ravi' }, { id: 'i0', no: '90', date: '2026-07-20', party: 'Amit tex', vyapar: 9999 }];
+  const g = {
+    names: {},
+    parties: { 'AMIT TEXTILES': { cat: 'Sale receipt', bill: 'Amit tex' }, 'Old buyer': { cat: 'Sale receipt' } },
+  };
+  const rows = [
+    { date: '2026-12-01', cr: 50000, party: 'Amit tex' }, // before its first bill here: an older bill
+    { date: '2026-12-05', cr: 220000, party: 'Amit tex' },
+    { date: '2026-12-12', cr: 100000, party: 'AMIT TEXTILES' }, // linked bank name
+    { date: '2026-12-12', cr: 40000, party: 'Amit tex', cat: 'Loan taken' }, // not a payment
+    { date: '2026-12-13', cr: 70000, party: 'Amit tex', cat: 'Own accounts' }, // a move
+    { date: '2026-12-13', dr: 5000, party: 'Amit tex' }, // money out
+    { date: '2026-12-14', cr: 30000, party: 'Old buyer' },
+    { date: '2026-12-15', cr: 12000, party: 'Old buyer' },
+    { date: '2026-12-15', cr: 900, party: 'Bank', cat: 'Interest received' },
+  ];
+  const l = partyLedger({ invoices: inv, challans: ch, prices, passbook: { g, rows }, from: '2026-08-01' });
+  const amit = l.byKey['amit-tex'];
+  assert.equal(amit.billed, 315000 + 63000); // ₹3,150 typed; 3 × ₹200 + 5% GST
+  assert.equal(amit.received, 320000);
+  assert.equal(amit.owes, 58000);
+  assert.equal(amit.since, '2026-12-09'); // the first bill is paid, the second not in full
+  assert.equal(amit.lastPaid, '2026-12-12');
+  assert.deepEqual(amit.payments.map((p) => [p.date, p.name]), [['2026-12-12', 'AMIT TEXTILES'], ['2026-12-05', 'Amit tex']]);
+  assert.equal(amit.bills.length, 2); // the July bill is before the bank rows start
+  const ravi = l.byKey.ravi;
+  assert.equal(ravi.billed, 0); // its one challan has no price, and no Vyapar total typed
+  assert.equal(ravi.partial, 1);
+  assert.equal(ravi.since, '');
+  assert.deepEqual(l.unlinked, [{ name: 'Old buyer', amount: 42000, count: 2, last: '2026-12-15' }]);
+  // Paid more than billed
+  const over = partyLedger({ invoices, challans, prices, passbook: { g: {}, rows: [{ date: '2026-12-03', cr: 400000, party: 'Amit tex' }] } });
+  assert.equal(over.byKey['amit-tex'].owes, -85000);
+  assert.equal(over.byKey['amit-tex'].since, '');
+  // No bank rows: everything billed is owed, from the oldest bill
+  const none = partyLedger({ invoices, challans, prices, passbook: { g: {}, rows: [] } });
+  assert.equal(none.byKey['amit-tex'].owes, 315000);
+  assert.equal(none.byKey['amit-tex'].since, '2026-12-02');
 });

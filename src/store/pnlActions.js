@@ -24,6 +24,13 @@ export function makePnlStore(backend) {
     signOut: backend.signOut,
     watchPnl: (cb) => backend.watchCol(S('pnl'), cb),
 
+    // This month's profit or loss as the P&L last worked it out (paise), for the Saturday summary
+    // the Google script sends: the script can't work the P&L out itself. No history line: it is
+    // saved by the app, not changed by anyone.
+    saveSnapshot({ month, from, to, meters, earning, cost, result }, by) {
+      return commit([{ path: P('snapshot'), mode: 'set', data: { month, from, to, meters, earning, cost, result, by: by || '', at: NOW } }]);
+    },
+
     // The price per meter of a design from a date (a change on the same date is replaced).
     setPrice({ designId, designName, history, from, amount }, by) {
       return commit([

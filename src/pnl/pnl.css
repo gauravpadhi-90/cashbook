@@ -206,3 +206,13 @@ table.btable tfoot td:first-child { text-align: left; }
   html.desk .monthpage .mcosts h2, html.desk .monthpage .mcosts .ptotal { grid-column: 1 / -1; }
   html.desk .monthpage .mdays { max-height: max(300px, calc(100vh - 470px)); }
 }
+
+/* Machines: the break-even against what was woven, and a six-column table that fits a phone. */
+.breakeven { border-left: 5px solid var(--bad); }
+.breakeven.ok { border-left-color: var(--good); }
+.be-big { font-size: 15px; line-height: 1.4; }
+.be-big b { white-space: nowrap; }
+table.mtable { font-size: 12px; }
+table.mtable td, table.mtable th { padding-left: 3px; padding-right: 3px; }
+table.mtable td:first-child { white-space: normal; max-width: 90px; }
+.ledger-card { overflow-x: auto; }

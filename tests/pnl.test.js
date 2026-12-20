@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   amountOn, withChange, dayMeters, firstDataDate, categoryCounts, powerUnits, pnlFor, pnlDay, machinesFor,
-  headingOrder, expenseList, FROM_START, POWER_RATE,
+  headingOrder, expenseList, FROM_START, POWER_RATE, profitRanking,
 } from '../src/lib/pnl.js';
 import { readingUse, dayChanges } from '../src/lib/salary.js';
 import { createLocalBackend } from '../src/store/backend-local.js';
@@ -306,4 +306,31 @@ test('the P&L runs to the last day with every loom typed; the costs after it wai
   assert.equal(pnlDay(input, '2026-12-04').date, '2026-12-04');
   // A month long past is not cut.
   assert.equal(pnlFor({ ...input, today: '2027-03-01' }, '2026-12-01', '2026-12-31').to, '2026-12-31');
+});
+
+test('which loom and which design makes money, and the meters a day to break even', () => {
+  // 1–2 Dec (the last complete day): M1 wove 44 m of Butta, M2 10 m of Pallu.
+  const r = profitRanking(input, '2026-12-01', '2026-12-31');
+  assert.equal(r.to, '2026-12-02');
+  assert.deepEqual(r.rows.map((x) => [x.name, x.meters, x.earning, x.wages]), [['M2', 10, 61000, 36000], ['M1', 44, 176000, 83600]]);
+  const all = pnlFor(input, '2026-12-01', '2026-12-31');
+  assert.equal(r.totals.wages, 119600); // the P&L's meter wages, incentive included
+  assert.equal(r.totals.other, all.totals.cost - 119600);
+  assert.equal(r.totals.profit, all.totals.result);
+  assert.equal(r.rows.reduce((s, x) => s + x.profit, 0), all.totals.result);
+  assert.equal(r.rows[0].other, Math.round((10 * r.totals.other) / 54));
+  assert.ok(r.rows[0].perMeter > r.rows[1].perMeter);
+  assert.equal(r.breakEven.days, 2);
+  assert.equal(r.breakEven.perDay, 27);
+  assert.equal(r.breakEven.need, null); // each meter loses money even before the fixed costs
+  const d = profitRanking(input, '2026-12-01', '2026-12-31', 'design');
+  assert.deepEqual(d.rows.map((x) => x.name), ['Pallu', 'Butta']);
+  // Better prices: each meter leaves money after wages and electricity, so there is a break-even.
+  const rich = profitRanking({ ...input, prices: { d1: [{ from: FROM_START, amount: 400 }], d2: [{ from: FROM_START, amount: 600 }] } }, '2026-12-01', '2026-12-31');
+  const fixed = all.totals.cost - 119600 - all.totals.groups.Electricity;
+  const margin = (2360000 - 119600 - all.totals.groups.Electricity) / 54;
+  assert.equal(rich.breakEven.margin, Math.round(margin));
+  assert.equal(rich.breakEven.fixedPerDay, Math.round(fixed / 2));
+  assert.equal(rich.breakEven.need, Math.round(fixed / 2 / margin));
+  assert.equal(profitRanking(input, '2026-12-20', '2026-12-31').rows.length, 0); // nothing due yet
 });

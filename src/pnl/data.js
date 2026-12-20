@@ -90,8 +90,8 @@ function usePassbook(on, from, to) {
       .map((a) => a.last.date)
       .sort()
       .pop() || null;
-    return { g: g.data || {}, rowsByAcct, rows: Object.values(rowsByAcct).flat(), upTo };
-  }, [g, months]);
+    return { g: g.data || {}, rowsByAcct, rows: Object.values(rowsByAcct).flat(), upTo, from: from + '-01' };
+  }, [g, months, from]);
 }
 
 function useBook(on) {

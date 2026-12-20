@@ -11,6 +11,7 @@ import { MachinesPanel } from './Machines.jsx';
 import { inDesk } from '../app/desk.js';
 import { useBills, useGstRate, storedKind, KIND_KEY, storedGst, GST_KEY } from './data.js';
 import { billsFor } from '../lib/invoices.js';
+import { useSnapshot } from './snapshot.js';
 
 
 // Profit bars blue, loss bars red: a diverging pair that colour-blind readers can still tell
@@ -149,6 +150,7 @@ export function MonthView({ ctx }) {
   };
   const hasLoans = ctx.pd.loans.length > 0;
   const r0 = pnlFor(input, month + '-01', lastDayOfMonth(month));
+  useSnapshot(month === thisMonth && !!(ctx.canChange && ctx.canChange('pnl')), month, r0, ctx.name);
   // Woven with the GST tick: the earning with GST at the party prices' GST %.
   const wovenGst = !byBills && withGst;
   const gstRate = useGstRate(wovenGst);

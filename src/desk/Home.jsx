@@ -15,6 +15,7 @@ import { loanFigures, dueSoon, isClosed } from '../lib/loans.js';
 import { invoiceSums } from '../lib/invoices.js';
 import { loomBoard, monthMeters, monthPace, staleDays } from '../lib/deskHome.js';
 import { rs, short, plWord } from '../pnl/fmt.js';
+import { useSnapshot } from '../pnl/snapshot.js';
 import { MachineBoard } from '../salary/MachineBoard.jsx';
 import { SheetEntries } from '../salary/SheetEntries.jsx';
 
@@ -186,6 +187,7 @@ export function HomeView({ ctx }) {
     [data, today],
   );
   const money = useMoney(seesPnl ? pnl : null, today);
+  useSnapshot(!!(money && !money.error && access.canChange && access.canChange('pnl')), money && money.month, money && money.r, ctx.name);
 
   const cash = ['jacquard', 'viscose']
     .filter((u) => access.can('cash_' + u))

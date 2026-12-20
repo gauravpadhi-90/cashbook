@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cleanNo, cleanParty, sameParty, byNewest, byBook, sameNo, nextChallanNo, partyNames, monthChallans, checkChallan,
-  photoFolders, photoName, linesText, tableLines, designChoices,
+  photoFolders, photoName, linesText, tableLines, designChoices, closeParty,
 } from '../src/lib/challans.js';
 import { describeSalaryLog } from '../src/store/salaryActions.js';
 import { AREAS, SUPERVISOR, EVERYTHING } from '../src/lib/access.js';
@@ -150,4 +150,17 @@ test('challan store: add, photo, change, delete, with the history', async () => 
     'Office changed challan 245 (Moonlight Dyeing, 110 sarees: Butta 110, 2026-12-09)',
     'Office deleted challan 245 (Moonlight Dyeing, 110 sarees, 2026-12-09)',
   ]);
+});
+
+test('a party name close to one already used is caught before it becomes a new party', () => {
+  const names = ['Ramesh Traders', 'Shree Ganesh Process', 'M/s Laxmi Dyeing', 'Amit tex'];
+  assert.equal(closeParty('Ramesh Tradres', names), 'Ramesh Traders'); // a typo
+  assert.equal(closeParty('Traders Ramesh', names), 'Ramesh Traders'); // the words swapped
+  assert.equal(closeParty('Shri Ganesh Process', names), 'Shree Ganesh Process');
+  assert.equal(closeParty('Laxmi Dyeing Pvt Ltd', names), 'M/s Laxmi Dyeing'); // M/s, Pvt, Ltd don't count
+  assert.equal(closeParty('ramesh traders', names), ''); // the same party: nothing to ask
+  assert.equal(closeParty('Mahadev Prints', names), ''); // really new
+  assert.equal(closeParty('Amit', names), ''); // short names need to be nearly the same
+  assert.equal(closeParty('Amot tex', names), 'Amit tex');
+  assert.equal(closeParty('', names), '');
 });

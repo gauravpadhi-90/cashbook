@@ -3,10 +3,13 @@
 // and a click on a row opens its details in the side panel.
 // Money (amounts, bills, prices) shows only to a login ticked for Invoices; the P&L only to P&L.
 import { useMemo, useState } from 'preact/hooks';
-import { dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
+import { dayShort, shortDate, monthKey, monthLabel, daysBetween } from '../lib/dates.js';
 import { fmtInt } from '../lib/beams.js';
 import { rs, short } from '../pnl/fmt.js';
-import { periodOf, monthsSince, challanRows, billRows, partyRows, partyPrices, pnlMonths, sumRows, invoiceSums, challansOf } from '../lib/deskSales.js';
+import { periodOf, monthsSince, challanRows, billRows, partyRows, partyPrices, pnlMonths, sumRows, invoiceSums, challansOf, partyLedger } from '../lib/deskSales.js';
+import { backend } from '../store/index.js';
+import { makeBankStore } from '../store/bankActions.js';
+import { run } from '../app/ui.jsx';
 import { priceOn, partyKey } from '../lib/invoices.js';
 import { challanSheets, billSheets, partySheets, pnlYearSheets } from '../lib/deskSheets.js';
 import { DataTable, PageBar, PeriodPick, Pick, Seg, Find, Chips, excel } from './Table.jsx';
@@ -259,6 +262,23 @@ function BillPanel({ id, ctx }) {
 }
 
 // ---------------------------------------------------------------- Parties -----------------------
+const bankStore = makeBankStore(backend);
+
+// What each party owes: the bills against the money from it in the jacquard bank (read with the P&L,
+// so only a login that sees the P&L gets it; null otherwise).
+function useLedger(ctx, prices) {
+  const pb = ctx.pnl && ctx.pnl.pd && ctx.pnl.pd.passbook;
+  const { data } = ctx;
+  return useMemo(() => (pb && data.ready ? partyLedger({ invoices: data.invoices, challans: data.challans, prices, passbook: pb, from: pb.from }) : null), [pb, data, prices]);
+}
+
+const owedTag = (r, today) => {
+  if (!r || !r.billed) return '—';
+  if (r.owes <= 0) return <span class="tag ok">{r.owes < 0 ? rs(-r.owes) + ' extra' : 'Paid'}</span>;
+  const d = r.since ? daysBetween(r.since, today) : 0;
+  return <span class={'tag ' + (d > 45 ? 'bad' : d > 20 ? 'warn' : '')}>{rs(r.owes)}</span>;
+};
+
 export function PartiesPage({ ctx }) {
   const { data, today, openPanel } = ctx;
   const prices = (ctx.prices && ctx.prices.data) || null;
@@ -266,6 +286,8 @@ export function PartiesPage({ ctx }) {
   const [pick, setPick] = useState(monthKey(today));
   const [q, setQ] = useState('');
   const rows = useMemo(() => partyRows({ challans: data.challans, invoices: data.invoices, prices, today, period: periodOf(pick), q }), [data, prices, today, pick, q]);
+  const ledger = useLedger(ctx, prices);
+  const led = (r) => (ledger && ledger.byKey[r.key]) || null;
   if (!data.ready) return <Wait data={data} />;
   const t = sumRows(rows, ['challans', 'sarees', 'amount', 'billedAmount', 'notBilledAmount', 'waiting', 'bills']);
   const title = 'Parties · ' + periodWord(pick);
@@ -280,7 +302,11 @@ export function PartiesPage({ ctx }) {
     { key: 'notBilledAmount', label: 'Not billed', r: true, sort: (r) => r.notBilledAmount, cell: (r) => (r.notBilled ? rs(r.notBilledAmount) : '—') },
     { key: 'waiting', label: 'Waiting now', r: true, sort: (r) => r.waiting, cell: (r) => (r.waiting ? <span class={'tag ' + (r.oldest > 15 ? 'bad' : 'warn')}>{r.waiting} · oldest {days(r.oldest)}</span> : <span class="tag ok">None</span>) },
     { key: 'lastBill', label: 'Last bill', sort: (r) => r.lastBill, cell: (r) => (r.lastBill ? shortDate(r.lastBill) : '—') },
-  ];
+    ledger && { key: 'received', label: 'Received (bank)', r: true, sort: (r) => (led(r) ? led(r).received : 0), cell: (r) => (led(r) && led(r).received ? rs(led(r).received) : '—') },
+    ledger && { key: 'owes', label: 'Owes now', r: true, sort: (r) => (led(r) ? led(r).owes : 0), cell: (r) => owedTag(led(r), today) },
+    ledger && { key: 'since', label: 'Oldest unpaid bill', sort: (r) => (led(r) && led(r).owes > 0 ? led(r).since : ''), cell: (r) => (led(r) && led(r).owes > 0 && led(r).since ? shortDate(led(r).since) + ' · ' + days(daysBetween(led(r).since, today)) : '—') },
+  ].filter(Boolean);
+  const owesAll = ledger ? Object.values(ledger.byKey).reduce((s, r) => s + Math.max(0, r.owes), 0) : 0;
   return (
     <>
       <PageBar onExcel={() => excel(partySheets(rows, title, true), title)}>
@@ -295,11 +321,18 @@ export function PartiesPage({ ctx }) {
           { label: 'Worth at party prices', value: rs(t.amount) },
           { label: 'Not billed in ' + periodWord(pick), value: rs(t.notBilledAmount), tone: t.notBilledAmount ? 'warn' : 'good' },
           { label: 'Challans waiting now (any month)', value: fmtInt(t.waiting), tone: t.waiting ? 'warn' : 'good' },
-        ]}
+          ledger && { label: 'Parties owe you now', value: rs(owesAll), tone: owesAll ? 'warn' : 'good' },
+        ].filter(Boolean)}
       />
+      {ledger && (
+        <p class="small muted noprint" style="margin:-4px 0 10px">
+          Owes now = bills from {ledger.from ? shortDate(ledger.from) : 'the start'} (the Vyapar total when typed, else the challans at party prices with GST) minus that party's money in the jacquard bank (Cashbook › Bank) after its first bill. Bills are paid oldest first. Cash payments aren't counted.
+        </p>
+      )}
+      {ledger && ledger.unlinked.length > 0 && <Unlinked ctx={ctx} ledger={ledger} rows={rows} />}
       <div class="sgrid">
         <div class="card wide">
-          <DataTable cols={cols} rows={rows} onRow={(r) => openPanel(salesPanel('party', r.key, r.party))} foot={{ party: 'Total', challans: fmtInt(t.challans), sarees: fmtInt(t.sarees), amount: rs(t.amount), billedAmount: rs(t.billedAmount), notBilledAmount: rs(t.notBilledAmount), waiting: fmtInt(t.waiting) }} />
+          <DataTable cols={cols} rows={rows} onRow={(r) => openPanel(salesPanel('party', r.key, r.party))} foot={{ party: 'Total', challans: fmtInt(t.challans), sarees: fmtInt(t.sarees), amount: rs(t.amount), billedAmount: rs(t.billedAmount), notBilledAmount: rs(t.notBilledAmount), waiting: fmtInt(t.waiting), ...(ledger ? { received: rs(rows.reduce((a, r) => a + (led(r) ? led(r).received : 0), 0)), owes: rs(rows.reduce((a, r) => a + (led(r) ? led(r).owes : 0), 0)) } : {}) }} />
         </div>
         <div class="card">
           <h2>Biggest parties</h2>
@@ -317,6 +350,34 @@ export function PartiesPage({ ctx }) {
   );
 }
 
+// Money in from a bank name that is on no bill: link it to a party once, and its money counts there.
+function Unlinked({ ctx, ledger, rows }) {
+  const { access } = ctx;
+  const mayLink = !!(access && (access.master || access.can('bank_jacquard', 'edit')));
+  const parties = [...new Set([...Object.values(ledger.byKey).map((r) => r.party), ...rows.map((r) => r.party)])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  const [msg, setMsg] = useState('');
+  const link = (name, party) => run(bankStore.setParty('jacquard', name, { bill: party }, ctx.name || ''), setMsg, name + ' now counts for ' + party + '.');
+  return (
+    <div class="card" style="margin-bottom:12px">
+      <h2>Money in from names on no bill</h2>
+      {msg && <p class="small in" style="margin-top:-4px">{msg}</p>}
+      <p class="small muted" style="margin-top:-4px">The bank names these, but no bill has that party name. If one is a party's payment under another name, link it once.</p>
+      {ledger.unlinked.slice(0, 12).map((u) => (
+        <div class="prow" key={u.name}>
+          <span class="grow"><b>{u.name}</b> <small class="muted">{u.count} · last {shortDate(u.last)}</small></span>
+          <b style="margin-right:10px">{rs(u.amount)}</b>
+          {mayLink && (
+            <select aria-label={'Link ' + u.name} value="" onChange={(e) => e.target.value && link(u.name, e.target.value)}>
+              <option value="">Link to a party…</option>
+              {parties.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function PartyPanel({ party, ctx }) {
   const { data, today, go, can } = ctx;
   const prices = (ctx.prices && ctx.prices.data) || null;
@@ -324,6 +385,8 @@ function PartyPanel({ party, ctx }) {
   const k = partyKey(party);
   const waiting = challanRows({ challans: data.challans, prices, today, period: null, party, state: 'not' });
   const bills = (data.invoices || []).filter((i) => partyKey(i.party) === k).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
+  const ledger = useLedger(ctx, prices);
+  const led = ledger ? ledger.byKey[k] : null;
   return (
     <>
       <h3>Prices today</h3>
@@ -334,6 +397,23 @@ function PartyPanel({ party, ctx }) {
           <b>₹{p.price}</b>
         </div>
       ))}
+      {led && led.billed > 0 && (
+        <>
+          <h3>Owes now</h3>
+          <div class="prow">
+            <span class="grow">Bills {rs(led.billed)} · received {rs(led.received)}</span>
+            <b class={led.owes > 0 ? 'out' : 'in'}>{led.owes > 0 ? rs(led.owes) : led.owes < 0 ? rs(-led.owes) + ' extra' : 'Paid'}</b>
+          </div>
+          {led.owes > 0 && led.since && <p class="small muted" style="margin:2px 0 6px">Oldest bill not paid in full: {shortDate(led.since)} ({days(daysBetween(led.since, today))}).</p>}
+          {led.partial > 0 && <p class="small muted" style="margin:2px 0 6px">{led.partial} bill{led.partial > 1 ? 's have' : ' has'} no Vyapar total and a challan without a price: the bills count for less than they are.</p>}
+          {led.payments.slice(0, 5).map((p, i) => (
+            <div class="prow" key={i}>
+              <span class="grow">{shortDate(p.date)} <small class="muted">{p.name}</small></span>
+              <b class="in">{rs(p.amount)}</b>
+            </div>
+          ))}
+        </>
+      )}
       <h3>Waiting for a bill ({waiting.length})</h3>
       {!waiting.length && <p class="muted">Everything is billed. 🎉</p>}
       {waiting.map((r) => (

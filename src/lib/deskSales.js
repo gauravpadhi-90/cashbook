@@ -4,6 +4,8 @@ import { daysBetween, monthKey, lastDayOfMonth, shiftMonth } from './dates.js';
 import { cleanParty, byBook } from './challans.js';
 import { partyKey, challanPaise, invoiceSums, vyaparCheck, challansOf, priceOn, priceParties, gstRate } from './invoices.js';
 import { pnlFor, perMeter } from './pnl.js';
+import { rowView, catType } from './statement.js';
+import { toPaise } from './ledger.js';
 
 const inPeriod = (date, p) => !p || (date >= p.from && date <= p.to);
 const words = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -191,3 +193,65 @@ export function pnlMonths(input, { challans, invoices, prices } = {}) {
 }
 
 export { priceParties, invoiceSums, vyaparCheck, challansOf };
+
+// What each party owes: its bills (the Vyapar total when typed, else its challans at the party prices
+// with GST) against the money from it in the jacquard bank: a credit whose passbook party has the
+// same name, or a bank name linked to it (bank parties { name: { bill: party } }). The bank rows
+// start at `from` (the P&L's first month), so bills before it are left out, and a party's money
+// counts from its first bill here (money before that paid older, paper bills). Bills are paid
+// oldest first: `since` is the date of the oldest bill not paid in full. Money in from a bank name
+// on no bill is listed, to link. Paise.
+// → { byKey: { key: { party, billed, received, owes, since, lastPaid, bills, payments, partial } },
+//     unlinked: [{ name, amount, count, last }], from }
+const NOT_PAYMENT = ['Loan taken', 'Interest received'];
+export function partyLedger({ invoices, challans, prices, passbook, from = '' }) {
+  const g = (passbook && passbook.g) || {};
+  const byKey = {};
+  const get = (k, name) => (byKey[k] = byKey[k] || { key: k, party: cleanParty(name), start: '', billed: 0, received: 0, owes: 0, since: '', lastPaid: '', bills: [], payments: [], partial: 0 });
+  for (const i of invoices || []) {
+    if (!i || !i.date || (from && i.date < from)) continue;
+    const s = invoiceSums(challansOf(i.id, challans), prices || {});
+    const typed = i.vyapar == null || i.vyapar === '' || !Number.isFinite(Number(i.vyapar)) ? null : toPaise(i.vyapar);
+    const amount = typed != null ? typed : s.total;
+    const r = get(partyKey(i.party), i.party);
+    r.billed += amount;
+    if (typed == null && s.missing.length) r.partial += 1;
+    if (!r.start || i.date < r.start) r.start = i.date;
+    r.bills.push({ id: i.id, no: i.no || '', date: i.date, amount });
+  }
+  const unlinked = new Map();
+  for (const row of (passbook && passbook.rows) || []) {
+    if (!(row.cr > 0) || !row.date || (from && row.date < from)) continue;
+    const v = rowView(row, g);
+    if (!v.party || catType(v.cat, g.cats) === 'move' || NOT_PAYMENT.includes(v.cat)) continue;
+    const link = g.parties && g.parties[v.party] && g.parties[v.party].bill;
+    const r = byKey[partyKey(link || v.party)];
+    if (r) {
+      if (row.date < r.start) continue;
+      r.received += row.cr;
+      r.payments.push({ date: row.date, amount: row.cr, name: v.party });
+      if (row.date > r.lastPaid) r.lastPaid = row.date;
+    } else if (!v.cat || v.cat === 'Sale receipt') {
+      const u = unlinked.get(v.party) || { name: v.party, amount: 0, count: 0, last: '' };
+      u.amount += row.cr;
+      u.count += 1;
+      if (row.date > u.last) u.last = row.date;
+      unlinked.set(v.party, u);
+    }
+  }
+  for (const r of Object.values(byKey)) {
+    r.owes = r.billed - r.received;
+    r.bills.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    r.payments.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    let paid = r.received;
+    for (const b of r.bills) {
+      if (paid >= b.amount) {
+        paid -= b.amount;
+        continue;
+      }
+      r.since = b.date;
+      break;
+    }
+  }
+  return { byKey, unlinked: [...unlinked.values()].sort((a, b) => b.amount - a.amount), from };
+}
