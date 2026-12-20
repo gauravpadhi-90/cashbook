@@ -7,6 +7,7 @@ import { errorText } from '../app/ui.jsx';
 import { addDays, prettyDay, shortDate } from '../lib/dates.js';
 import { todayJobs, looms, checkPatch, sheetDueUpTo } from '../lib/today.js';
 import { DEL } from '../store/now.js';
+import { SheetEntries } from './SheetEntries.jsx';
 
 const TITLE = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
 
@@ -51,6 +52,7 @@ export function TodayView({ ctx }) {
 
   return (
     <div class="page today">
+      <SheetEntries today={today} />
       <div class="chips">
         <button class={date === addDays(today, -1) ? 'on' : ''} onClick={() => setDate(addDays(today, -1))}>{t('yesterday')}</button>
         <button class={date === today ? 'on' : ''} onClick={() => setDate(today)}>{t('today')}</button>

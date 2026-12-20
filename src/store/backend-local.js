@@ -195,6 +195,15 @@ export function createLocalBackend() {
     async pushToken() {
       return 'trial-phone-' + Math.random().toString(36).slice(2, 10);
     },
+    async recent(path, sinceMs, max = 1000) {
+      const pre = path.join('/') + '/';
+      return Object.keys(docs)
+        .filter((k) => k.startsWith(pre) && !k.slice(pre.length).includes('/'))
+        .map((k) => ({ id: k.slice(pre.length), ...copy(docs[k]) }))
+        .filter((d) => (Number(d.at) || 0) >= sinceMs)
+        .sort((a, b) => (b.at || 0) - (a.at || 0))
+        .slice(0, max);
+    },
     async read(path) {
       const d = docs[path.join('/')];
       return d ? copy(d) : null;

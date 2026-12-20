@@ -119,6 +119,8 @@ export function makeSalaryStore(backend) {
     watchCol: (path, cb) => backend.watchCol(S(...path), cb),
     watchDoc: (path, cb) => backend.watchDoc(S(...path), cb),
     readDoc: (path) => backend.read(S(...path)),
+    // The change history since a time (newest first), read once: for the sheet entries card.
+    recentLog: (sinceMs) => backend.recent(S('log'), sinceMs, 1500),
 
     // The unit's salary settings document (holds the supervisors' emails).
     ensureConfig() {

@@ -16,6 +16,9 @@ import {
   query,
   orderBy,
   limit,
+  where,
+  getDocs,
+  Timestamp,
   writeBatch,
   serverTimestamp,
   deleteField,
@@ -128,6 +131,12 @@ export function createFirebaseBackend(config) {
         }, fail),
       ];
       return () => un.forEach((f) => f());
+    },
+    // A list's records saved since a time (by their 'at'), newest first: read once.
+    async recent(path, sinceMs, max = 1000) {
+      const q = query(collection(db, ...path), where('at', '>=', Timestamp.fromMillis(sinceMs)), orderBy('at', 'desc'), limit(max));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, ...plain(d.data(est)) }));
     },
     watchLog(unit, cb) {
       const q = query(collection(db, 'books', unit, 'log'), orderBy('at', 'desc'), limit(200));

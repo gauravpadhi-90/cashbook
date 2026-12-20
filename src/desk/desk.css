@@ -88,10 +88,11 @@ html, body { height: 100%; }
 .cr {
   display: grid; gap: 14px; min-height: calc(100vh - 60px - 32px);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 360px;
-  grid-template-rows: auto auto minmax(300px, 1fr);
-  grid-template-areas: 'k k k' 'b b b' 'm w a';
+  grid-template-rows: auto auto auto minmax(300px, 1fr);
+  grid-template-areas: 'k k k' 's s s' 'b b b' 'm w a';
 }
 .cr.nosheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: 'k' 'b' 'a'; }
+.cr-sheet { grid-area: s; }
 .cr-board { grid-area: b; }
 .cr-board .jcsec { margin: 0; }
 .cr.nosheet .cr-alerts { max-width: 760px; }
@@ -317,7 +318,7 @@ table.dtable td.empty { text-align: center; color: var(--muted); padding: 30px; 
 /* A smaller screen: the control room stacks; a narrow window (a tablet held upright) gets the menu
    from the ☰ button. */
 @media (max-width: 1500px) {
-  .cr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'k k' 'b b' 'a a' 'm w'; }
+  .cr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'k k' 's s' 'b b' 'a a' 'm w'; }
   .cr-month, .cr-week { min-height: 300px; }
   .cr-alerts { max-height: none; }
 }
