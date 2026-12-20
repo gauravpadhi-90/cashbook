@@ -18,6 +18,8 @@ import { useAccess } from '../app/useAccess.js';
 import { TodayView } from './Today.jsx';
 import { LANGS, words, storedLang, storeLang } from '../lib/i18n.js';
 import { hashTab, useHashTab, DeskTab } from '../app/desk.js';
+import { HUB, PageRows } from './PageRows.jsx';
+import { AppSwitch } from '../app/AppSwitch.jsx';
 
 function useCol(name, on) {
   const [st, setSt] = useState({ ready: !on, items: [] });
@@ -60,8 +62,17 @@ const TAB = {
   designs: { id: 'designs', icon: '🎨', word: 'tabDesigns' },
   pay: { id: 'pay', icon: '💰', word: 'tabPay' },
   upad: { id: 'upad', icon: '💸', word: 'tabUpad' },
+  prod: { id: 'prod', icon: '🏭', word: 'production' },
   more: { id: 'more', icon: '⚙️', word: 'tabMore' },
 };
+
+function ProductionHub({ ctx, ids, badges }) {
+  return (
+    <div class="page">
+      <PageRows ctx={ctx} ids={ids} badges={badges} />
+    </div>
+  );
+}
 
 // Three big buttons, each language written in its own script.
 function LangButtons({ lang, onPick }) {
@@ -305,14 +316,31 @@ function Main({ user, production }) {
   const challansRefused = !!challans.error;
   const billingRefused = billing && !!(invoices.error || prices.error);
   const beamRates = ((data.workerPay._beamRates || {}).rates) || [];
-  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused, designData, t, lang, goTab: setTab };
+  const ctx = { access, can: access.can, canChange: access.canChange, owner, production, data, today, toast, name, setName: pickName, designNames, drive: driveUrl, beamRates, beamsRefused, challansRefused, billing, billingRefused, designData, t, lang, goTab: setTab, moreIds: [], badges: {} };
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
-  // Today (the daily checklist) is for whoever fills the sheet without seeing money: the supervisor.
-  // The owner opens it on the Production link, so the Salary app keeps its seven tabs.
-  const tabs = [seesSheet && !seesPay && TAB.today, seesSheet && TAB.sheet, seesSheet && TAB.meter, seesBeams && { ...TAB.beams, badge: toCheck }, seesChallans && TAB.challan, seesDesigns && TAB.designs, seesPay && TAB.pay, seesPay && TAB.upad, TAB.more].filter(Boolean);
-  const current = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
+  // Every page this login may open (a notification's link or the web app's menu can open any), and
+  // at most five tabs at the bottom. Today (the daily checklist) is for whoever fills the sheet
+  // without seeing money: the supervisor. The Salary app: Sheet, Pay, Upad, Production (meter
+  // reading, beams, challans) and More. The Production link: Today, Sheet, Beams, Challan and More;
+  // the meter reading opens from Today's first row, and Designs (and anything else) from More.
+  const pages = { today: seesSheet && !seesPay, sheet: seesSheet, meter: seesSheet, beams: seesBeams, challan: seesChallans, designs: seesDesigns, pay: seesPay, upad: seesPay, more: true };
+  const hubIds = HUB.map((h) => h.id).filter((id) => pages[id]);
+  let tabs;
+  if (seesPay) {
+    pages.prod = hubIds.length > 0;
+    tabs = [pages.sheet && TAB.sheet, TAB.pay, TAB.upad, pages.prod && { ...TAB.prod, badge: toCheck }, TAB.more].filter(Boolean);
+  } else {
+    tabs = [pages.today && TAB.today, pages.sheet && TAB.sheet, pages.beams && { ...TAB.beams, badge: toCheck }, pages.challan && TAB.challan, pages.designs && TAB.designs, pages.meter && TAB.meter].filter(Boolean).slice(0, 4).concat(TAB.more);
+  }
+  const inBar = (id) => tabs.some((x) => x.id === id);
+  // Pages without a tab of their own: Production's (Salary app) or More's (Production link).
+  const moreIds = seesPay ? [] : hubIds.filter((id) => !inBar(id));
+  const current = pages[tab] ? tab : tabs[0].id;
+  const lit = inBar(current) ? current : seesPay && hubIds.includes(current) ? 'prod' : current === 'meter' && inBar('today') ? 'today' : 'more';
 
+  ctx.moreIds = moreIds;
+  ctx.badges = { beams: toCheck };
   let body;
   if (err) body = <div class="page"><div class="card">{"Can't open the salary data"} ({String(err.error)}).</div></div>;
   else if (!ready) body = <Loading />;
@@ -324,6 +352,7 @@ function Main({ user, production }) {
   else if (current === 'designs') body = <DesignsView ctx={ctx} />;
   else if (current === 'pay') body = <PayView ctx={ctx} />;
   else if (current === 'upad') body = <UpadView ctx={ctx} />;
+  else if (current === 'prod') body = <ProductionHub ctx={ctx} ids={hubIds} badges={ctx.badges} />;
   else body = <MoreView ctx={ctx} />;
 
   return (
@@ -334,13 +363,14 @@ function Main({ user, production }) {
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
           <button class="langbtn" onClick={() => setLangOpen(true)} aria-label={t('language')}>🌐 {LANGS.find((l) => l.id === lang).name}</button>
+          <AppSwitch access={access} here={production ? 'production' : 'salary'} local={sal.mode === 'local'} />
           <span>{sal.mode === 'local' ? 'Trial' : name}</span>
         </div>
       </div>
       {body}
       <div class="tabs">
         {tabs.map((tb) => (
-          <button key={tb.id} class={current === tb.id ? 'on' : ''} onClick={() => setTab(tb.id)}>
+          <button key={tb.id} class={lit === tb.id ? 'on' : ''} onClick={() => setTab(tb.id)}>
             <span class="ic">{tb.icon}</span>
             {t(tb.word)}
             {tb.badge ? <span class="tabbadge">{tb.badge}</span> : null}

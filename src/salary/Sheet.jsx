@@ -54,6 +54,9 @@ function keep(key, v) {
 
 export function SheetView({ ctx, mode }) {
   const { data, today, toast, name, owner } = ctx;
+  // The phone's language (the English words are the keys; lib/i18n.js SCREEN_WORDS).
+  const tr = ctx.t || ((k, v) => (v ? Object.entries(v).reduce((s, [a, b]) => s.split('{' + a + '}').join(String(b)), k) : k));
+  const attWord = (k) => tr(ATT[k]);
   const meterOnly = mode === 'meter';
   const designNames = ctx.designNames || {};
   const thisMonth = monthKey(today);
@@ -105,12 +108,12 @@ export function SheetView({ ctx, mode }) {
   const waiting = Object.keys(pending).length;
   const syncText = waiting
     ? online
-      ? 'Saving ' + waiting + '…'
-      : 'Offline · ' + waiting + ' waiting'
+      ? tr('Saving {n}…', { n: waiting })
+      : tr('Offline · {n} waiting', { n: waiting })
     : flash === 'saved'
-      ? 'Saved ✓'
+      ? tr('Saved ✓')
       : flash === 'error'
-        ? 'Not saved'
+        ? tr('Not saved')
         : '';
   const syncCls = waiting ? (online ? 'saving' : 'offline') : flash;
 
@@ -122,7 +125,7 @@ export function SheetView({ ctx, mode }) {
   const page = pages.includes(pageWanted) ? pageWanted : pages[0];
   const mid = page.startsWith('m:') ? page.slice(2) : null;
   const machine = mid ? data.machines[mid] : null;
-  const pageName = (pg) => (pg === 'staff' ? 'Staff' : pg === 'prod' ? 'All machines' : pg === 'power' ? 'Meter reading' : mnames[pg.slice(2)] || 'Machine');
+  const pageName = (pg) => (pg === 'staff' ? tr('Staff') : pg === 'prod' ? tr('All machines') : pg === 'power' ? tr('Meter reading') : mnames[pg.slice(2)] || tr('Machine'));
 
   const [openId, setOpenId] = useState('');
   const menus = { openId, setOpenId };
@@ -206,7 +209,7 @@ export function SheetView({ ctx, mode }) {
     if (col.kind === 'inc' && value != null) {
       const other = before && before.incentive && before.incentive[col.workerId];
       if (other && other.machineId && other.machineId !== onMachine) {
-        toast(col.label + ' already has incentive meters on ' + (mnames[other.machineId] || 'another machine') + ' on ' + shortDate(date) + '.');
+        toast(tr('{name} already has incentive meters on {loom} on {date}.', { name: col.label, loom: mnames[other.machineId] || tr('another machine'), date: shortDate(date) }));
         return;
       }
     }
@@ -215,7 +218,7 @@ export function SheetView({ ctx, mode }) {
     // Filling an empty box needs Add, changing a filled one Edit, emptying it Delete.
     const kind = changeKind(boxValue(before, box), value);
     if (kind && !ctx.can('sal_sheet', kind)) {
-      toast(NOT_ALLOWED[kind]);
+      toast(tr(NOT_ALLOWED[kind]));
       return;
     }
     const change = cellChange(before, box, value);
@@ -247,7 +250,7 @@ export function SheetView({ ctx, mode }) {
     if (selCol.kind === 'pwr') {
       const r = parseMeters(buf);
       if (!r.ok || buf.includes('+')) {
-        toast('Check the reading: ' + buf);
+        toast(tr('Check the reading: {value}', { value: buf }));
         return false;
       }
       if (meterText(rawOf(sel.date, null, selCol)) !== meterText(r.value)) saveBox(sel.date, selCol, r.value, null);
@@ -255,7 +258,7 @@ export function SheetView({ ctx, mode }) {
     }
     const p = parseMeters(buf);
     if (!p.ok) {
-      toast('Check the meters: ' + buf);
+      toast(tr('Check the meters: {value}', { value: buf }));
       return false;
     }
     if (meterText(rawOf(sel.date, mid, selCol)) !== meterText(p.value)) saveBox(sel.date, selCol, p.value, mid);
@@ -319,8 +322,8 @@ export function SheetView({ ctx, mode }) {
   }
 
   function tapCell(date, col) {
-    if (!ctx.canChange('sal_sheet')) return toast('This login can see the sheet but not change it.');
-    if (date > today) return toast("That date hasn't come yet.");
+    if (!ctx.canChange('sal_sheet')) return toast(tr('This login can see the sheet but not change it.'));
+    if (date > today) return toast(tr("That date hasn't come yet."));
     if (sel && sel.date === date && sel.key === col.key) return;
     if (!commit()) return;
     openCell(date, col.key);
@@ -431,7 +434,7 @@ export function SheetView({ ctx, mode }) {
     setSheet(null);
   }
   function saveReason(col) {
-    if (!ctx.can('sal_sheet', 'edit')) return toast(NOT_ALLOWED.edit);
+    if (!ctx.can('sal_sheet', 'edit')) return toast(tr(NOT_ALLOWED.edit));
     const reason = reasonDraft.trim();
     setExtra((x) => ({ ...x, [pm]: (x[pm] || []).map((c) => (c.kind === 'inc' && c.workerId === col.workerId ? { ...c, reason } : c)) }));
     const items = [];
@@ -445,11 +448,11 @@ export function SheetView({ ctx, mode }) {
     if (!items.length) return;
     Promise.resolve()
       .then(() => sal.saveCells({ items, workers: data.workers, machineNames: mnames, workerNames: names, by: name }))
-      .then(() => toast('Reason saved.'))
+      .then(() => toast(tr('Reason saved.')))
       .catch((e) => toast(errorText(e)));
   }
   function openDesign(date) {
-    if (!ctx.can('sal_sheet', 'edit') && !ctx.can('sal_sheet', 'delete')) return toast('This login can see the designs but not change them.');
+    if (!ctx.can('sal_sheet', 'edit') && !ctx.can('sal_sheet', 'delete')) return toast(tr('This login can see the designs but not change them.'));
     if (!commit()) return;
     close();
     setSheet({ type: 'design', date });
@@ -457,18 +460,18 @@ export function SheetView({ ctx, mode }) {
   function chooseDesign(date, id) {
     setSheet(null);
     if (designOn(machine, date) === id) return; // already running that design
-    if (!ctx.can('sal_sheet', 'edit')) return toast(NOT_ALLOWED.edit);
+    if (!ctx.can('sal_sheet', 'edit')) return toast(tr(NOT_ALLOWED.edit));
     sal
       .setMachineDesign(machine, id, date, dname(id), name)
-      .then(() => toast(dname(id) + ' on ' + machine.name + ' from ' + shortDate(date) + '.'))
+      .then(() => toast(tr('{design} on {loom} from {date}.', { design: dname(id), loom: machine.name, date: shortDate(date) })))
       .catch((e) => toast(errorText(e)));
   }
   function removeDesign(date) {
     setSheet(null);
-    if (!ctx.can('sal_sheet', 'delete')) return toast(NOT_ALLOWED.delete);
+    if (!ctx.can('sal_sheet', 'delete')) return toast(tr(NOT_ALLOWED.delete));
     sal
       .removeMachineDesign(machine, date, name)
-      .then(() => toast('Design change on ' + shortDate(date) + ' removed.'))
+      .then(() => toast(tr('Design change on {date} removed.', { date: shortDate(date) })))
       .catch((e) => toast(errorText(e)));
   }
 
@@ -531,7 +534,7 @@ export function SheetView({ ctx, mode }) {
       }
       shareOrDownload(buildXlsx(sheets), (owner ? 'Salary sheet ' : 'Production sheet ') + monthLabel(month) + '.xlsx', XLSX_MIME);
     } catch (e) {
-      toast('Could not make the Excel file.');
+      toast(tr('Could not make the Excel file.'));
     }
   }
   function downloadReadings() {
@@ -541,7 +544,7 @@ export function SheetView({ ctx, mode }) {
       const rows = [['Date', 'DGVCL reading', 'Used'], ...dates.map((d) => [ddmmyyyy(d), typeof (days[d] || {}).reading === 'number' ? days[d].reading : null, uses[d] === undefined ? null : uses[d]])];
       shareOrDownload(buildXlsx([{ name: 'Meter reading', widths: [12, 16, 10], rows }]), 'Meter reading ' + monthLabel(month) + '.xlsx', XLSX_MIME);
     } catch (e) {
-      toast('Could not make the Excel file.');
+      toast(tr('Could not make the Excel file.'));
     }
   }
 
@@ -614,7 +617,7 @@ export function SheetView({ ctx, mode }) {
     return (
       <tr class="tot" key={'tot' + h}>
         <td class="dcol">{label}</td>
-        {mid && <td class="qcol">Total</td>}
+        {mid && <td class="qcol">{tr('Total')}</td>}
         {cols.map((c) => {
           if (c.kind === 'pwr') return <td key={c.key} />;
           if (c.kind === 'att') {
@@ -671,16 +674,16 @@ export function SheetView({ ctx, mode }) {
         <table class="sgrid">
           <thead>
             <tr>
-              <th class="dcol">Date</th>
+              <th class="dcol">{tr('Date')}</th>
               {machineList.map((m) => (
                 <th key={m.id} onClick={() => goPage('m:' + m.id)}>{m.name}</th>
               ))}
-              <th>Total</th>
+              <th>{tr('Total')}</th>
             </tr>
           </thead>
           <tbody>{rows}</tbody>
         </table>
-        <p class="sheethint">Meters woven on each machine. Incentive meters are not included. Tap a machine to open its page.</p>
+        <p class="sheethint">{tr('Meters woven on each machine. Incentive meters are not included. Tap a machine to open its page.')}</p>
       </>
     );
   } else {
@@ -693,7 +696,7 @@ export function SheetView({ ctx, mode }) {
           <td class="dcol">{Number(date.slice(8))}</td>
           {mid && (
             <td class={'qcol' + (mk ? ' mark' : '') + (mk && !mk.designId ? ' none' : '')} onClick={() => openDesign(date)}>
-              {mk ? dname(mk.designId) || (mk.designId ? '?' : 'No design') : ''}
+              {mk ? dname(mk.designId) || (mk.designId ? '?' : tr('No design')) : ''}
             </td>
           )}
           {cols.map((c) => cellTd(date, c, future))}
@@ -706,12 +709,12 @@ export function SheetView({ ctx, mode }) {
     rows.push(totalRow(2));
     body = (
       <>
-        {mid && !cols.length && <div class="sheetnote">No workers on this page yet. Tap <b>＋ Add</b> to put this machine's workers here.</div>}
+        {mid && !cols.length && <div class="sheetnote">{tr("No workers on this page yet. Tap ＋ Add to put this machine's workers here.")}</div>}
         <table class="sgrid">
           <thead>
             <tr>
-              <th class="dcol">Date</th>
-              {mid && <th class="qcol">Design</th>}
+              <th class="dcol">{tr('Date')}</th>
+              {mid && <th class="qcol">{tr('Design')}</th>}
               {cols.map((c) => (
                 <th
                   key={c.key}
@@ -725,14 +728,14 @@ export function SheetView({ ctx, mode }) {
                 >
                   {c.kind === 'inc' && (
                     <>
-                      <small>Incentive</small>
+                      <small>{tr('Incentive')}</small>
                       <br />
                     </>
                   )}
-                  {c.label}
+                  {c.kind === 'pwr' ? tr(c.label) : c.label}
                 </th>
               ))}
-              {page === 'power' && <th class="usedc">Used</th>}
+              {page === 'power' && <th class="usedc">{tr('Used')}</th>}
               {mid && (
                 <th
                   class="addc"
@@ -745,7 +748,7 @@ export function SheetView({ ctx, mode }) {
                     setSheet({ type: 'add' });
                   }}
                 >
-                  ＋ Add
+                  ＋ {tr('Add')}
                 </th>
               )}
             </tr>
@@ -753,11 +756,11 @@ export function SheetView({ ctx, mode }) {
           <tbody>{rows}</tbody>
         </table>
         <p class="sheethint">
-          {page === 'staff'
+          {tr(page === 'staff'
             ? 'Tap a box, then P, H or A. Totals show days present (a half day counts ½) and days absent.'
             : page === 'power'
               ? 'Type the DGVCL meter reading every morning at the same time, under that day’s date. Used is the next morning’s reading minus this one. The P&L app works out the electricity from it.'
-              : 'Tap a box to type meters. When a taka was cut in the shift, type it like the book: 18+6. Tap a design box to change the design from that date. Tap a name for its totals.'}
+              : 'Tap a box to type meters. When a taka was cut in the shift, type it like the book: 18+6. Tap a design box to change the design from that date. Tap a name for its totals.')}
         </p>
       </>
     );
@@ -768,10 +771,10 @@ export function SheetView({ ctx, mode }) {
   if (sheet && sheet.type === 'design' && machine && sheet.pick) {
     const date = sheet.date;
     sheetEl = (
-      <Sheet title={'Design on ' + machine.name} onClose={() => setSheet(null)}>
+      <Sheet title={tr('Design on {loom}', { loom: machine.name })} onClose={() => setSheet(null)}>
         <DesignChangeNote ctx={ctx} machine={machine} designId={sheet.pick} from={date} />
-        <button class="btn" onClick={() => chooseDesign(date, sheet.pick)}>Set it</button>
-        <button class="btn alt" style="margin-top:8px" onClick={() => setSheet({ type: 'design', date })}>Back</button>
+        <button class="btn" onClick={() => chooseDesign(date, sheet.pick)}>{tr('Set it')}</button>
+        <button class="btn alt" style="margin-top:8px" onClick={() => setSheet({ type: 'design', date })}>{tr('Back')}</button>
       </Sheet>
     );
   } else if (sheet && sheet.type === 'design' && machine) {
@@ -782,8 +785,8 @@ export function SheetView({ ctx, mode }) {
       .filter(([id, d]) => d.active !== false || id === cur)
       .sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), 'en', { numeric: true }));
     sheetEl = (
-      <Sheet title={'Design on ' + machine.name} onClose={() => setSheet(null)}>
-        <p class="small muted" style="margin-top:0">From {shortDate(date)}. The days after keep this design until it is changed again.</p>
+      <Sheet title={tr('Design on {loom}', { loom: machine.name })} onClose={() => setSheet(null)}>
+        <p class="small muted" style="margin-top:0">{tr('From {date}. The days after keep this design until it is changed again.', { date: shortDate(date) })}</p>
         <div class="dlist">
           {list.map(([id, d]) => (
             <button key={id} class={id === cur ? 'on' : ''} onClick={() => (id === cur ? setSheet(null) : setSheet({ type: 'design', date, pick: id }))}>
@@ -793,10 +796,10 @@ export function SheetView({ ctx, mode }) {
             </button>
           ))}
         </div>
-        {!list.length && <div class="empty">No designs yet. {owner ? 'Add them in More › Designs and rates.' : 'Ask the office to add them.'}</div>}
+        {!list.length && <div class="empty">{tr('No designs yet.')} {tr(owner ? 'Add them in More › Designs and rates.' : 'Ask the office to add them.')}</div>}
         {setHere && (
           <button class="linkbtn out" onClick={() => removeDesign(date)}>
-            Remove the change on {shortDate(date)}
+            {tr('Remove the change on {date}', { date: shortDate(date) })}
           </button>
         )}
       </Sheet>
@@ -807,23 +810,23 @@ export function SheetView({ ctx, mode }) {
       const t1 = (c.kind === 'inc' ? tot.inc1 : tot.h1)[c.workerId] || 0;
       const t2 = (c.kind === 'inc' ? tot.inc2 : tot.h2)[c.workerId] || 0;
       sheetEl = (
-        <Sheet title={(c.kind === 'inc' ? 'Incentive · ' : '') + c.label} onClose={() => setSheet(null)}>
-          <p class="small muted" style="margin-top:0">On {machine ? machine.name : 'this machine'} in {monthLabel(month)}</p>
+        <Sheet title={(c.kind === 'inc' ? tr('Incentive') + ' · ' : '') + c.label} onClose={() => setSheet(null)}>
+          <p class="small muted" style="margin-top:0">{tr('On {loom} in {month}', { loom: machine ? machine.name : tr('this machine'), month: monthLabel(month) })}</p>
           <div class="pl"><span>1–15</span><b>{m2(t1) || 0} m</b></div>
           <div class="pl"><span>16–{lastDay}</span><b>{m2(t2) || 0} m</b></div>
           {c.kind === 'inc' && (
             <div style="margin-top:12px">
               <label class="f">
-                Reason
-                <input value={reasonDraft} placeholder="Beam change" onInput={(e) => setReasonDraft(e.target.value)} />
+                {tr('Reason')}
+                <input value={reasonDraft} placeholder={tr('Beam change')} onInput={(e) => setReasonDraft(e.target.value)} />
               </label>
-              <button class="btn alt" onClick={() => saveReason(c)}>Save reason</button>
+              <button class="btn alt" onClick={() => saveReason(c)}>{tr('Save reason')}</button>
             </div>
           )}
           {t1 + t2 > 0 ? (
-            <p class="small muted">This column has meters this month, so it stays. To remove it, empty its boxes first.</p>
+            <p class="small muted">{tr('This column has meters this month, so it stays. To remove it, empty its boxes first.')}</p>
           ) : (
-            <button class="btn alt" style="margin-top:12px" onClick={() => removeColumn(c)}>Remove this column</button>
+            <button class="btn alt" style="margin-top:12px" onClick={() => removeColumn(c)}>{tr('Remove this column')}</button>
           )}
         </Sheet>
       );
@@ -833,9 +836,9 @@ export function SheetView({ ctx, mode }) {
     const free = meterWorkers.filter((w) => !onPage.has('m:' + w.id));
     const incFree = meterWorkers.filter((w) => !onPage.has('i:' + w.id));
     sheetEl = (
-      <Sheet title={'Add to ' + machine.name} onClose={() => setSheet(null)}>
-        <h3 class="h3">Worker</h3>
-        <p class="small muted" style="margin:-4px 0 8px">A regular worker of this machine, or a badli covering for someone.</p>
+      <Sheet title={tr('Add to {loom}', { loom: machine.name })} onClose={() => setSheet(null)}>
+        <h3 class="h3">{tr('Worker')}</h3>
+        <p class="small muted" style="margin:-4px 0 8px">{tr('A regular worker of this machine, or a badli covering for someone.')}</p>
         <div class="pickgrid">
           {free.map((w) => (
             <button key={w.id} onClick={() => addColumn({ kind: 'm', workerId: w.id })}>{w.name}</button>
@@ -843,34 +846,34 @@ export function SheetView({ ctx, mode }) {
         </div>
         {!free.length && (
           <p class="small muted">
-            {meterWorkers.length ? 'Every per-meter worker is already on this page.' : owner ? 'Add per-meter workers in More › Workers first.' : 'No per-meter workers yet. Ask the office to add them.'}
+            {tr(meterWorkers.length ? 'Every per-meter worker is already on this page.' : owner ? 'Add per-meter workers in More › Workers first.' : 'No per-meter workers yet. Ask the office to add them.')}
           </p>
         )}
-        <h3 class="h3" style="margin-top:18px">Incentive meters</h3>
+        <h3 class="h3" style="margin-top:18px">{tr('Incentive meters')}</h3>
         <p class="small muted" style="margin:-4px 0 8px">
-          For a worker while this machine stood stopped.{owner ? " Paid at this machine's design rate." : ''} Not counted in production.
+          {tr('For a worker while this machine stood stopped.')}{owner ? " Paid at this machine's design rate." : ''} {tr('Not counted in production.')}
         </p>
         <label class="f">
-          Worker
+          {tr('Worker')}
           <select value={incW} onChange={(e) => setIncW(e.target.value)}>
-            <option value="">Choose a worker</option>
+            <option value="">{tr('Choose a worker')}</option>
             {incFree.map((w) => (
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}
           </select>
         </label>
         <label class="f">
-          Reason
-          <input value={incReason} placeholder="Beam change" onInput={(e) => setIncReason(e.target.value)} />
+          {tr('Reason')}
+          <input value={incReason} placeholder={tr('Beam change')} onInput={(e) => setIncReason(e.target.value)} />
         </label>
         <button
           class="btn alt"
           onClick={() => {
-            if (!incW) return toast('Choose the worker.');
+            if (!incW) return toast(tr('Choose the worker.'));
             addColumn({ kind: 'inc', workerId: incW, reason: incReason.trim() });
           }}
         >
-          Add incentive column
+          {tr('Add incentive column')}
         </button>
       </Sheet>
     );
@@ -893,29 +896,29 @@ export function SheetView({ ctx, mode }) {
         <div class="numpad" ref={padRef}>
           <div class="padinfo">
             <div class="padwho">
-              <b>DGVCL reading</b> · {shortDate(sel.date)} morning
+              <b>{tr('DGVCL reading')}</b> · {tr('{date} morning', { date: shortDate(sel.date) })}
               <br />
               <span class={'sync ' + syncCls}>{syncText}</span>
             </div>
             <div class={'padval' + (fresh ? ' fresh' : '')}>{shown || '—'}</div>
           </div>
-          {low && <div class="padwarn">Lower than the reading on {shortDate(prev.date)} ({prev.r}). Check it.</div>}
+          {low && <div class="padwarn">{tr('Lower than the reading on {date} ({reading}). Check it.', { date: shortDate(prev.date), reading: prev.r })}</div>}
           {jump && jump.high && (
             <div class="padwarn">
-              {fmtUnits(jump.units)} units since {shortDate(jump.prev.date)} ({jump.prev.r}): {jump.days > 1 ? fmtUnits(jump.perDay) + ' a day, ' : ''}more than twice the usual {fmtUnits(jump.usual)} a day. Check the digits.
+              {tr('{units} units since {date} ({reading}):', { units: fmtUnits(jump.units), date: shortDate(jump.prev.date), reading: jump.prev.r })} {jump.days > 1 ? tr('{n} a day,', { n: fmtUnits(jump.perDay) }) + ' ' : ''}{tr('more than twice the usual {n} a day. Check the digits.', { n: fmtUnits(jump.usual) })}
             </div>
           )}
-          {!low && !(jump && jump.high) && prev && p.ok && p.total > 0 && <div class="padnote">Used since {shortDate(prev.date)}: {r2(p.total - prev.r)}</div>}
+          {!low && !(jump && jump.high) && prev && p.ok && p.total > 0 && <div class="padnote">{tr('Used since {date}: {n}', { date: shortDate(prev.date), n: r2(p.total - prev.r) })}</div>}
           <div class="padkeys">
             {['7', '8', '9'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
             <button class="op" aria-label="Delete" onClick={() => press('back')}>⌫</button>
             {['4', '5', '6'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
             <button class="op" onClick={() => press('.')}>.</button>
             {['1', '2', '3'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
-            <button class="sm" onClick={() => press('clear')}>Clear</button>
+            <button class="sm" onClick={() => press('clear')}>{tr('Clear')}</button>
             <button onClick={() => press('0')}>0</button>
-            <button class="go" onClick={() => move('down')}>Next ↓</button>
-            <button class="sm" onClick={done}>Done</button>
+            <button class="go" onClick={() => move('down')}>{tr('Next')} ↓</button>
+            <button class="sm" onClick={done}>{tr('Done')}</button>
           </div>
         </div>
       );
@@ -929,19 +932,19 @@ export function SheetView({ ctx, mode }) {
               <br />
               <span class={'sync ' + syncCls}>{syncText}</span>
             </div>
-            <div class={'padval at' + (cur || '')}>{ATT[cur] || '—'}</div>
+            <div class={'padval at' + (cur || '')}>{cur ? attWord(cur) : '—'}</div>
           </div>
           <div class="padkeys">
             {['P', 'H', 'A'].map((k) => (
               <button key={k} class={'ak ' + k + (cur === k ? ' on' : '')} onClick={() => mark(k)}>
                 {k}
-                <small>{k === 'H' ? 'Half' : ATT[k]}</small>
+                <small>{k === 'H' ? tr('Half') : attWord(k)}</small>
               </button>
             ))}
-            <button class="sm" onClick={() => mark(null)}>Clear</button>
-            <button class="sm" onClick={done}>Done</button>
-            <button class="go" onClick={() => move('down')}>Next ↓</button>
-            <button class="sm" onClick={() => move('right')} disabled={last}>Next →</button>
+            <button class="sm" onClick={() => mark(null)}>{tr('Clear')}</button>
+            <button class="sm" onClick={done}>{tr('Done')}</button>
+            <button class="go" onClick={() => move('down')}>{tr('Next')} ↓</button>
+            <button class="sm" onClick={() => move('right')} disabled={last}>{tr('Next')} →</button>
           </div>
         </div>
       );
@@ -953,7 +956,7 @@ export function SheetView({ ctx, mode }) {
         <div class="numpad" ref={padRef}>
           <div class="padinfo">
             <div class="padwho">
-              <b>{selCol.kind === 'inc' ? 'Incentive · ' : ''}{selCol.label}</b> · {where}
+              <b>{selCol.kind === 'inc' ? tr('Incentive') + ' · ' : ''}{selCol.label}</b> · {where}
               <br />
               <span class={'sync ' + syncCls}>{syncText}</span>
             </div>
@@ -962,7 +965,7 @@ export function SheetView({ ctx, mode }) {
               {p.ok && shown.includes('+') ? <small> = {r2(p.total)} m</small> : shown ? <small> m</small> : null}
             </div>
           </div>
-          {p.ok && p.total > 60 && <div class="padwarn">That's a lot for one shift. Check it, or use + for two takas.</div>}
+          {p.ok && p.total > 60 && <div class="padwarn">{tr("That's a lot for one shift. Check it, or use + for two takas.")}</div>}
           <div class="padkeys">
             {['7', '8', '9'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
             <button class="op" aria-label="Delete" onClick={() => press('back')}>⌫</button>
@@ -970,12 +973,12 @@ export function SheetView({ ctx, mode }) {
             <button class="op" onClick={() => press('+')}>+</button>
             {['1', '2', '3'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
             <button class="op" onClick={() => press('.')}>.</button>
-            <button class="sm" onClick={() => press('clear')}>Clear</button>
+            <button class="sm" onClick={() => press('clear')}>{tr('Clear')}</button>
             <button onClick={() => press('0')}>0</button>
-            <button class="go" onClick={() => move('down')}>Next ↓</button>
-            <button class="sm" onClick={done}>Done</button>
+            <button class="go" onClick={() => move('down')}>{tr('Next')} ↓</button>
+            <button class="sm" onClick={done}>{tr('Done')}</button>
             <button class="go wide" onClick={() => move('right')}>
-              {!last ? 'Next worker →' : np ? 'Next machine · ' + pageName(np) + ' →' : 'Done ✓'}
+              {!last ? tr('Next worker') + ' →' : np ? tr('Next machine') + ' · ' + pageName(np) + ' →' : tr('Done') + ' ✓'}
             </button>
           </div>
         </div>
@@ -987,30 +990,30 @@ export function SheetView({ ctx, mode }) {
     <>
       <div class="sheetpage" style={{ bottom: (sel && selCol ? padH : tabsH) + 'px' }}>
         <div class="menubar">
-          {meterOnly && <span class="menu-title">⚡ Meter reading</span>}
+          {meterOnly && <span class="menu-title">⚡ {tr('Meter reading')}</span>}
           {!meterOnly && <button class="menu-btn" disabled={pageIndex <= 0} onClick={() => goPage(pages[pageIndex - 1])} aria-label="Previous page">‹</button>}
           {!meterOnly && <Menu id="page" {...menus} label={pageName(page)} ariaLabel="Page">
             {machineList.map((m) => (
               <MenuItem key={m.id} checked={page === 'm:' + m.id} onSelect={() => goPage('m:' + m.id)}>{m.name}</MenuItem>
             ))}
             {machineList.length > 0 && <MenuSep />}
-            {staff.length > 0 && <MenuItem checked={page === 'staff'} onSelect={() => goPage('staff')}>Staff attendance</MenuItem>}
-            <MenuItem checked={page === 'prod'} onSelect={() => goPage('prod')}>All machines (production)</MenuItem>
+            {staff.length > 0 && <MenuItem checked={page === 'staff'} onSelect={() => goPage('staff')}>{tr('Staff attendance')}</MenuItem>}
+            <MenuItem checked={page === 'prod'} onSelect={() => goPage('prod')}>{tr('All machines (production)')}</MenuItem>
           </Menu>}
           {!meterOnly && <button class="menu-btn" disabled={pageIndex >= pages.length - 1} onClick={() => goPage(pages[pageIndex + 1])} aria-label="Next page">›</button>}
           <span class={'grow sync ' + syncCls} role="status">{syncText}</span>
           <Menu id="month" {...menus} label={monthLabel(month)} align="right" ariaLabel="Month">
             {months.map((mk) => (
               <MenuItem key={mk} checked={mk === month} onSelect={() => goMonth(mk)}>
-                {monthLabel(mk)}{mk === thisMonth ? ' (this month)' : ''}
+                {monthLabel(mk)}{mk === thisMonth ? ' (' + tr('this month') + ')' : ''}
               </MenuItem>
             ))}
           </Menu>
           <Menu id="more" {...menus} icon="⋯" align="right" ariaLabel="More">
-            <MenuItem onSelect={() => goMonth(thisMonth)}>📅 Go to today</MenuItem>
-            <MenuItem onSelect={download}>⬇️ Download Excel ({monthLabel(month)})</MenuItem>
+            <MenuItem onSelect={() => goMonth(thisMonth)}>📅 {tr('Go to today')}</MenuItem>
+            <MenuItem onSelect={download}>⬇️ {tr('Download Excel ({month})', { month: monthLabel(month) })}</MenuItem>
             <MenuSep />
-            <div class="menu-note">{meterOnly ? 'Type the reading every morning at the same time.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.'}</div>
+            <div class="menu-note">{tr(meterOnly ? 'Type the reading every morning at the same time.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.')}</div>
           </Menu>
         </div>
         {inDesk && (

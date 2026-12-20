@@ -12,6 +12,7 @@ import { SetupView } from './Setup.jsx';
 import { hashTab, useHashTab, DeskTab } from '../app/desk.js';
 import { useAccess } from '../app/useAccess.js';
 import { RulesSteps } from '../app/OwnLogin.jsx';
+import { AppSwitch } from '../app/AppSwitch.jsx';
 
 // The P&L app for the jacquard unit: for logins ticked for P&L & loans (P&L › Setup › Logins).
 // Everything it shows is worked out from the Salary app, the Cashbook and its own settings;
@@ -123,6 +124,7 @@ function Main({ user }) {
         <div class="apptitle">Tashi Creation · P&L</div>
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
+          <AppSwitch access={access} here="pnl" local={pnl.mode === 'local'} />
           <span>{pnl.mode === 'local' ? 'Trial' : name}</span>
         </div>
       </div>

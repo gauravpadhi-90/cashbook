@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { store } from '../store/index.js';
-import { DENOMS, rupees, toPaise, fromPaise, closingOn, countTotal, compareCash, hasCashOut, canCloseDay, gapNow } from '../lib/ledger.js';
+import { DENOMS, rupees, toPaise, fromPaise, closingOn, countTotal, compareCash, hasCashOut, canCloseDay, gapNow, streaks } from '../lib/ledger.js';
 import { prettyDay, stampIST, timeIST } from '../lib/dates.js';
 import { run } from './ui.jsx';
 
@@ -66,6 +66,20 @@ export function FixCard({ ctx, date, record }) {
   );
 }
 
+// The counting habit (days counted in a row, the month's calendar) opens from the Count tab: the
+// bottom bar keeps five tabs.
+function HabitRow({ ctx }) {
+  const { data, today } = ctx;
+  if (!ctx.goTab || !data.settings) return null;
+  const inRow = streaks(data.days, today, data.settings.startDate).current;
+  return (
+    <button class="card linkrow" onClick={() => ctx.goTab('habit')}>
+      <span>🔥 Counting habit{inRow ? ' · ' + inRow + (inRow === 1 ? ' day' : ' days') + ' in a row' : ''}</span>
+      <span>›</span>
+    </button>
+  );
+}
+
 export function Close({ ctx }) {
   const { unit, data, today, toast, name } = ctx;
   const { entries, settings, days } = data;
@@ -89,6 +103,7 @@ export function Close({ ctx }) {
         <FixCard ctx={ctx} date={today} record={done} />
         <div class="card"><Denoms record={done} /></div>
         {done.expected !== expected && <p class="small muted">Entries changed after the count. The book now shows {rupees(expected)}.</p>}
+        <HabitRow ctx={ctx} />
       </div>
     );
   }
@@ -98,6 +113,7 @@ export function Close({ ctx }) {
       <div class="page">
         <h2>Today's count</h2>
         <div class="card"><p class="muted" style="margin:0">Not counted yet. This login can see the book but can't count the cash.</p></div>
+        <HabitRow ctx={ctx} />
       </div>
     );
   }
@@ -184,6 +200,7 @@ export function Close({ ctx }) {
       </button>
       {!ready && <p class="small muted" style="text-align:center">Confirm "no expense today" or add an expense first.</p>}
       {ready && !anyCount && <p class="small muted" style="text-align:center">Enter your notes and coins to count.</p>}
+      <HabitRow ctx={ctx} />
     </div>
   );
 }

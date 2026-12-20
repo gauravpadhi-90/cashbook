@@ -96,7 +96,7 @@ export function Book({ ctx }) {
           <MenuItem onSelect={() => setSearching(true)}>🔍 Search entries</MenuItem>
           {date !== today && <MenuItem onSelect={() => setDate(today)}>📅 Go to today</MenuItem>}
         </Menu>
-        {addBtn}
+        {!side && addBtn}
       </div>
 
       <div class="card">

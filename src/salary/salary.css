@@ -528,6 +528,11 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .ctable.btable td.act { cursor: default; text-align: right; }
 .ctable.btable td.act .btn { display: block; margin: 0 0 4px auto; }
 .ctable.btable td.act .linkbtn { font-size: 13px; }
+/* The phone's narrow beam tables: no sideways sliding, the rest opens with a tap. */
+.ctable.btable.bnarrow { min-width: 0; width: 100%; font-size: 14px; }
+.ctable.btable.bnarrow tr.nob { cursor: pointer; }
+.ctable.btable.bnarrow td.st { white-space: normal; }
+.ctable.btable.bnarrow td.st .chip { white-space: nowrap; font-size: 12px; }
 
 /* Pay day: the cash needed, Pay all, a ₹0 pay in red, and the list to sign. */
 .payday h2 { margin-bottom: 8px; }
@@ -558,3 +563,10 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 
 /* Sheet entries card (Today, web app Home). */
 .sheetent .ctable.sheettable { min-width: 560px; }
+
+/* Pages without a bottom tab (at most five tabs): big rows on the Salary app's Production tab and in More. */
+.hub .hubrow { display: flex; align-items: center; gap: 12px; padding: 14px 4px; text-align: left; }
+.hub .hub-ic { font-size: 26px; width: 34px; text-align: center; }
+.hub .hubrow b { display: block; font-size: 17px; }
+.hub .hubrow small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.hub .hubbadge { min-width: 18px; height: 20px; padding: 0 7px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; margin-right: 4px; }

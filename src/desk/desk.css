@@ -63,6 +63,11 @@ html, body { height: 100%; }
 .sr-ic { width: 22px; text-align: center; }
 .sr-none { padding: 12px; color: var(--muted); }
 .tb-right { flex: 1 1 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+/* The cashbook's unit switch, in the top bar while a cashbook page shows. */
+.tb-units { display: flex; flex: none; padding: 3px; border-radius: 12px; background: var(--chip, #f3ece6); gap: 2px; }
+.tb-units button { border: 0; background: none; padding: 7px 14px; border-radius: 9px; font: inherit; font-weight: 600; font-size: 14px; color: var(--muted); cursor: pointer; }
+.tb-units button.on.u-jacquard { background: #7b1e3a; color: #fff; }
+.tb-units button.on.u-viscose { background: #0f766e; color: #fff; }
 .tb-date { font-size: 14px; color: var(--muted); white-space: nowrap; font-weight: 600; }
 .tb-user { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 800; flex: none; }
@@ -407,6 +412,21 @@ tr.sel td { background: var(--soft); }
 .spanel h3 { margin: 16px 0 4px; font-size: 15px; }
 
 /* Printing a report: only the report, on white. */
+/* A phone: Home is the "Needs a look" list first, then the numbers; phone screens open as their own
+   apps (go() in App.jsx). */
+@media (max-width: 640px) {
+  .cr { grid-template-areas: 'a' 'k' 's' 'b' 'm' 'w'; gap: 12px; }
+  .cr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cr-alerts { max-height: none; }
+  .search { flex: 1 1 0; min-width: 0; }
+  .search kbd { display: none; }
+  .tb-right { flex: 0 0 auto; gap: 6px; }
+  .tb-user { display: none; }
+  .tb-out { padding: 6px 10px; }
+  .topbar { gap: 8px; }
+  .deskpage { padding-left: 10px; padding-right: 10px; }
+}
+
 @media print {
   .side, .topbar, .noprint, .scrimside, .deskframe, .deskstuck, .spanel, .pscrim { display: none !important; }
   .desk-app, .deskmain { display: block; }

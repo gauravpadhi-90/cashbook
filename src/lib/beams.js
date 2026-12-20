@@ -288,10 +288,11 @@ export function checkPassing({ machine, date, today, items }) {
   if (!ticked.length) return { error: 'Tick at least one beam.' };
   for (const i of ticked) {
     const n = 'the ' + beamName(i.slot);
-    if (!i.quality) return { error: 'The ' + beamName(i.slot) + ' has no beam quality. Set the machine\'s beams in More › Machines.' };
-    if (!String(i.beamNo || '').trim()) return { error: 'Type the beam no. of ' + n + '.' };
-    if (!(Number(i.meters) > 0)) return { error: 'Type the meters of ' + n + '.' };
-    if ((i.quality.colours || []).length && !i.colour) return { error: 'Choose the colour of ' + n + '.' };
+    const vars = { beam: beamName(i.slot) };
+    if (!i.quality) return { error: 'The ' + beamName(i.slot) + ' has no beam quality. Set the machine\'s beams in More › Machines.', say: "The {beam} has no beam quality. Set the machine's beams in More › Machines.", vars };
+    if (!String(i.beamNo || '').trim()) return { error: 'Type the beam no. of ' + n + '.', say: 'Type the beam no. of the {beam}.', vars };
+    if (!(Number(i.meters) > 0)) return { error: 'Type the meters of ' + n + '.', say: 'Type the meters of the {beam}.', vars };
+    if ((i.quality.colours || []).length && !i.colour) return { error: 'Choose the colour of ' + n + '.', say: 'Choose the colour of the {beam}.', vars };
   }
   return { ok: true };
 }

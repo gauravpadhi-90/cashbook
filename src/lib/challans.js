@@ -142,7 +142,7 @@ export function checkChallan({ no, date, party, lines, today, names = {} }) {
     const s = Number(String(l.sarees == null ? '' : l.sarees).trim() || NaN);
     if (!Number.isInteger(s) || s <= 0) return { error: 'Type the sarees on each line (a whole number).' };
     const name = cleanParty((names[l.design] && names[l.design].name) || l.name || '');
-    if (out.some((o) => o.design === l.design)) return { error: (name || 'A quality') + ' is on two lines: put its sarees on one line.' };
+    if (out.some((o) => o.design === l.design)) return { error: (name || 'A quality') + ' is on two lines: put its sarees on one line.', say: '{name} is on two lines: put its sarees on one line.', vars: { name: name || 'A quality' } };
     out.push({ design: l.design, name, sarees: s });
   }
   if (out.length > 20) return { error: 'One challan can have 20 qualities at most.' };

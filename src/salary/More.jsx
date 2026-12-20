@@ -1,4 +1,5 @@
 import { DesignChangeNote } from './DesignChange.jsx';
+import { PageRows } from './PageRows.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import { sal, beamStore } from './store.js';
 import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
@@ -887,6 +888,8 @@ function cardLink() {
 
 export function MoreView({ ctx }) {
   const { name, setName, toast, access, production } = ctx;
+  // The Production link's words in the phone's language (lib/i18n.js SCREEN_WORDS).
+  const tr = ctx.t || ((k, v) => (v ? Object.entries(v).reduce((s, [a, b]) => s.split('{' + a + '}').join(String(b)), k) : k));
   const seesStaff = !production && (ctx.can('sal_staff') || ctx.can('sal_pay'));
   const [sheet, setSheet] = useState('');
   const [changing, setChanging] = useState(false);
@@ -906,16 +909,17 @@ export function MoreView({ ctx }) {
 
   return (
     <div class="page">
+      {ctx.moreIds && ctx.moreIds.length > 0 && <PageRows ctx={ctx} ids={ctx.moreIds} badges={ctx.badges} />}
       {access.person ? (
         <div class="card">
-          <h2>Your name</h2>
-          <p class="muted" style="margin-top:-4px">What you save is marked <b>{name}</b>, the name of your login. {access.master ? 'You can change it in P&L › Setup › Logins.' : 'The owner can change it in P&L › Setup › Logins.'}</p>
+          <h2>{tr('Your name')}</h2>
+          <p class="muted" style="margin-top:-4px">{tr('What you save is marked {name}, the name of your login.', { name })} {tr(access.master ? 'You can change it in P&L › Setup › Logins.' : 'The owner can change it in P&L › Setup › Logins.')}</p>
         </div>
       ) : (
         <div class="card">
-          <h2>This phone</h2>
-          <p class="muted" style="margin-top:-4px">Changes from this phone are marked <b>{name}</b>.</p>
-          {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>Change name</button>}
+          <h2>{tr('This phone')}</h2>
+          <p class="muted" style="margin-top:-4px">{tr('Changes from this phone are marked {name}.', { name })}</p>
+          {changing ? <NamePicker current={name} onPick={(n) => { setName(n); setChanging(false); }} /> : <button class="btn small alt" onClick={() => setChanging(true)}>{tr('Change name')}</button>}
         </div>
       )}
 
@@ -944,8 +948,8 @@ export function MoreView({ ctx }) {
 
       {!production && ctx.can('pnl') && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../pnl/">Open the P&L</a>}
       {!production && (access.sees('cash_') || access.sees('bank_')) && <a class="btn alt" style="display:block;text-align:center;text-decoration:none;margin-bottom:12px" href="../">Open the cashbook</a>}
-      {sal.mode === 'firebase' && <button class="btn alt" onClick={() => sal.signOut()}>Sign out</button>}
-      {sal.mode === 'local' && <p class="small muted">Trial mode: data stays in this browser only.</p>}
+      {sal.mode === 'firebase' && <button class="btn alt" onClick={() => sal.signOut()}>{tr('signOut')}</button>}
+      {sal.mode === 'local' && <p class="small muted">{tr('Trial mode: data stays in this browser only.')}</p>}
 
       {sheet === 'workers' && <WorkersSheet ctx={ctx} onClose={() => setSheet('')} />}
       {sheet === 'designs' && <DesignsSheet ctx={ctx} onClose={() => setSheet('')} />}

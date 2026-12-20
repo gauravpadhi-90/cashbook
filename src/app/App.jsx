@@ -11,7 +11,8 @@ import { Report } from './Report.jsx';
 import { More, Setup } from './More.jsx';
 import { Bank } from './Bank.jsx';
 import { useAccess } from './useAccess.js';
-import { hashTab, useHashTab, DeskTab } from './desk.js';
+import { hashTab, useHashTab, DeskTab, inDesk } from './desk.js';
+import { AppSwitch } from './AppSwitch.jsx';
 
 const LAST_KEY = 'cashbook-last-unit';
 
@@ -73,10 +74,11 @@ const TABS = [
   { id: 'book', icon: '📒', label: 'Book', book: true },
   { id: 'bank', icon: '🏦', label: 'Bank' },
   { id: 'close', icon: '🧮', label: 'Count', book: true },
-  { id: 'habit', icon: '🔥', label: 'Habit', book: true },
   { id: 'report', icon: '📊', label: 'Report', book: true },
   { id: 'more', icon: '⚙️', label: 'More' },
 ];
+// Five tabs at the bottom: the counting habit opens from Count (and from the web app's menu).
+const HABIT = { id: 'habit', book: true, under: 'close' };
 
 // A login the master hasn't ticked anything in the cashbook for.
 function NothingHere() {
@@ -129,16 +131,40 @@ function Books({ user, access, units }) {
     setPhoneName(n);
   };
 
+  // Inside the web app the unit switch is in the web app's top bar: this page says which units it
+  // has and which shows, and hears a change (the tab stays when the new unit has it).
+  useEffect(() => {
+    if (!inDesk) return;
+    try {
+      parent.postMessage({ deskUnit: unit, deskUnits: units }, location.origin);
+    } catch (e) {
+      /* not inside the web app */
+    }
+  }, [unit, units.join()]);
+  useEffect(() => {
+    if (!inDesk) return undefined;
+    const hear = (e) => {
+      if (e.origin !== location.origin || !e.data || !units.includes(e.data.setUnit)) return;
+      const id = e.data.setUnit;
+      setUnit(id);
+      setTab((cur) => (cur === 'bank' ? (access.can('bank_' + id) ? 'bank' : 'book') : access.can('cash_' + id) ? cur : 'bank'));
+    };
+    addEventListener('message', hear);
+    return () => removeEventListener('message', hear);
+  }, [units.join()]);
+
   if (!name) return <NameGate onPick={pickName} />;
 
   const settings = data.settings;
   const needsCount = data.ready && settings && !isCounted(data.days, today) && access.can('cash_' + unit, 'add');
   const can = (right = 'see', area = 'cash_' + unit) => access.can(area, right);
-  const ctx = { unit, data, today, toast, name, setName: pickName, user, access, can };
+  const ctx = { unit, data, today, toast, name, setName: pickName, user, access, can, goTab: setTab };
   // The bank tab shows when any bank account (or, for the master, the personal ones) can be seen.
   const seesBank = access.master || access.can('bank_jacquard') || access.can('bank_viscose');
   const tabs = TABS.filter((t) => (t.book ? seesBook : t.id === 'bank' ? seesBank : true));
-  const current = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+  const pages = seesBook ? tabs.concat(HABIT) : tabs;
+  const current = pages.some((t) => t.id === tab) ? tab : tabs[0].id;
+  const lit = current === 'habit' ? HABIT.under : current;
 
   let body;
   if (data.error) body = <NoAccess code={data.error} />;
@@ -164,6 +190,7 @@ function Books({ user, access, units }) {
         </div>
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
+          <AppSwitch access={access} here="cash" local={store.mode === 'local'} />
           <span>{store.mode === 'local' ? 'Trial: saved on this phone only' : name}</span>
         </div>
       </div>
@@ -171,7 +198,7 @@ function Books({ user, access, units }) {
       {(settings || !seesBook) && !data.error && (
         <div class="tabs">
           {tabs.map((t) => (
-            <button key={t.id} class={current === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <button key={t.id} class={lit === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
               <span class="ic">{t.icon}</span>
               {t.label}
               {t.id === 'close' && needsCount && <span class="dot" />}

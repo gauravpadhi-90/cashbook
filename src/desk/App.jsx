@@ -141,6 +141,11 @@ export function pageUrl(page, tab, search = '') {
 
 const pageOf = (item, access) => (typeof item.page === 'function' ? item.page(access) : item.page);
 
+// On a phone the web app's own pages (Home's Needs a look, the tables) show here, and a phone screen
+// opens as its own app (the phone screens are already made for it), not inside this page.
+const onPhone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 640px)').matches;
+const phoneUrl = (page, tab) => BASE + PAGES[page] + (sal.mode === 'local' ? location.search : '') + '#' + tab;
+
 function useCol(name, on) {
   const [st, setSt] = useState({ ready: !on, items: [] });
   useEffect(() => {
@@ -286,6 +291,10 @@ function Main({ user }) {
   function go(id) {
     const it = items.find((x) => x.id === id);
     if (!it) return;
+    if (it.page && onPhone()) {
+      location.href = phoneUrl(pageOf(it, access), it.tab);
+      return;
+    }
     setCurrent(id);
     setMenuOpen(false);
     setPanel(null);
@@ -324,6 +333,23 @@ function Main({ user }) {
     }, 1000);
     return () => clearInterval(timer);
   }, [shownNow]);
+
+  // The cashbook's unit switch lives in the top bar: the cashbook page says which units it has and
+  // which shows; a tap here tells it to change.
+  const [cashUnit, setCashUnit] = useState({ unit: '', units: [] });
+  useEffect(() => {
+    const hear = (e) => {
+      if (e.origin !== location.origin || !e.data || typeof e.data.deskUnit !== 'string') return;
+      if (!frames.current.cash || frames.current.cash.contentWindow !== e.source) return;
+      setCashUnit({ unit: e.data.deskUnit, units: Array.isArray(e.data.deskUnits) ? e.data.deskUnits : [] });
+    };
+    addEventListener('message', hear);
+    return () => removeEventListener('message', hear);
+  }, []);
+  const tellCash = (u) => {
+    const f = frames.current.cash;
+    if (f && f.contentWindow) f.contentWindow.postMessage({ setUnit: u }, location.origin);
+  };
 
   // A phone page asks for another page of the web app (the cash entry form's "Open Pay", say).
   const goRef = useRef(go);
@@ -451,6 +477,13 @@ function Main({ user }) {
               </h1>
             )}
           </div>
+          {shownPage === 'cash' && cashUnit.units.length > 1 && (
+            <div class="tb-units" role="group" aria-label="Unit">
+              {cashUnit.units.map((u) => (
+                <button key={u} class={'u-' + u + (cashUnit.unit === u ? ' on' : '')} onClick={() => tellCash(u)}>{u === 'viscose' ? 'Viscose' : 'Jacquard'}</button>
+              ))}
+            </div>
+          )}
           <SearchBox entries={entries} onPick={pick} />
           <div class="tb-right">
             <span class="tb-date">📅 {dayShort(today)}</span>

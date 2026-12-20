@@ -9,6 +9,7 @@ const m2 = (n) => (Math.round(Number(n) * 100) / 100).toLocaleString('en-IN');
 // from that date (their pay, for a login that sees pay; the names only otherwise).
 export function DesignChangeNote({ ctx, machine, designId, from }) {
   const { data, today } = ctx;
+  const t = ctx.t || ((k, v) => (v ? Object.entries(v).reduce((s, [a, b]) => s.split('{' + a + '}').join(String(b)), k) : k));
   const seesPay = ctx.can('sal_pay');
   const nameOf = (id) => {
     const d = (seesPay ? data.designs[id] : null) || (ctx.designNames || {})[id] || data.designs[id];
@@ -22,9 +23,9 @@ export function DesignChangeNote({ ctx, machine, designId, from }) {
   const rate = (r) => rupees(Math.round(r * 100)) + ' a meter';
   return (
     <div class="dchange">
-      <b>{machine.name} from {shortDate(from)}: {nameOf(designId)}</b>
-      {ch.oldId && ch.oldId !== designId ? ' instead of ' + nameOf(ch.oldId) : ''}
-      {ch.until ? ', until ' + shortDate(ch.until) + ' (the next change)' : ''}.
+      <b>{t('{loom} from {date}: {design}', { loom: machine.name, date: shortDate(from), design: nameOf(designId) })}</b>
+      {ch.oldId && ch.oldId !== designId ? ' ' + t('instead of {design}', { design: nameOf(ch.oldId) }) : ''}
+      {ch.until ? ', ' + t('until {date} (the next change)', { date: shortDate(ch.until) }) : ''}.
       {seesPay && ch.newRate != null && (
         <> Pay {rate(ch.newRate)}{ch.oldRates.length ? ' (was ' + ch.oldRates.map(rate).join(', ') + ')' : ''}.</>
       )}
@@ -32,8 +33,8 @@ export function DesignChangeNote({ ctx, machine, designId, from }) {
         {ch.meters > 0
           ? seesPay
             ? m2(ch.meters) + ' m already typed from that day: pay ' + rupees(ch.oldPay) + ' → ' + rupees(ch.newPay) + ', and the P&L earning changes with it.'
-            : m2(ch.meters) + ' m already typed from that day will count as ' + nameOf(designId) + '.'
-          : 'No meters typed on it from that day yet.'}
+            : t('{n} m already typed from that day will count as {design}.', { n: m2(ch.meters), design: nameOf(designId) })
+          : t('No meters typed on it from that day yet.')}
       </div>
     </div>
   );
