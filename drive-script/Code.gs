@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 27;
+var VERSION = 28;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1054,6 +1054,16 @@ function quietNow(now) {
 }
 
 // The next 8:30 AM, India time.
+// Repairs ring on the clock hour (2:00, 3:00, ...), every open machine together: a new breakdown
+// rings once at once, then joins the next hour's round. Can-wait ones keep 6 hours between calls,
+// on the hour too. The 15-minute timer rings a round up to EARLY before the hour, so the run
+// nearest the hour rings it.
+var EARLY = 7.5 * 60 * 1000;
+function nextRound(from, urgent) {
+  var local = from + (urgent ? 0 : 6 * HOUR) + IST_OFF;
+  return Math.floor(local / HOUR) * HOUR + HOUR - IST_OFF;
+}
+
 function nextMorning(now) {
   var dayStart = now - ((now + IST_OFF) % (24 * HOUR));
   var at = dayStart + RING_FROM * 60000;
@@ -1315,7 +1325,7 @@ function bdReport(req) {
   var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
   var d = {
     machineId: mid, machineName: m.name || 'Loom', type: t.id, typeName: t.name, urgent: urgent, note: cleanName(req.note || ''),
-    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1, calls: 1, stage: 'first',
+    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: nextRound(now, urgent), rings: 1, calls: 1, stage: 'first',
     photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
     history: [{ at: now, what: 'reported', by: w.name }],
@@ -1401,7 +1411,7 @@ function bdConfirm(req) {
   d.rings = (d.rings || 0) + 1;
   d.calls = 1;
   d.ownerAt = 0;
-  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.nextRing = nextRound(now, d.urgent);
   d.history = (d.history || []).concat([{ at: now, what: 'not repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
   ring(repairers(ps, d.type, w.id, d.stage || 'first'), 'ring', d.id, '↩️ ' + bdTitle(d), w.name + ' says it is still not repaired.', 'repairs');
@@ -1427,7 +1437,7 @@ function bdStart(req) {
     d.passedAt = d.passedAt || now;
     d.passWhy = d.passWhy || 'took';
   }
-  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.nextRing = nextRound(now, d.urgent);
   d.history = (d.history || []).concat([{ at: now, what: 'started', by: w.name }]);
   saveBd(x, readBoard(), ps);
   ring(repairers(ps, d.type, w.id, 'all'), 'stop', d.id);
@@ -1461,7 +1471,7 @@ function passBd(d, now, why, by, note) {
   d.rings = (d.rings || 0) + 1;
   d.calls = 1;
   d.ownerAt = 0;
-  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.nextRing = nextRound(now, d.urgent);
   d.history = (d.history || []).concat([{ at: now, what: why === 'late' ? 'passed: nobody started' : 'passed to master', by: by, note: note || '' }]);
 }
 
@@ -1499,7 +1509,7 @@ function bdResume(req) {
   d.waitingAt = 0;
   d.calls = 0;
   d.ownerAt = 0;
-  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.nextRing = nextRound(now, d.urgent);
   d.history = (d.history || []).concat([{ at: now, what: 'part came', by: w.name }]);
   saveBd(x, readBoard(), ps);
   var who = d.startedById ? [d.startedById] : repairers(ps, d.type, '', d.stage || 'first');
@@ -2166,7 +2176,7 @@ function ringDueNow(now, biram, props) {
   var biramChanged = !!biram || JSON.stringify(b.open) !== was;
   // Waiting for a part, or already sent to the owner: no calls.
   var calling = function (s) { return s.state === 'open' && !s.waitingAt && !s.ownerAt; };
-  var due = b.open.filter(function (s) { return calling(s) && s.nextRing <= now; });
+  var due = b.open.filter(function (s) { return calling(s) && s.nextRing <= now + EARLY; });
   // Nobody started it in time: it goes to the back-up (main master).
   var late = b.open.filter(function (s) {
     return calling(s) && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
@@ -2214,7 +2224,7 @@ function ringDueNow(now, biram, props) {
     }
     d.rings = (d.rings || 0) + 1;
     d.calls = (d.calls || 0) + 1;
-    d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+    d.nextRing = nextRound(Math.max(now, d.nextRing || 0), d.urgent);
     saveBd(x, b, ps);
     // Once someone started it, only he gets the reminder.
     var who = d.startedById ? [d.startedById] : repairers(ps, d.type, d.reporterId, d.stage || 'first');

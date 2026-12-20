@@ -766,13 +766,23 @@ test('breakdowns: who may report, who rings, repaired, confirmed or sent back', 
   assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].history.length, 5);
 });
 
-test('breakdowns: the 15-minute timer rings again what is due, each hour or 6 hours', () => {
+test('breakdowns: the 15-minute timer rings again what is due, on the clock hour (6 hours for can-wait)', () => {
   const { w, phone } = factory();
   phone('2222', 'f2');
   phone('3333', 's3');
   const a = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true }).id;
   const b = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'elec', urgent: false }).id;
   w.sent.length = 0;
+  // Both ring next on a clock hour (IST): the urgent one at the next hour, the other 6 hours on.
+  const IST = 330 * 60 * 1000;
+  const onHour = (t) => (t + IST) % 3600000 === 0;
+  const ra = w.docs['salary/jacquard/breakdowns/' + a].nextRing;
+  const rb = w.docs['salary/jacquard/breakdowns/' + b].nextRing;
+  assert.ok(onHour(ra) && ra > Date.now() && ra <= Date.now() + 3600000);
+  assert.ok(onHour(rb) && rb > Date.now() + 6 * 3600000 - 1000 && rb <= Date.now() + 7 * 3600000);
+  // Not due yet (as if well before the hour).
+  w.docs['salary/jacquard/breakdowns/' + a].nextRing = Date.now() + 3600000;
+  w.docs['salary/jacquard/breakdowns/' + b].nextRing = Date.now() + 6 * 3600000;
   assert.equal(w.ctx.ringDue().rang, 0); // nothing due yet
   // An hour on: the urgent one is due.
   const board = w.docs[BOARD];
@@ -781,7 +791,8 @@ test('breakdowns: the 15-minute timer rings again what is due, each hour or 6 ho
   const out = w.ctx.ringDue();
   assert.equal(out.rang, 2); // the fitter and the supervisor
   assert.match(w.sent[0].body.message.data.title, /M3/);
-  assert.ok(w.docs['salary/jacquard/breakdowns/' + a].nextRing > Date.now() + 59 * 60 * 1000);
+  const na = w.docs['salary/jacquard/breakdowns/' + a].nextRing;
+  assert.ok(onHour(na) && na > Date.now() && na <= Date.now() + 3600000); // the next clock hour
   assert.equal(w.docs['salary/jacquard/breakdowns/' + a].rings, 2);
   assert.ok(w.docs['salary/jacquard/breakdowns/' + b].nextRing > Date.now() + 5 * 3600 * 1000);
 });
