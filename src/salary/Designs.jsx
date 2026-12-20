@@ -1,3 +1,4 @@
+import { DesignChangeNote } from './DesignChange.jsx';
 // The design library (Production app › Designs, and the web app's Designs page): one full saree
 // file per design with its versions, voice notes and remarks; which design runs on which loom;
 // sending a design to looms (their workers get a notification); test files kept on looms.
@@ -746,6 +747,8 @@ function LoomBoard({ ctx, looms, onOpen }) {
   const libById = useMemo(() => Object.fromEntries(ctx.designData.lib.map((d) => [d.id, d])), [ctx.designData.lib]);
   const tests = ctx.designData.lib.filter((d) => d.kind === 'test');
   const [view, setView] = useState('');
+  // A loom whose sheet quality is about to be set: its change shows first.
+  const [askQ, setAskQ] = useState('');
   useEffect(() => () => view && URL.revokeObjectURL(view), [view]);
   const canSheet = ctx.can('sal_sheet', 'edit');
   const designs = ctx.designNames || {};
@@ -815,11 +818,19 @@ function LoomBoard({ ctx, looms, onOpen }) {
               </div>
             )}
             {d && isOld(cur, d) && <p class="small warn" style="margin:6px 0">Older than the latest v{d.latest.n}.</p>}
-            {wrongQ && (
-              <button class="linkbtn" style="padding:4px 0" onClick={() => setQuality(m, d, cur)}>
+            {wrongQ && (askQ !== m.id ? (
+              <button class="linkbtn" style="padding:4px 0" onClick={() => setAskQ(m.id)}>
                 Sheet quality: {(designs[sheetQ] || {}).name || 'not set'}. Set {designs[d.quality].name} from {shortDate(istDay(cur.loadedAt))} ›
               </button>
-            )}
+            ) : (
+              <div>
+                <DesignChangeNote ctx={ctx} machine={ctx.data.machines[m.id]} designId={d.quality} from={istDay(cur.loadedAt)} />
+                <div class="row" style="gap:8px">
+                  <button class="btn small" onClick={() => { setAskQ(''); setQuality(m, d, cur); }}>Set it</button>
+                  <button class="btn small alt" onClick={() => setAskQ('')}>Back</button>
+                </div>
+              </div>
+            ))}
             {pend && (
               <div class="pendrow">
                 {pend.state === 'checking' ? (

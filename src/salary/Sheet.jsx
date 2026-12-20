@@ -1,3 +1,5 @@
+import { DesignChangeNote } from './DesignChange.jsx';
+import { readingJump } from '../lib/reading.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { sal } from './store.js';
 import { cellChange } from '../store/salaryActions.js';
@@ -22,6 +24,7 @@ import { inDesk } from '../app/desk.js';
 const PAGE_KEY = 'salary-sheet-page';
 const HIDE_KEY = 'salary-sheet-hidden';
 const ATT = { P: 'Present', H: 'Half day', A: 'Absent' };
+const fmtUnits = (n) => (Math.round(Number(n) * 10) / 10).toLocaleString('en-IN');
 const r2 = (n) => Math.round(n * 100) / 100;
 // One box of one date: where it waits while it uploads.
 const boxKey = (date, box) => date + '|' + box.kind + '|' + (box.kind === 'att' || box.kind === 'pwr' ? '' : box.machineId) + '|' + (box.workerId || '');
@@ -762,7 +765,16 @@ export function SheetView({ ctx, mode }) {
 
   // ---- bottom sheets ----
   let sheetEl = null;
-  if (sheet && sheet.type === 'design' && machine) {
+  if (sheet && sheet.type === 'design' && machine && sheet.pick) {
+    const date = sheet.date;
+    sheetEl = (
+      <Sheet title={'Design on ' + machine.name} onClose={() => setSheet(null)}>
+        <DesignChangeNote ctx={ctx} machine={machine} designId={sheet.pick} from={date} />
+        <button class="btn" onClick={() => chooseDesign(date, sheet.pick)}>Set it</button>
+        <button class="btn alt" style="margin-top:8px" onClick={() => setSheet({ type: 'design', date })}>Back</button>
+      </Sheet>
+    );
+  } else if (sheet && sheet.type === 'design' && machine) {
     const date = sheet.date;
     const cur = designOn(machine, date);
     const setHere = (machine.designs || []).some((d) => d.from === date);
@@ -774,7 +786,7 @@ export function SheetView({ ctx, mode }) {
         <p class="small muted" style="margin-top:0">From {shortDate(date)}. The days after keep this design until it is changed again.</p>
         <div class="dlist">
           {list.map(([id, d]) => (
-            <button key={id} class={id === cur ? 'on' : ''} onClick={() => chooseDesign(date, id)}>
+            <button key={id} class={id === cur ? 'on' : ''} onClick={() => (id === cur ? setSheet(null) : setSheet({ type: 'design', date, pick: id }))}>
               <span class="grow">{d.name}</span>
               {owner && data.designs[id] && <small>₹{data.designs[id].rate}/m</small>}
               {id === cur && <b>✓</b>}
@@ -875,6 +887,8 @@ export function SheetView({ ctx, mode }) {
       const p = parseMeters(shown);
       const prev = readingBefore(sel.date);
       const low = p.ok && p.total > 0 && prev && p.total < prev.r;
+      // Too high: more than twice the usual units a day since the last reading (an extra digit?).
+      const jump = !low && p.ok && p.total > 0 ? readingJump(days, sel.date, p.total) : null;
       pad = (
         <div class="numpad" ref={padRef}>
           <div class="padinfo">
@@ -886,7 +900,12 @@ export function SheetView({ ctx, mode }) {
             <div class={'padval' + (fresh ? ' fresh' : '')}>{shown || '—'}</div>
           </div>
           {low && <div class="padwarn">Lower than the reading on {shortDate(prev.date)} ({prev.r}). Check it.</div>}
-          {!low && prev && p.ok && p.total > 0 && <div class="padnote">Used since {shortDate(prev.date)}: {r2(p.total - prev.r)}</div>}
+          {jump && jump.high && (
+            <div class="padwarn">
+              {fmtUnits(jump.units)} units since {shortDate(jump.prev.date)} ({jump.prev.r}): {jump.days > 1 ? fmtUnits(jump.perDay) + ' a day, ' : ''}more than twice the usual {fmtUnits(jump.usual)} a day. Check the digits.
+            </div>
+          )}
+          {!low && !(jump && jump.high) && prev && p.ok && p.total > 0 && <div class="padnote">Used since {shortDate(prev.date)}: {r2(p.total - prev.r)}</div>}
           <div class="padkeys">
             {['7', '8', '9'].map((k) => <button key={k} onClick={() => press(k)}>{k}</button>)}
             <button class="op" aria-label="Delete" onClick={() => press('back')}>⌫</button>

@@ -786,6 +786,61 @@ test('breakdowns: the 15-minute timer rings again what is due, each hour or 6 ho
   assert.ok(w.docs['salary/jacquard/breakdowns/' + b].nextRing > Date.now() + 5 * 3600 * 1000);
 });
 
+test('breakdowns: Waiting for a part stops the calls; after 6 unanswered calls the owner hears instead', () => {
+  const { w, phone } = factory();
+  phone('2222', 'f2');
+  phone('3333', 's3');
+  // The owner's phone, turned on for notifications with the master login.
+  w.props['p:o'] = JSON.stringify({ fcm: 'owner-phone-token-1234567', email: 'me@example.com', name: 'Gaurav' });
+  w.docs['books/jacquard'] = { logins: { me: 'me@example.com' } };
+  const id = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true }).id;
+  const rec = () => w.docs['salary/jacquard/breakdowns/' + id];
+  assert.equal(rec().calls, 1);
+  const tick = () => {
+    rec().nextRing = Date.now() - 1000;
+    w.sent.length = 0;
+    return w.ctx.ringDue();
+  };
+  // Waiting for a part: only its people may say so; then nobody rings, however late.
+  assert.equal(w.post({ action: 'bdWait', card: cardOf('1111'), id }).error, 'not-allowed');
+  w.sent.length = 0;
+  assert.ok(w.post({ action: 'bdWait', card: cardOf('2222'), id, note: 'Shaft from Surat' }).waitingAt);
+  assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind).sort(), ['f2:stop', 's3:stop']);
+  assert.equal(w.docs[BOARD].open[0].waitingBy, 'Fitter Ravi');
+  assert.equal(tick().rang, 0);
+  assert.equal(w.sent.length, 0);
+  // Part came: the calls start again from a fresh count, and the others hear.
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'bdResume', card: cardOf('2222'), id }).state, 'open');
+  assert.equal(rec().waitingAt, 0);
+  assert.equal(rec().calls, 0);
+  assert.deepEqual(w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + x.body.message.data.kind), ['s3:note']);
+  // Six calls with nobody answering...
+  for (let i = 1; i <= 6; i++) {
+    assert.equal(tick().rang, 2, 'call ' + i);
+    assert.equal(rec().calls, i);
+  }
+  // ...then the calls stop and the owner's phone gets a notification instead.
+  tick();
+  const kinds = w.sent.map((x) => x.body.message.token.slice(0, 2) + ':' + (x.body.message.data.kind || 'push')).sort();
+  assert.deepEqual(kinds, ['f2:stop', 'ow:push', 's3:stop']);
+  const toOwner = w.sent.find((x) => x.body.message.token.startsWith('ow')).body.message.data;
+  assert.match(toOwner.title, /M3/);
+  assert.match(toOwner.body, /6 calls in \d+ hours? and nobody answered/);
+  assert.ok(rec().ownerAt > 0);
+  assert.equal(tick().rang, 0); // no more calls
+  assert.equal(w.sent.length, 0);
+  // Someone answers after all: the count starts again.
+  w.post({ action: 'bdStart', card: cardOf('2222'), id });
+  assert.equal(rec().ownerAt, 0);
+  assert.equal(rec().calls, 0);
+  assert.equal(tick().rang, 1); // only the one on it
+  // The evening message lists a repair open for over 2 hours.
+  const open = [{ state: 'open', machineName: 'M3', typeName: 'Loom fitter', at: Date.now() - 3 * 3600 * 1000, waitingAt: 5 }, { state: 'open', machineName: 'M7', typeName: 'Electric', at: Date.now() - 600000 }];
+  const lines = w.ctx.problemLines('2026-12-20', {}, [], [], [], '2026-12-17', open);
+  assert.match(lines.find((l) => l.startsWith('Repairs open')), /^Repairs open: M3 Loom fitter \(since \d+ \w+, waiting for a part\)$/);
+});
+
 test('saree faults: only a supervisor sends; the worker rings until he taps Coming', () => {
   const { w, phone } = factory();
   phone('1111', 'r1');

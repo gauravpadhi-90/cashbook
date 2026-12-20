@@ -724,12 +724,20 @@ function RepairJob({ t, b, me, myId, drive, card, busy, act, canPass, watching }
         <div class="small"><span class="pill bad">{b.passWhy === 'late' ? '⏱️ ' + t('jcPassedLate') : '🙋 ' + t('jcPassedAsked')}</span></div>
       )}
       <div class="small">
-        {b.startedAt
-          ? <span class="pill good">🔧 {t('jcOnItSince', { name: mineNow ? t('jcYou') : b.startedBy, time: mins(now - b.startedAt) })}</span>
-          : <span class="pill warn">⌛ {t('jcNobodyYet', { time: mins(now - (passed && b.passedAt ? b.passedAt : b.at)) })}</span>}
+        {b.waitingAt
+          ? <span class="pill warn">⏸ {t('jcWaitingSince', { time: mins(now - b.waitingAt), name: b.waitingBy || '' })}</span>
+          : b.startedAt
+            ? <span class="pill good">🔧 {t('jcOnItSince', { name: mineNow ? t('jcYou') : b.startedBy, time: mins(now - b.startedAt) })}</span>
+            : <span class="pill warn">⌛ {t('jcNobodyYet', { time: mins(now - (passed && b.passedAt ? b.passedAt : b.at)) })}</span>}
       </div>
+      {b.ownerAt > 0 && !b.waitingAt && <div class="small"><span class="pill bad">📞 {t('jcOwnerTold')}</span></div>}
       <MediaBtns t={t} drive={drive} card={card} of="breakdown" item={b} />
-      {watching ? (
+      {b.waitingAt && !watching ? (
+        <div class="two">
+          <button class="btn" disabled={busy} onClick={() => act(b.id, { action: 'bdResume', id: b.id })}>🔩 {t('jcPartCame')}</button>
+          <button class="btn good" disabled={busy} onClick={() => act(b.id, { action: 'bdRepaired', id: b.id })}>🔧 {t('jcRepaired')}</button>
+        </div>
+      ) : watching ? (
         <button class="btn" disabled={busy} onClick={() => act(b.id, { action: 'bdStart', id: b.id })}>🙋 {t('jcIllDoIt')}</button>
       ) : (
         <div class="two">
@@ -738,6 +746,7 @@ function RepairJob({ t, b, me, myId, drive, card, busy, act, canPass, watching }
           {canPass && (
             <button class="btn bad" disabled={busy} onClick={() => window.confirm(t('jcNeedMasterSure')) && act(b.id, { action: 'bdPass', id: b.id })}>🆘 {t('jcNeedMaster')}</button>
           )}
+          <button class="btn alt" disabled={busy} onClick={() => window.confirm(t('jcWaitPartSure')) && act(b.id, { action: 'bdWait', id: b.id })}>⏸ {t('jcWaitPart')}</button>
         </div>
       )}
     </div>

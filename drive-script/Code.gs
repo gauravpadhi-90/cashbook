@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 26;
+var VERSION = 27;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -76,6 +76,8 @@ var ACTIONS = {
   bdConfirm: bdConfirm,
   bdStart: bdStart,
   bdPass: bdPass,
+  bdWait: bdWait,
+  bdResume: bdResume,
   repairReport: repairReport,
   fault: fault,
   faultComing: faultComing,
@@ -104,7 +106,7 @@ var ACTIONS = {
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -798,7 +800,13 @@ function dayProblems(date) {
   var machines = listDocs('salary/jacquard/machines').filter(function (m) { return m.active !== false; }).sort(byName);
   var workers = listDocs('salary/jacquard/workers');
   var reports = listDocs('salary/jacquard/beamReports');
-  return problemLines(date, days, machines, workers, reports, addDay(date, -SHEET_LAG));
+  var open = [];
+  try {
+    open = readBoard().open;
+  } catch (e) {
+    // the repairs board can't be read: the rest still goes
+  }
+  return problemLines(date, days, machines, workers, reports, addDay(date, -SHEET_LAG), open);
 }
 
 // "17 Dec", for the message.
@@ -807,7 +815,7 @@ function dayWords(ymd) {
   return Number(ymd.slice(8)) + ' ' + months[Number(ymd.slice(5, 7)) - 1];
 }
 
-function problemLines(date, days, machines, workers, reports, sheetDate) {
+function problemLines(date, days, machines, workers, reports, sheetDate, repairs) {
   sheetDate = sheetDate || date;
   var day = days[sheetDate] || {};
   var on = sheetDate === date ? '' : ' on ' + dayWords(sheetDate);
@@ -843,6 +851,15 @@ function problemLines(date, days, machines, workers, reports, sheetDate) {
   if (missing.length) out.push('No attendance' + on + ': ' + missing.join(', '));
   var waiting = reports.filter(function (r) { return r.state === 'new'; }).length;
   if (waiting) out.push(waiting + ' beam report' + (waiting > 1 ? 's' : '') + ' not checked');
+  // Repairs open for over 2 hours (waiting for a part, or with the calls stopped, they ring nobody).
+  var now = Date.now();
+  var stuck = (repairs || []).filter(function (s) { return s.state === 'open' && now - (s.at || now) > 2 * HOUR; });
+  if (stuck.length) {
+    out.push('Repairs open: ' + stuck.map(function (s) {
+      var since = new Date((s.at || now) + IST_OFF).toISOString().slice(0, 10);
+      return s.machineName + ' ' + s.typeName + ' (since ' + dayWords(since) + (s.waitingAt ? ', waiting for a part' : s.ownerAt ? ', calls stopped' : '') + ')';
+    }).join(', '));
+  }
   return out;
 }
 
@@ -857,7 +874,9 @@ function problemLines(date, days, machines, workers, reports, sheetDate) {
 // (set in the Salary app › More › Repairs). The repair people of that kind and the supervisors get
 // a ringing call on the Android app, again every hour (urgent: the loom is stopped) or every 6 hours
 // (can wait), until one marks it Repaired; then the worker who reported it confirms (No: it rings
-// again). A saree fault: the supervisor sends a worker a photo and a voice message; the worker's
+// again). Waiting for a part stops the calls until Part came. After 6 calls with no answer (nobody
+// tapped I'm on it, Need master or Part came since), the calls stop and the owner's phones get a
+// notification instead; the evening message lists the repairs still open. A saree fault: the supervisor sends a worker a photo and a voice message; the worker's
 // phone rings every 15 minutes until he taps Coming.
 //
 // A kind of repair can have a back-up (the main master): its first people (the helper) get the
@@ -878,6 +897,7 @@ var CARD = /^[0-9a-f]{64}$/;
 var RID = /^[A-Za-z0-9]{12,40}$/;
 var PASS_URGENT = 30 * 60 * 1000;
 var PASS_WAIT = 3 * HOUR;
+var MAX_CALLS = 6;
 
 function sha256hex(s) {
   return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
@@ -1191,6 +1211,7 @@ function summary(d) {
     repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
     stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
+    waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
   };
 }
 
@@ -1294,7 +1315,7 @@ function bdReport(req) {
   var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
   var d = {
     machineId: mid, machineName: m.name || 'Loom', type: t.id, typeName: t.name, urgent: urgent, note: cleanName(req.note || ''),
-    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1, stage: 'first',
+    reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: now + (urgent ? HOUR : 6 * HOUR), rings: 1, calls: 1, stage: 'first',
     photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
     history: [{ at: now, what: 'reported', by: w.name }],
@@ -1352,6 +1373,7 @@ function bdRepaired(req) {
   d.repairedAt = now;
   d.repairedBy = w.name;
   d.repairedById = w.id;
+  d.waitingAt = 0;
   d.history = (d.history || []).concat([{ at: now, what: 'repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
   ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
@@ -1377,6 +1399,8 @@ function bdConfirm(req) {
   d.state = 'open';
   d.reopened = (d.reopened || 0) + 1;
   d.rings = (d.rings || 0) + 1;
+  d.calls = 1;
+  d.ownerAt = 0;
   d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
   d.history = (d.history || []).concat([{ at: now, what: 'not repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
@@ -1396,6 +1420,8 @@ function bdStart(req) {
   d.startedAt = now;
   d.startedBy = w.name;
   d.startedById = w.id;
+  d.calls = 0;
+  d.ownerAt = 0;
   if (w.backup.indexOf(d.type) >= 0 && (d.stage || 'first') === 'first') {
     d.stage = 'master';
     d.passedAt = d.passedAt || now;
@@ -1433,8 +1459,73 @@ function passBd(d, now, why, by, note) {
   d.startedBy = '';
   d.startedById = '';
   d.rings = (d.rings || 0) + 1;
+  d.calls = 1;
+  d.ownerAt = 0;
   d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
   d.history = (d.history || []).concat([{ at: now, what: why === 'late' ? 'passed: nobody started' : 'passed to master', by: by, note: note || '' }]);
+}
+
+// Waiting for a part: the repair person (or a supervisor) can't repair it until a part comes, so
+// nobody's phone rings for it until Part came (or Repaired).
+function bdWait(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  if (d.waitingAt) return { state: d.state, waitingAt: d.waitingAt };
+  var now = Date.now();
+  d.waitingAt = now;
+  d.waitingBy = w.name;
+  d.waitingById = w.id;
+  d.waitingNote = cleanName(req.note || '');
+  d.history = (d.history || []).concat([{ at: now, what: 'waiting for a part', by: w.name, note: d.waitingNote }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
+  return { state: d.state, waitingAt: now };
+}
+
+// Part came: the calls start again, from a fresh count; the one who is on it hears first.
+function bdResume(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!mayRepair(w, d.type)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  if (!d.waitingAt) return { state: d.state };
+  var now = Date.now();
+  d.waitingAt = 0;
+  d.calls = 0;
+  d.ownerAt = 0;
+  d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
+  d.history = (d.history || []).concat([{ at: now, what: 'part came', by: w.name }]);
+  saveBd(x, readBoard(), ps);
+  var who = d.startedById ? [d.startedById] : repairers(ps, d.type, '', d.stage || 'first');
+  ring(who.filter(function (id) { return id !== w.id; }), 'note', d.id, '🔩 ' + bdTitle(d), 'The part came (' + w.name + '). Repair it now.', 'repairs');
+  return { state: d.state };
+}
+
+// The owner's email: the one the evening message goes to, else the master login of the cashbook.
+function masterEmail() {
+  var a = alertSettings();
+  if (a.email) return String(a.email).toLowerCase();
+  var book = ownRead('books/jacquard') || {};
+  return String((book.logins && book.logins.me) || '').toLowerCase();
+}
+
+// A notification to the owner's phones (the ones turned on for notifications with the master login).
+function tellOwner(title, body, tag) {
+  var email = masterEmail();
+  if (!email) return 0;
+  var mine = phones().filter(function (p) { return String(p.email || '').toLowerCase() === email; });
+  if (!mine.length) return 0;
+  try {
+    return send(mine, title, body, tag, 'today').sent;
+  } catch (e) {
+    return 0;
+  }
 }
 
 // How the repair people worked in the last days (for the back-up people and the supervisors):
@@ -2073,10 +2164,12 @@ function ringDueNow(now, biram, props) {
     props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
   }
   var biramChanged = !!biram || JSON.stringify(b.open) !== was;
-  var due = b.open.filter(function (s) { return s.state === 'open' && s.nextRing <= now; });
+  // Waiting for a part, or already sent to the owner: no calls.
+  var calling = function (s) { return s.state === 'open' && !s.waitingAt && !s.ownerAt; };
+  var due = b.open.filter(function (s) { return calling(s) && s.nextRing <= now; });
   // Nobody started it in time: it goes to the back-up (main master).
   var late = b.open.filter(function (s) {
-    return s.state === 'open' && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
+    return calling(s) && (s.stage || 'first') === 'first' && !s.startedAt && now - s.at >= (s.urgent ? PASS_URGENT : PASS_WAIT);
   });
   var calls = b.faults.filter(function (f) { return f.state === 'calling' && f.nextRing <= now; });
   if (!due.length && !calls.length && !late.length) {
@@ -2102,16 +2195,26 @@ function ringDueNow(now, biram, props) {
     if (passed[s.id]) return;
     var x = loadBd(s.id);
     var d = x.d;
-    if (d.state !== 'open') return;
+    if (d.state !== 'open' || d.waitingAt || d.ownerAt) return;
     if (quiet) {
       // Night: no reminder now; it rings at 8:30 AM if still open.
       d.nextRing = nextMorning(now);
       saveBd(x, b, ps);
       return;
     }
-    d.rings = (d.rings || 0) + 1;
-    d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
     var since = Math.max(1, Math.round((now - d.at) / HOUR));
+    if ((d.calls || 0) >= MAX_CALLS) {
+      // 6 calls and nobody answered: the calls stop, the owner hears instead.
+      d.ownerAt = now;
+      d.history = (d.history || []).concat([{ at: now, what: 'owner told: ' + d.calls + ' calls, no answer', by: 'timer' }]);
+      saveBd(x, b, ps);
+      ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
+      tellOwner('📞 ' + bdTitle(d), d.calls + ' calls in ' + since + ' hour' + (since > 1 ? 's' : '') + ' and nobody answered' + (d.startedBy ? ' (' + d.startedBy + ' was on it)' : '') + '. The calls have stopped: call the repair people yourself. ' + bdBody(d), 'repair-' + d.id);
+      return;
+    }
+    d.rings = (d.rings || 0) + 1;
+    d.calls = (d.calls || 0) + 1;
+    d.nextRing = now + (d.urgent ? HOUR : 6 * HOUR);
     saveBd(x, b, ps);
     // Once someone started it, only he gets the reminder.
     var who = d.startedById ? [d.startedById] : repairers(ps, d.type, d.reporterId, d.stage || 'first');

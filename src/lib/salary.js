@@ -70,6 +70,36 @@ export function rateOn(machines, designs, machineId, date) {
 const pay = (meters, rate) => Math.round(Number(meters) * Number(rate) * 100);
 const r2 = (n) => Math.round(n * 100) / 100;
 
+// What putting a design on a loom from a date changes, before it is saved: the design it replaces,
+// and the meters already typed on that loom from that date (until a later change takes over) with
+// their pay at the old and the new rate (paise; without rates, when this login doesn't see pay).
+export function designChange({ days, machine, designs = {}, designId, from, today }) {
+  const after = { ...machine, designs: ((machine && machine.designs) || []).filter((d) => d.from !== from).concat({ from, designId }) };
+  const newRate = designs[designId] && typeof designs[designId].rate === 'number' ? designs[designId].rate : null;
+  const out = { oldId: designOn(machine, from), meters: 0, oldPay: 0, newPay: 0, until: '', newRate, oldRates: [] };
+  if (!machine || !from || from > today) return out;
+  for (const date of datesIn(from, today)) {
+    if (designOn(after, date) !== designId) {
+      out.until = out.until || date;
+      continue;
+    }
+    const day = (days || {})[date];
+    if (!day) continue;
+    let m = 0;
+    for (const v of Object.values((day.meters || {})[machine.id] || {})) m += meterValue(v);
+    for (const inc of Object.values(day.incentive || {})) if (inc && inc.machineId === machine.id) m += meterValue(inc.meters);
+    if (!m) continue;
+    const oldId = designOn(machine, date);
+    const oldRate = oldId && designs[oldId] && typeof designs[oldId].rate === 'number' ? designs[oldId].rate : null;
+    if (oldRate != null && !out.oldRates.includes(oldRate)) out.oldRates.push(oldRate);
+    out.meters += m;
+    if (oldRate != null) out.oldPay += pay(m, oldRate);
+    if (newRate != null) out.newPay += pay(m, newRate);
+  }
+  out.meters = r2(out.meters);
+  return out;
+}
+
 // Meters as written in the folding book: 18, 18.5, or 18+6 when a taka was cut during the shift.
 // Saved as a number, or as the text "18+6"; this gives the meters to count (24).
 export function meterValue(v) {

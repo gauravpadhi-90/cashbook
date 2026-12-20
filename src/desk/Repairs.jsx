@@ -93,7 +93,19 @@ export function RepairsPage({ ctx }) {
     { key: 'by', label: 'Reported by', sort: (r) => r.reporter, cell: (r) => r.reporter },
     { key: 'note', label: 'Note', cell: (r) => r.note || '' },
     { key: 'media', label: 'Photo / voice', cell: (r) => <MediaLinks url={url} of="breakdown" item={r} /> },
-    { key: 'state', label: 'State', sort: (r) => r.state, cell: (r) => <span class={'lvl ' + (STATE[r.state] || STATE.open)[0]}>{(STATE[r.state] || STATE.open)[1]}</span> },
+    {
+      key: 'state',
+      label: 'State',
+      sort: (r) => r.state,
+      cell: (r) =>
+        r.state === 'open' && r.waitingAt ? (
+          <span class="lvl warn" title={r.waitingBy ? 'Since ' + when(r.waitingAt) + ', ' + r.waitingBy : ''}>⏸ Waiting for a part</span>
+        ) : r.state === 'open' && r.ownerAt ? (
+          <span class="lvl bad" title={'Calls stopped ' + when(r.ownerAt)}>📞 No answer: you were told</span>
+        ) : (
+          <span class={'lvl ' + (STATE[r.state] || STATE.open)[0]}>{(STATE[r.state] || STATE.open)[1]}</span>
+        ),
+    },
     { key: 'fixer', label: 'Repaired by', sort: (r) => r.repairedBy || '', cell: (r) => r.repairedBy || '—' },
     { key: 'took', label: 'Took', r: true, sort: (r) => r.took, cell: (r) => (r.repairedAt ? hours(r.took) : hours(Date.now() - r.at) + ' so far') },
     { key: 'rings', label: 'Calls', r: true, sort: (r) => r.rings || 0, cell: (r) => r.rings || 0 },

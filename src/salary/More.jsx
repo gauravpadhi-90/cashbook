@@ -1,3 +1,4 @@
+import { DesignChangeNote } from './DesignChange.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import { sal, beamStore } from './store.js';
 import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
@@ -384,6 +385,7 @@ function MachineForm({ ctx, machine, onClose }) {
               <label class="f">From date
                 <input type="date" value={from} max={today} onInput={(e) => setFrom(e.target.value)} />
               </label>
+              {designId && from && from <= today && <DesignChangeNote ctx={ctx} machine={machine} designId={designId} from={from} />}
               <button class="btn alt" onClick={setDesign}>Set design from this date</button>
             </>
           )}
