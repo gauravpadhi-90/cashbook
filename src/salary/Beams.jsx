@@ -214,13 +214,14 @@ export function ReportPopup({ ctx }) {
 
 // report: a worker's Beam passed report being checked. Its loom, day and worker are filled in, and
 // its photo is kept on the passing (no beam card photo needed).
-function PassingForm({ ctx, machineId, report, onClose, inline }) {
+export function PassingForm({ ctx, machineId, report, onClose, inline }) {
   // In the web app the form sits on the page (inline) and only a checked report shows a ×.
   const sheetClose = inline && !report ? null : onClose;
   const { data, today, toast, name } = ctx;
   const machines = sortByName(data.machineList.filter((m) => m.active !== false && hasBeams(m)));
   const passers = sortByName(data.workerList.filter((w) => w.kind === 'beam' && w.active !== false));
-  const [mid, setMid] = useState(machineId || (machines[0] ? machines[0].id : ''));
+  // No loom is picked for you: the machine first, then which beam (unless one is waiting for pessing).
+  const [mid, setMid] = useState(machineId || (report && report.machineId) || '');
   const [date, setDate] = useState(report && report.at ? dateOfMs(report.at) : today);
   const fromReport = report ? passers.find((p) => String(p.name || '').trim().toLowerCase() === String(report.worker || '').trim().toLowerCase()) : null;
   const reportPhoto = useReportPhoto(ctx, report && report.photo ? report : null);
@@ -231,19 +232,28 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
   });
   const machine = data.machines[mid] || null;
   const slots = machineBeams(machine, data.beamQualities);
+  // Beams marked beran (the office said Yes to the worker's Beam beran) and not yet given pessing:
+  // only those show, ticked. With none, the person picks which beam had pessing.
+  const cur = mid ? currentBeams(data.beams, mid) : {};
+  const waitingSlots = slots.filter((s) => { const b = cur[s.slot]; return b && b.finished && b.finished.date; }).map((s) => s.slot);
   const fresh = () => {
     const o = {};
-    for (const s of slots) o[s.slot] = { on: true, beamNo: '', meters: '', colour: '', blob: null, url: '' };
+    for (const s of slots) o[s.slot] = { on: waitingSlots.includes(s.slot), beamNo: '', meters: '', colour: '', blob: null, url: '' };
     return o;
   };
   const [items, setItems] = useState(fresh);
+  const [showAll, setShowAll] = useState(false);
+  const chooser = !waitingSlots.length || showAll;
   const [busy, setBusy] = useState(false);
   // Beam pessing (joined to the old beam) or Beam pasrami (no beam on the loom to join to: rare,
   // paid a lump sum, with a remark).
   // Only the Salary app, with the pay tick, can record a pasrami (not Production, not the job card).
   const pasramiOk = !ctx.production && ctx.can('sal_pay', 'add');
   const [how, setHow] = useState('pessing');
-  useEffect(() => setItems(fresh()), [mid]);
+  useEffect(() => {
+    setItems(fresh());
+    setShowAll(false);
+  }, [mid, waitingSlots.join(',')]);
   const set = (slot, patch) => setItems((x) => ({ ...x, [slot]: { ...x[slot], ...patch } }));
 
   async function pick(slot, file) {
@@ -309,6 +319,7 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
       <div class="grid2">
         <label class="f">Machine
           <select value={mid} onChange={(e) => setMid(e.target.value)}>
+            <option value="">Choose machine</option>
             {machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         </label>
@@ -326,15 +337,35 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
       ) : (
         <p class="small muted">No pessing worker yet: add him in the Salary app › More › Workers as "Per beam (pessing)".</p>
       )}
-      {slots.map((s) => {
+      {!mid && <p class="small muted">Choose the machine first.</p>}
+      {mid && !slots.length && <p class="small muted">This machine has no beams set.</p>}
+      {mid && waitingSlots.length > 0 && !showAll && (
+        <p class="small" style="margin:6px 0">🧵 Beam beran on this machine: {slotsText(waitingSlots)}. Type its beam no. and meters.</p>
+      )}
+      {mid && chooser && slots.length > 0 && (
+        <>
+          <div class="k" style="margin:8px 0 4px">Which beam had pessing?</div>
+          <div class="machinegrid beamgrid" style="margin-bottom:8px">
+            {slots.map((s) => {
+              const it = items[s.slot] || {};
+              return (
+                <button key={s.slot} class={it.on ? 'on' : ''} onClick={() => set(s.slot, { on: !it.on })}>
+                  {s.name}{waitingSlots.includes(s.slot) ? ' 🧵' : ''}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {slots.filter((s) => (items[s.slot] || {}).on).map((s) => {
         const it = items[s.slot] || {};
         const q = s.quality;
         return (
-          <div class={'card beamform' + (it.on ? '' : ' off')} key={s.slot}>
-            <label class="row" style="gap:10px">
-              <input type="checkbox" checked={!!it.on} onChange={(e) => set(s.slot, { on: e.target.checked })} />
+          <div class="card beamform" key={s.slot}>
+            <div class="row" style="gap:10px">
               <span class="grow"><b>{s.name}</b> · {q ? q.name + ' · ' + fmtInt(patternEnds(q.pattern)) + ' ends' : 'no beam quality'}</span>
-            </label>
+              {chooser && <button class="linkbtn" onClick={() => set(s.slot, { on: false })} aria-label={'Remove ' + s.name}>✕</button>}
+            </div>
             {q && <div class="small muted" style="margin:4px 0 8px">{patternText(q.pattern)}</div>}
             {it.on && q && (
               <>
@@ -365,8 +396,10 @@ function PassingForm({ ctx, machineId, report, onClose, inline }) {
           </div>
         );
       })}
-      <p class="small muted">All beams are ticked: they mostly get pessing on the same day. Untick one to save it on another date.</p>
-      <button class="btn" disabled={busy} onClick={save}>Save pessing</button>
+      {mid && !chooser && slots.length > waitingSlots.length && (
+        <button class="linkbtn" style="margin:2px 0 10px" onClick={() => setShowAll(true)}>＋ Pessing on another beam of this machine too</button>
+      )}
+      {mid && <button class="btn" disabled={busy || !slots.some((s) => (items[s.slot] || {}).on)} onClick={save}>Save pessing</button>}
       </>}
     </Sheet>
   );
