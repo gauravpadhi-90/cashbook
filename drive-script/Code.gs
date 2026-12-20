@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 28;
+var VERSION = 29;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -872,7 +872,7 @@ function problemLines(date, days, machines, workers, reports, sheetDate, repairs
 //
 // A breakdown: a worker reports a loom with a photo and a voice message, for one kind of repair
 // (set in the Salary app › More › Repairs). The repair people of that kind and the supervisors get
-// a ringing call on the Android app, again every hour (urgent: the loom is stopped) or every 6 hours
+// a ringing call on the Android app, again every hour (urgent: the loom is stopped) or every 3 hours
 // (can wait), until one marks it Repaired; then the worker who reported it confirms (No: it rings
 // again). Waiting for a part stops the calls until Part came. After 6 calls with no answer (nobody
 // tapped I'm on it, Need master or Part came since), the calls stop and the owner's phones get a
@@ -1055,12 +1055,12 @@ function quietNow(now) {
 
 // The next 8:30 AM, India time.
 // Repairs ring on the clock hour (2:00, 3:00, ...), every open machine together: a new breakdown
-// rings once at once, then joins the next hour's round. Can-wait ones keep 6 hours between calls,
+// rings once at once, then joins the next hour's round. Can-wait ones keep 3 hours between calls,
 // on the hour too. The 15-minute timer rings a round up to EARLY before the hour, so the run
 // nearest the hour rings it.
 var EARLY = 7.5 * 60 * 1000;
 function nextRound(from, urgent) {
-  var local = from + (urgent ? 0 : 6 * HOUR) + IST_OFF;
+  var local = from + (urgent ? 0 : 3 * HOUR) + IST_OFF;
   return Math.floor(local / HOUR) * HOUR + HOUR - IST_OFF;
 }
 
@@ -2118,7 +2118,7 @@ function designChecked(req) {
   return { ok: true };
 }
 
-// Every 15 minutes: rings again what is still open (each hour, or 6 hours when it can wait) and a
+// Every 15 minutes: rings again what is still open (each clock hour, or 3 hours when it can wait) and a
 // saree fault nobody answered (each 15 minutes, for 2 hours).
 function ringDue() {
   var now = Date.now();
