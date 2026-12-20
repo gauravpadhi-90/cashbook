@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { looms, usualMeters, todayJobs, dayProblems, stopPatch, checkPatch, STOP_IDS, attendanceStaff } from '../src/lib/today.js';
+import { looms, usualMeters, todayJobs, dayProblems, stopPatch, checkPatch, STOP_IDS, attendanceStaff, SHEET_LAG, sheetDueUpTo, expectedLooms, sheetState, lastCompleteDay, lateDays } from '../src/lib/today.js';
 import { LANGS, words, WORD_KEYS, HAS_WORD, validLang } from '../src/lib/i18n.js';
 import { createLocalBackend } from '../src/store/backend-local.js';
 import { makeSalaryStore, describeSalaryLog } from '../src/store/salaryActions.js';
@@ -108,4 +108,33 @@ test('Hindi and Odia have every word, with the numbers filled in', () => {
   assert.equal(words('hi')('leftCount', { n: 2 }), '2 बाकी');
   assert.equal(validLang('xx'), 'en');
   assert.equal(words('or')('nope'), 'nope');
+});
+
+test('a day\'s sheet is due 3 days later: not due yet, complete, or late', () => {
+  assert.equal(SHEET_LAG, 3);
+  assert.equal(sheetDueUpTo('2026-12-20'), '2026-12-17');
+  const list = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'n', name: 'New' }, { id: 'x', name: 'Off', active: false }];
+  const days = {};
+  // A and B ran from 1 to 14 Dec; the new loom never ran; the switched-off one ran once.
+  for (let d = 1; d <= 14; d++) days['2026-12-' + String(d).padStart(2, '0')] = { meters: { a: { w1: 20 }, b: { w2: '18+6' } } };
+  days['2026-12-03'].meters.x = { w3: 5 };
+  days['2026-12-15'] = { meters: { a: { w1: 20 } } }; // B missing: late
+  days['2026-12-16'] = { meters: { a: { w1: 20 } }, stops: { b: 'repair' } }; // B stopped, with its reason: complete
+  // 17 Dec: nothing typed (late). 18 to 20 Dec: not due yet.
+  const today = '2026-12-20';
+  assert.deepEqual(expectedLooms(days, list, '2026-12-15').map((m) => m.id), ['a', 'b']);
+  assert.deepEqual(expectedLooms(days, { a: { name: 'A' }, n: { name: 'New' } }, '2026-12-15').map((m) => m.id), ['a']); // a map works too
+  assert.equal(sheetState(days, list, '2026-12-14', today).state, 'complete');
+  assert.deepEqual(sheetState(days, list, '2026-12-15', today), { state: 'late', missing: [list[1]] });
+  assert.equal(sheetState(days, list, '2026-12-16', today).state, 'complete');
+  assert.equal(sheetState(days, list, '2026-12-17', today).state, 'late');
+  for (const d of ['2026-12-18', '2026-12-19', '2026-12-20']) assert.equal(sheetState(days, list, d, today).state, 'notdue');
+  assert.equal(lastCompleteDay(days, list, today), '2026-12-16');
+  assert.deepEqual(lateDays(days, list, today).map((l) => [l.date, l.missing.map((m) => m.id).join(','), l.none]), [
+    ['2026-12-15', 'b', false],
+    ['2026-12-17', 'a,b', true],
+  ]);
+  // Before any loom has run there is nothing to expect: no late days.
+  assert.deepEqual(lateDays({}, list, today), []);
+  assert.equal(lastCompleteDay({}, list, today), '2026-12-17');
 });

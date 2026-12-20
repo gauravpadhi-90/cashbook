@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { dayShort, shortDate, monthKey, monthLabel, weekday } from '../lib/dates.js';
 import { fmtInt } from '../lib/beams.js';
-import { STOP_WORDS, stopIcon } from '../lib/today.js';
+import { STOP_WORDS, stopIcon, sheetState } from '../lib/today.js';
 import { monthsSince } from '../lib/deskSales.js';
 import { loomGrid, workerGrid, powerMonth, beamTable } from '../lib/deskWork.js';
 import { gridSheets, powerSheets, beamSheets } from '../lib/deskSheets.js';
@@ -37,9 +37,13 @@ export function GridPage({ ctx }) {
   const [by, setBy] = useState('looms');
   const g = useMemo(() => loomGrid({ days: data.days, machineList: data.machineList, month, today }), [data.days, data.machineList, month, today]);
   const wg = useMemo(() => workerGrid({ days: data.days, workerList: data.workerList, month, today }), [data.days, data.workerList, month, today]);
+  // A day's sheet is due 3 days later: days not due yet, or late, are grey and never "under half".
+  const states = useMemo(() => Object.fromEntries(g.dates.map((d) => [d, d > today ? 'future' : sheetState(data.days, data.machineList, d, today).state])), [g.dates, data.days, data.machineList, today]);
   if (!data.ready) return <Wait data={data} />;
   const title = 'Production ' + monthLabel(month);
-  const ranDays = g.dayTotals.filter((t) => t > 0).length;
+  const done = g.dates.map((d, i) => (states[d] === 'complete' && g.dayTotals[i] > 0 ? g.dayTotals[i] : null)).filter((t) => t != null);
+  const ranDays = done.length;
+  const doneTotal = done.reduce((a, t) => a + t, 0);
   const stops = g.rows.reduce((s, r) => s + r.cells.filter((c) => c.stop).length, 0);
   const best = g.rows.reduce((b, r) => (!b || r.total > b.total ? r : b), null);
   const loomRows = g.rows.map((r) => r.ran).filter(Boolean);
@@ -47,7 +51,7 @@ export function GridPage({ ctx }) {
     <tr>
       <th class="l gsticky">{by === 'looms' ? 'Loom' : 'Worker'}</th>
       {g.dates.map((d) => (
-        <th key={d} class={'gday' + (sunday(d) ? ' sun' : '') + (d === today ? ' now' : '')} title={dayShort(d)}>
+        <th key={d} class={'gday' + (sunday(d) ? ' sun' : '') + (d === today ? ' now' : '') + (states[d] === 'notdue' ? ' notdue' : states[d] === 'late' ? ' late' : '')} title={dayShort(d) + (states[d] === 'notdue' ? ': not due yet (meters come 3 days later)' : states[d] === 'late' ? ': meters late' : '')}>
           {dd(d)}
         </th>
       ))}
@@ -67,7 +71,7 @@ export function GridPage({ ctx }) {
       <Chips
         items={[
           { label: 'Meters in ' + monthLabel(month), value: fmtInt(g.total) },
-          { label: 'Meters a day', value: ranDays ? fmtInt(g.total / ranDays) : '—' },
+          { label: 'Meters a day', value: ranDays ? fmtInt(doneTotal / ranDays) : '—' },
           { label: 'Looms that ran', value: loomRows.length + ' of ' + g.rows.length },
           { label: 'Days a loom was stopped', value: fmtInt(stops), tone: stops ? 'warn' : 'good' },
           best && best.total > 0 && { label: 'Best loom', value: best.name + ' · ' + fmtInt(best.total) + ' m' },
@@ -85,7 +89,7 @@ export function GridPage({ ctx }) {
                       <button class="linkbtn" onClick={() => openPanel({ kind: 'loom', id: r.id })}>{r.name}</button>
                     </td>
                     {r.cells.map((c) => (
-                      <td key={c.date} class={'gc' + (c.stop ? ' stop' : c.low ? ' low' : !c.m ? ' zero' : '') + (sunday(c.date) ? ' sun' : '')} title={dayShort(c.date) + ': ' + (c.m ? fmtInt(c.m) + ' m' : c.stop ? STOP_WORDS[c.stop] : 'nothing')}>
+                      <td key={c.date} class={'gc' + (c.stop ? ' stop' : c.low && states[c.date] === 'complete' ? ' low' : !c.m ? ' zero' : '') + (sunday(c.date) ? ' sun' : '') + (!c.stop && (states[c.date] === 'notdue' || states[c.date] === 'late') ? ' wait' : '')} title={dayShort(c.date) + ': ' + (c.m ? fmtInt(c.m) + ' m' : c.stop ? STOP_WORDS[c.stop] : 'nothing')}>
                         {c.m ? fmtInt(c.m) : c.stop ? stopIcon(c.stop) : '·'}
                       </td>
                     ))}
@@ -126,7 +130,7 @@ export function GridPage({ ctx }) {
           </table>
         </div>
         <p class="glegend muted">
-          <span class="gkey low" /> under half the loom's usual day <span class="gkey stop" /> stopped (the icon says why) <span class="gkey sun" /> Sunday · click a name for its last 14 days
+          <span class="gkey low" /> under half the loom's usual day <span class="gkey stop" /> stopped (the icon says why) <span class="gkey sun" /> Sunday <span class="gkey wait" /> not typed yet: meters come 3 days later (a late day's date is underlined) · click a name for its last 14 days
         </p>
       </div>
       {by === 'workers' && wg.staff.length > 0 && (
@@ -173,7 +177,7 @@ export function PowerPage({ ctx }) {
   const { data, today } = ctx;
   const months = useMemo(() => monthsSince(firstDay(data.days), today), [data.days, today]);
   const [month, setMonth] = useState(monthKey(today));
-  const p = useMemo(() => powerMonth({ days: data.days, month, today }), [data.days, month, today]);
+  const p = useMemo(() => powerMonth({ days: data.days, machineList: data.machineList, month, today }), [data.days, data.machineList, month, today]);
   if (!data.ready) return <Wait data={data} />;
   const title = 'Electricity ' + monthLabel(month);
   const max = Math.max(1, ...p.rows.map((r) => r.units));

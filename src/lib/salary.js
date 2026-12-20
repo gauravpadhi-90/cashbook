@@ -793,11 +793,15 @@ export function boxValue(day, box) {
 export function monthCompare(od, key, today) {
   const last = lastDayOfMonth(key);
   const days = Number(last.slice(8));
-  const cur = dailyTotals(od, key + '-01', last, today);
+  const all = dailyTotals(od, key + '-01', last, today);
   const pk = shiftOffice(key, -1);
   const plast = lastDayOfMonth(pk);
   const running = today >= key + '-01' && today <= last;
-  const upTo = running ? Math.min(Number(today.slice(8)), Number(plast.slice(8))) : Number(plast.slice(8));
+  // Meters come days late (a day's sheet is due 3 days later), so a running month goes to the
+  // newest day with meters: the days after it are not drawn, or compared, as nothing woven.
+  const newest = running ? all.rows.reduce((m, r) => (r.total > 0 && r.date > m ? r.date : m), '') : '';
+  const cur = running ? { ...all, rows: all.rows.filter((r) => newest && r.date <= newest) } : all;
+  const upTo = running ? Math.min(newest ? Number(newest.slice(8)) : 0, Number(plast.slice(8))) : Number(plast.slice(8));
   const prevTo = pk + '-' + pad(upTo);
   const prevAll = dailyTotals(od, pk + '-01', plast, today);
   const prevTotal = r2(prevAll.rows.filter((r) => r.date <= prevTo).reduce((a, r) => a + r.total, 0));

@@ -291,7 +291,13 @@ export function MonthView({ ctx }) {
         </div>
       )}
 
-      {!byBills && part === 'days' && !r.days.length && <div class="card empty">No days to show in {monthLabel(month)}. The P&L starts on {shortDate(start)}.</div>}
+      {!byBills && part === 'days' && !r.days.length && (
+        <div class="card empty">
+          {r0.waiting && r0.waiting.cost > 0
+            ? 'No day of ' + monthLabel(month) + ' has all its meters typed yet (they come 3 days later). Its costs so far, ' + rs(r0.waiting.cost) + ', wait for them.'
+            : 'No days to show in ' + monthLabel(month) + '. The P&L starts on ' + shortDate(start) + '.'}
+        </div>
+      )}
 
       {!byBills && part === 'days' && r.days.length > 0 && (
         <>
@@ -308,6 +314,12 @@ export function MonthView({ ctx }) {
             <div class="small muted">
               {shortDate(r.from)} to {shortDate(r.to)} · {r.totals.meters} m woven{r.totals.gst ? ' · with GST ' + rs(r.totals.gst) : ''}{hasLoans ? ' · ' + viewWords(ctx.loanView) : ''}
             </div>
+            {r0.waiting && r0.waiting.cost > 0 && (
+              <div class="small muted">
+                ⏳ Meters are typed up to {shortDate(r.to)}. The costs of {shortDate(r0.waiting.from)}
+                {r0.waiting.to !== r0.waiting.from ? ' to ' + shortDate(r0.waiting.to) : ''}, {rs(r0.waiting.cost)}, wait for their meters (they come 3 days later).
+              </div>
+            )}
             {hasLoans && (
               <div class="three">
                 {[

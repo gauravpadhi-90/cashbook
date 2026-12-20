@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 24;
+var VERSION = 26;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -783,20 +783,34 @@ function byName(a, b) {
 }
 
 // The same checks as the app's Today tab (src/lib/today.js dayProblems), in plain English lines.
+// Meters come days late (the owner chose 3 days on 20 Dec 2026, as the apps do): the evening message
+// looks at the day sheet that is due today, SHEET_LAG days back, for meters, stops and attendance,
+// and at today for the morning's meter reading and the beam reports. A loom that didn't run in the
+// 14 days before that day (a new one, or one standing) isn't expected to have meters.
+var SHEET_LAG = 3;
+
 function dayProblems(date) {
   var days = {};
-  for (var i = 0; i <= LOOK_BACK; i++) {
+  for (var i = 0; i <= LOOK_BACK + SHEET_LAG; i++) {
     var ymd = addDay(date, -i);
     days[ymd] = readDoc('salary/jacquard/days/' + ymd, ScriptApp.getOAuthToken()) || {};
   }
   var machines = listDocs('salary/jacquard/machines').filter(function (m) { return m.active !== false; }).sort(byName);
   var workers = listDocs('salary/jacquard/workers');
   var reports = listDocs('salary/jacquard/beamReports');
-  return problemLines(date, days, machines, workers, reports);
+  return problemLines(date, days, machines, workers, reports, addDay(date, -SHEET_LAG));
 }
 
-function problemLines(date, days, machines, workers, reports) {
-  var day = days[date] || {};
+// "17 Dec", for the message.
+function dayWords(ymd) {
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return Number(ymd.slice(8)) + ' ' + months[Number(ymd.slice(5, 7)) - 1];
+}
+
+function problemLines(date, days, machines, workers, reports, sheetDate) {
+  sheetDate = sheetDate || date;
+  var day = days[sheetDate] || {};
+  var on = sheetDate === date ? '' : ' on ' + dayWords(sheetDate);
   var stops = day.stops || {};
   var out = [];
   var silent = [];
@@ -804,29 +818,29 @@ function problemLines(date, days, machines, workers, reports) {
   var low = [];
   machines.forEach(function (m) {
     var meters = loomMeters(day, m.id);
+    var runs = [];
+    for (var i = 1; i <= LOOK_BACK; i++) {
+      var x = loomMeters(days[addDay(sheetDate, -i)], m.id);
+      if (x > 0) runs.push(x);
+    }
     if (meters > 0) {
-      var runs = [];
-      for (var i = 1; i <= LOOK_BACK; i++) {
-        var x = loomMeters(days[addDay(date, -i)], m.id);
-        if (x > 0) runs.push(x);
-      }
       if (runs.length >= 3) {
         var usual = Math.round(runs.reduce(function (a, b) { return a + b; }, 0) / runs.length);
         if (meters < usual / 2) low.push(m.name + ' ' + meters + ' of usual ' + usual);
       }
     } else if (stops[m.id]) stopped.push(m.name + ' (' + (STOP_WORDS[stops[m.id]] || stops[m.id]) + ')');
-    else silent.push(m.name);
+    else if (runs.length) silent.push(m.name);
   });
-  if (silent.length) out.push('No meters and no reason: ' + silent.join(', '));
-  if (stopped.length) out.push('Not running: ' + stopped.join(', '));
-  if (low.length) out.push('Low meters: ' + low.join(', '));
-  if (typeof day.reading !== 'number') out.push('No DGVCL meter reading');
+  if (silent.length) out.push('No meters and no reason' + on + ': ' + silent.join(', '));
+  if (stopped.length) out.push('Not running' + on + ': ' + stopped.join(', '));
+  if (low.length) out.push('Low meters' + on + ': ' + low.join(', '));
+  if (typeof (days[date] || {}).reading !== 'number') out.push('No DGVCL meter reading');
   var att = day.attendance || {};
   var missing = workers
     .filter(function (w) { return w.active !== false && (w.kind === 'monthly' || w.kind === 'daily') && !att[w.id]; })
     .sort(byName)
     .map(function (w) { return w.name; });
-  if (missing.length) out.push('No attendance: ' + missing.join(', '));
+  if (missing.length) out.push('No attendance' + on + ': ' + missing.join(', '));
   var waiting = reports.filter(function (r) { return r.state === 'new'; }).length;
   if (waiting) out.push(waiting + ' beam report' + (waiting > 1 ? 's' : '') + ' not checked');
   return out;

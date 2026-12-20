@@ -379,7 +379,7 @@ export function PnlYear({ ctx }) {
   const title = 'P&L month by month';
   const maxAbs = Math.max(1, ...months.map((m) => Math.abs(m.totals.result)));
   const cols = [
-    { key: 'month', label: 'Month', sort: (m) => m.month, cell: (m) => <b>{monthLabel(m.month)}{m.part ? <small class="muted"> so far</small> : ''}</b> },
+    { key: 'month', label: 'Month', sort: (m) => m.month, cell: (m) => <b>{monthLabel(m.month)}{m.part ? <small class="muted">{m.days ? ' to ' + shortDate(m.to) : ' so far'}</small> : ''}</b> },
     { key: 'meters', label: 'Meters', r: true, sort: (m) => m.totals.meters, cell: (m) => fmtInt(m.totals.meters) },
     { key: 'earning', label: 'Earning', r: true, sort: (m) => m.totals.earning, cell: (m) => rs(m.totals.earning) },
     { key: 'cost', label: 'Costs', r: true, sort: (m) => m.totals.cost, cell: (m) => rs(m.totals.cost) },

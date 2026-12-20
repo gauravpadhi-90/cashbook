@@ -188,6 +188,9 @@ i.k.none { border-color: #bbb; border-style: dashed; }
 .wb-cols i { display: block; width: 40%; max-width: 30px; border-radius: 6px 6px 0 0; min-height: 2px; }
 i.now { background: var(--primary); }
 i.now.future { background: transparent; }
+/* A day not counted yet (not due, or late): an outline, never a 0 bar. */
+.wb-cols i.now.pending, .pkey i.pending { background: transparent; border: 2px dashed #c9bcc1; box-sizing: border-box; }
+.wb-cols i.now.pending { border-bottom: 0; }
 i.last { background: #d9cbd0; }
 
 /* The older Home tiles, still used by the reports. */
@@ -372,6 +375,11 @@ td.out { color: var(--bad); font-weight: 700; }
 .gkey.low { background: #fff0d1; }
 .gkey.stop { background: #fde8ea; }
 .gkey.sun { background: #f6f3ee; }
+/* Days whose meters aren't due yet (3 days) or are late: grey, never marked under half. */
+.gday.notdue { color: #b0b0b0; font-style: italic; }
+.gday.late { color: #9a6200; box-shadow: inset 0 -3px 0 #f0b44c; }
+table.dtable.grid td.gc.wait, .gc.wait { background: #f7f7f7; }
+.gkey.wait { background: #f7f7f7; }
 
 /* Electricity: a bar for each day's units. */
 .ubars { display: flex; align-items: flex-end; gap: 4px; height: 180px; padding-top: 6px; overflow-x: auto; }

@@ -4,8 +4,8 @@
 import { useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
 import { errorText } from '../app/ui.jsx';
-import { addDays, prettyDay } from '../lib/dates.js';
-import { todayJobs, looms, checkPatch } from '../lib/today.js';
+import { addDays, prettyDay, shortDate } from '../lib/dates.js';
+import { todayJobs, looms, checkPatch, sheetDueUpTo } from '../lib/today.js';
 import { DEL } from '../store/now.js';
 
 const TITLE = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
@@ -27,11 +27,13 @@ export function TodayView({ ctx }) {
   const seesBeams = ctx.can('sal_beam');
   const seesChallans = ctx.can('sal_challan') || ctx.billing;
 
+  // Meters come days late: the sheet due on this date is the one 3 days before it.
+  const sheetDate = sheetDueUpTo(date);
   const jobs = useMemo(
-    () => todayJobs({ days: data.days, date, machineList: data.machineList, workerList: data.workerList, beamReports: data.beamReports, challans: data.challans, seesBeams, seesChallans }),
-    [data, date, seesBeams, seesChallans],
+    () => todayJobs({ days: data.days, date, sheetDate, machineList: data.machineList, workerList: data.workerList, beamReports: data.beamReports, challans: data.challans, seesBeams, seesChallans }),
+    [data, date, sheetDate, seesBeams, seesChallans],
   );
-  const ls = useMemo(() => looms(data.days, data.machineList, date), [data, date]);
+  const ls = useMemo(() => looms(data.days, data.machineList, sheetDate), [data, sheetDate]);
   const low = ls.filter((l) => l.low);
   const left = jobs.filter((j) => !j.done).length;
   const doneCount = jobs.length - left;
@@ -73,7 +75,7 @@ export function TodayView({ ctx }) {
               <span class="job-ic">{j.icon}</span>
               <span class="grow">
                 <b>{t(TITLE[j.id])}</b>
-                <small>{jobHelp(j, t)}</small>
+                <small>{j.date ? shortDate(j.date) + ' · ' : ''}{jobHelp(j, t)}</small>
               </span>
               <span class="job-tick" aria-label={j.done ? t('done') : t('notDone')}>{j.done ? '✅' : '⭕'}</span>
             </button>
@@ -92,7 +94,7 @@ export function TodayView({ ctx }) {
 
       {low.length > 0 && (
         <div class="card">
-          <h2>📉 {t('lowMeters')}</h2>
+          <h2>📉 {t('lowMeters')} · {shortDate(sheetDate)}</h2>
           <p class="muted small" style="margin-top:0">{t('lowMetersHelp')}</p>
           {low.map((l) => (
             <div key={l.id} class="low-row">

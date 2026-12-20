@@ -558,14 +558,24 @@ test('office home: a running month against the same days of the month before', (
     '2026-11-20': { M1: { a: 300 } }, // after the 13th: not compared while December runs
     '2026-12-03': { M1: { a: 60 }, M2: { b: 60 } },
   };
+  // Meters come days late: on the 13th the newest day typed is the 3rd, so December runs to the 3rd
+  // and is compared with 1–3 Nov (the days after it are not drawn, or compared, as nothing woven).
   const c = monthCompare(od, '2026-12', '2026-12-13');
   assert.equal(c.days, 31);
-  assert.equal(c.rows.length, 13);
+  assert.equal(c.rows.length, 3);
+  assert.equal(c.upTo, '2026-12-03');
   assert.equal(c.total, 120);
-  assert.equal(c.prevTotal, 100);
-  assert.equal(c.prevTo, '2026-11-13');
-  assert.equal(c.pct, 20);
+  assert.equal(c.prevTotal, 50);
+  assert.equal(c.prevTo, '2026-11-03');
+  assert.equal(c.pct, 140);
   assert.equal(c.prevRows.length, 30);
+  // Typed up to the 13th: 1–13 Dec against 1–13 Nov.
+  const c13 = monthCompare({ ...od, '2026-12-13': { M1: { a: 0.5 } } }, '2026-12', '2026-12-13');
+  assert.equal(c13.rows.length, 13);
+  assert.equal(c13.prevTotal, 100);
+  assert.equal(c13.prevTo, '2026-11-13');
+  // Nothing typed yet this month: nothing to compare.
+  assert.equal(monthCompare({ '2026-11-02': { M1: { a: 50 } } }, '2026-12', '2026-12-13').pct, null);
   // A past month: whole month against the whole month before.
   const n = monthCompare(od, '2026-11', '2026-12-13');
   assert.equal(n.total, 400);
@@ -573,6 +583,6 @@ test('office home: a running month against the same days of the month before', (
   assert.equal(n.prevTotal, 0);
   assert.equal(n.pct, null);
   // 31 March against a 28-day February.
-  const m = monthCompare({}, '2027-03', '2027-03-31');
+  const m = monthCompare({ '2027-03-31': { M1: { a: 10 } } }, '2027-03', '2027-03-31');
   assert.equal(m.prevTo, '2027-02-28');
 });

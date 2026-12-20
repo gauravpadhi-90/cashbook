@@ -131,7 +131,8 @@ test('a working day: earning from meters × price, every cost under its heading'
 });
 
 test('days without meters, a stopped EMI, staff who left, and electricity spread and estimated', () => {
-  const r = pnlFor(input, '2026-12-01', '2026-12-31');
+  // Every day up to today (all: true), whatever was typed: the day-by-day sums themselves.
+  const r = pnlFor(input, '2026-12-01', '2026-12-31', { all: true });
   assert.equal(r.from, '2026-12-01');
   assert.equal(r.to, '2026-12-05'); // up to today
   const [d1, , d3, d4, d5] = r.days;
@@ -156,7 +157,7 @@ test('days without meters, a stopped EMI, staff who left, and electricity spread
   assert.equal(r.totals.meters, 64);
   assert.equal(r.totals.groups['Meter wages'], 119600 + 19000);
   assert.deepEqual(r.order, ['Meter wages', 'Fixed salary', 'Daily salary', 'Fixed expenses', 'EMI', 'Insurance', 'Electricity', 'Cash expenses', 'Paid by bank']);
-  assert.equal(pnlFor({ ...input, startDate: '2026-12-10' }, '2026-12-01', '2026-12-31').days.length, 0); // before the start
+  assert.equal(pnlFor({ ...input, startDate: '2026-12-10' }, '2026-12-01', '2026-12-31', { all: true }).days.length, 0); // before the start
 });
 
 test('missing prices and wage rates are reported, not guessed', () => {
@@ -289,4 +290,20 @@ test('the P&L with GST: the earning grows by the GST %, the costs stay', async (
   assert.equal(x.totals.gst, 5000);
   assert.equal(x.totals.results.all, 25000);
   assert.equal(r.totals.earning, 100000);
+});
+
+test('the P&L runs to the last day with every loom typed; the costs after it wait for their meters', () => {
+  // Today is 5 Dec, so 3, 4 and 5 Dec are not due yet; 2 Dec is the newest complete day (nothing
+  // ran before it, so nothing was expected on 1 Dec either).
+  const r = pnlFor(input, '2026-12-01', '2026-12-31');
+  assert.equal(r.to, '2026-12-02');
+  assert.equal(r.days.length, 2);
+  const every = pnlFor(input, '2026-12-01', '2026-12-31', { all: true });
+  const after = every.days.filter((d) => d.date > '2026-12-02');
+  assert.deepEqual(r.waiting, { from: '2026-12-03', to: '2026-12-05', cost: after.reduce((a, d) => a + d.cost, 0) });
+  assert.equal(r.totals.cost + r.waiting.cost, every.totals.cost);
+  // A single day's page still shows a day not due yet.
+  assert.equal(pnlDay(input, '2026-12-04').date, '2026-12-04');
+  // A month long past is not cut.
+  assert.equal(pnlFor({ ...input, today: '2027-03-01' }, '2026-12-01', '2026-12-31').to, '2026-12-31');
 });

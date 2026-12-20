@@ -2,7 +2,7 @@
 // only draw. Meters as numbers, money in paise. Entry stays on the phone screens: these pages read.
 import { addDays, monthDays, monthKey } from './dates.js';
 import { meterValue, sortByName, workerPay, advanceBalance, periodRange } from './salary.js';
-import { loomMeters, usualMeters, STOP_WORDS } from './today.js';
+import { loomMeters, usualMeters, STOP_WORDS, sheetState } from './today.js';
 import { powerUnits, dayMeters } from './pnl.js';
 import { beamStatus, beamName, passingPay } from './beams.js';
 import { beamLeft } from './forecast.js';
@@ -81,7 +81,9 @@ export function workerGrid({ days, workerList, month, today }) {
 
 // ---- Electricity: units a day from the morning readings, against the meters woven ----
 // rows: [{ date, reading, units, how, meters, per100 }] (per100: units for 100 meters woven).
-export function powerMonth({ days, month, today }) {
+// With the machine list, per100 is only worked out for days whose sheet is complete (meters come 3
+// days late: a day not typed yet would make it look huge), and the month's per100 from those days.
+export function powerMonth({ days, machineList = null, month, today }) {
   const dates = monthDates(month, today);
   if (!dates.length) return { rows: [], units: 0, meters: 0, per100: null, readings: 0, estimated: 0 };
   const pu = powerUnits(days, dates[0], dates[dates.length - 1]);
@@ -89,6 +91,8 @@ export function powerMonth({ days, month, today }) {
   let meters = 0;
   let readings = 0;
   let estimated = 0;
+  let doneUnits = 0;
+  let doneMeters = 0;
   const rows = dates.map((date) => {
     const day = days[date] || {};
     const p = pu[date] || { units: 0, how: 'none' };
@@ -97,9 +101,14 @@ export function powerMonth({ days, month, today }) {
     meters += m;
     if (typeof day.reading === 'number') readings += 1;
     if (p.how === 'estimate') estimated += 1;
-    return { date, reading: typeof day.reading === 'number' ? day.reading : null, units: p.units, how: p.how, meters: m, per100: m > 0 && p.units ? r2((p.units * 100) / m) : null };
+    const typed = !machineList || sheetState(days, machineList, date, today).state === 'complete';
+    if (typed && m > 0) {
+      doneUnits += p.units;
+      doneMeters += m;
+    }
+    return { date, reading: typeof day.reading === 'number' ? day.reading : null, units: p.units, how: p.how, meters: m, per100: typed && m > 0 && p.units ? r2((p.units * 100) / m) : null };
   });
-  return { rows, units: r2(units), meters: r2(meters), per100: meters > 0 ? r2((units * 100) / meters) : null, readings, estimated };
+  return { rows, units: r2(units), meters: r2(meters), per100: doneMeters > 0 ? r2((doneUnits * 100) / doneMeters) : null, readings, estimated };
 }
 
 // ---- Beams: every beam passed, with its state ----

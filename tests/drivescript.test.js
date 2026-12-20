@@ -641,24 +641,33 @@ test('evening check: problems only, to the master phones, at the hour the master
   assert.equal(w.triggers[0].hour, 20);
   assert.deepEqual(w.post({ action: 'alertStatus', token: MASTER }).hour, 20);
 
+  // Meters come days late: the sheet checked tonight is the one due today, 3 days back. Today's
+  // own sheet (nothing typed yet) is not looked at; today gives only the meter reading.
+  const due = back(3);
+  const words = (ymd) => Number(ymd.slice(8)) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(ymd.slice(5, 7)) - 1];
+  delete w.docs['salary/jacquard/days/' + back(1)];
+  delete w.docs['salary/jacquard/days/' + back(2)];
   // A normal day: nothing is sent.
-  w.docs['salary/jacquard/days/' + today] = { reading: 5, meters: { m1: { w1: 19 }, m2: { w1: 21 }, m3: { w1: 30 } }, attendance: { s1: 'P' } };
+  w.docs['salary/jacquard/days/' + due] = { meters: { m1: { w1: 19 }, m2: { w1: 21 }, m3: { w1: 30 } }, attendance: { s1: 'P' } };
+  w.docs['salary/jacquard/days/' + today] = { reading: 5 };
   w.ctx.eveningCheck();
   assert.equal(w.sent.length, 0);
   assert.equal(JSON.parse(w.props['alert:last']).problems, 0);
 
   // A bad day: one message, to the master's phone only, opening the Today tab.
-  w.docs['salary/jacquard/days/' + today] = { meters: { m1: { w1: 5 } }, stops: { m2: 'repair' } };
+  w.docs['salary/jacquard/days/' + due] = { meters: { m1: { w1: 5 } }, stops: { m2: 'repair' } };
+  w.docs['salary/jacquard/days/' + today] = {};
   w.docs['salary/jacquard/beamReports/r1234567890'] = { state: 'new' };
   w.ctx.eveningCheck();
   assert.equal(w.sent.length, 1);
   const msg = w.sent[0].body.message;
   assert.equal(msg.token, 'master-phone-token-123456');
   assert.equal(msg.data.title, 'Tashi Creation: 6 things need you today');
-  assert.equal(msg.data.body.split('\n')[0], 'No meters and no reason: M3');
-  assert.ok(msg.data.body.includes('Not running: M2 (repair)'));
-  assert.ok(msg.data.body.includes('Low meters: M1 5 of usual 20'));
-  assert.ok(msg.data.body.includes('No attendance: Ravi'));
+  assert.equal(msg.data.body.split('\n')[0], 'No meters and no reason on ' + words(due) + ': M3');
+  assert.ok(msg.data.body.includes('Not running on ' + words(due) + ': M2 (repair)'));
+  assert.ok(msg.data.body.includes('Low meters on ' + words(due) + ': M1 5 of usual 20'));
+  assert.ok(msg.data.body.includes('No DGVCL meter reading'));
+  assert.ok(msg.data.body.includes('No attendance on ' + words(due) + ': Ravi'));
   assert.ok(msg.data.body.includes('1 beam report not checked'));
   assert.equal(msg.data.link, SITE + 'production/#today');
 

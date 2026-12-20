@@ -61,29 +61,89 @@ export function looms(days, machineList, date) {
   });
 }
 
+// ---- When a day's sheet is due ----
+// Meters reach the apps days after the cloth is woven (at least 2 days, the owner said on 20 Dec
+// 2026; he chose 3 days here). So a day's sheet is due SHEET_LAG days later: today and the 2 days
+// before it are "not due yet" and never count as zero, under half or a loss. A due day is complete
+// when every loom that ran in the 14 days before it has meters or a stop reason; otherwise its
+// meters are late. (A brand-new loom that never ran, or one standing for over 14 days, isn't expected.)
+export const SHEET_LAG = 3;
+export const sheetDueUpTo = (today) => addDays(today, -SHEET_LAG);
+
+const machineArray = (machines) =>
+  Array.isArray(machines) ? machines : Object.entries(machines || {}).map(([id, m]) => ({ id, ...m }));
+
+// The looms a date's sheet should have: the active ones that ran on any of the 14 days before it.
+export function expectedLooms(days, machines, date) {
+  return machineArray(machines).filter((m) => {
+    if (!m || m.active === false) return false;
+    for (let i = 1; i <= 14; i++) if (loomMeters((days || {})[addDays(date, -i)], m.id) > 0) return true;
+    return false;
+  });
+}
+
+// One date's sheet: { state: 'notdue' | 'complete' | 'late', missing: [expected looms with no
+// meters and no stop reason] }.
+export function sheetState(days, machines, date, today) {
+  if (date > sheetDueUpTo(today)) return { state: 'notdue', missing: [] };
+  const day = (days || {})[date] || {};
+  const stops = day.stops || {};
+  const missing = expectedLooms(days, machines, date).filter((m) => !(loomMeters(day, m.id) > 0) && !stops[m.id]);
+  return { state: missing.length ? 'late' : 'complete', missing };
+}
+
+// The newest complete date, on or before the newest due one (looking back up to 62 days), or ''.
+export function lastCompleteDay(days, machines, today) {
+  let d = sheetDueUpTo(today);
+  for (let i = 0; i < 62; i++, d = addDays(d, -1)) if (sheetState(days, machines, d, today).state === 'complete') return d;
+  return '';
+}
+
+// The due days of the last `back` days whose meters are late, oldest first:
+// [{ date, missing: [looms], none: true when nothing at all is typed that day }].
+export function lateDays(days, machines, today, back = 14) {
+  const out = [];
+  const due = sheetDueUpTo(today);
+  for (let i = back - 1; i >= 0; i--) {
+    const date = addDays(due, -i);
+    const s = sheetState(days, machines, date, today);
+    if (s.state !== 'late') continue;
+    const day = (days || {})[date] || {};
+    const typed = Object.keys(day.meters || {}).some((mid) => loomMeters(day, mid) > 0);
+    out.push({ date, missing: s.missing, none: !typed });
+  }
+  return out;
+}
+
 // Staff who need attendance on a date: the active fixed-pay staff (monthly and daily wage).
 export function attendanceStaff(workerList) {
   return sortByName((workerList || []).filter((w) => w.active !== false && (w.kind === 'monthly' || w.kind === 'daily')));
 }
 
-// The checklist for a date. Each job: { id, icon, done, of: { done, all } or n, manual, tab }.
+// The checklist for a date. Each job: { id, icon, done, of: { done, all } or n, manual, tab, date? }.
 // seesBeams / seesChallans: whether this login has those parts (jobs it can't do are left out).
-export function todayJobs({ days, date, machineList, workerList, beamReports, challans, seesBeams = false, seesChallans = false }) {
+// sheetDate: the day whose sheet (meters and attendance) is due on that date, 3 days before it,
+// since meters come days late; the meter reading, beams, designs and challans stay on the date.
+// The meters job asks for the looms that ran in the 14 days before (a new loom that never ran, or
+// one standing for long, doesn't need a reason every day).
+export function todayJobs({ days, date, sheetDate = date, machineList, workerList, beamReports, challans, seesBeams = false, seesChallans = false }) {
   const day = days[date] || {};
+  const sheet = days[sheetDate] || {};
   const checks = day.checks || {};
   const jobs = [];
 
   jobs.push({ id: 'reading', icon: '⚡', done: typeof day.reading === 'number', tab: 'meter' });
 
-  const ls = looms(days, machineList, date);
-  const answered = ls.filter((l) => l.meters > 0 || l.stop).length;
-  jobs.push({ id: 'meters', icon: '📒', done: ls.length > 0 && answered === ls.length, of: { done: answered, all: ls.length }, tab: 'sheet' });
+  const want = expectedLooms(days, machineList, sheetDate);
+  const stops = sheet.stops || {};
+  const answered = want.filter((m) => loomMeters(sheet, m.id) > 0 || stops[m.id]).length;
+  jobs.push({ id: 'meters', icon: '📒', date: sheetDate, done: answered === want.length, of: { done: answered, all: want.length }, tab: 'sheet' });
 
   const staff = attendanceStaff(workerList);
   if (staff.length) {
-    const att = day.attendance || {};
+    const att = sheet.attendance || {};
     const marked = staff.filter((w) => att[w.id]).length;
-    jobs.push({ id: 'attendance', icon: '🙋', done: marked === staff.length, of: { done: marked, all: staff.length }, tab: 'sheet' });
+    jobs.push({ id: 'attendance', icon: '🙋', date: sheetDate, done: marked === staff.length, of: { done: marked, all: staff.length }, tab: 'sheet' });
   }
 
   if (seesBeams) {

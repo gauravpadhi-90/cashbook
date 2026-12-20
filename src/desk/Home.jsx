@@ -5,7 +5,7 @@
 // week by day. Each part shows only when this login may see it; a click opens the full screen.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { addDays, dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
-import { stopIcon, STOP_WORDS } from '../lib/today.js';
+import { stopIcon, STOP_WORDS, lastCompleteDay, lateDays, sheetState, SHEET_LAG } from '../lib/today.js';
 import { fmtInt, openReports } from '../lib/beams.js';
 import { beamForecast } from '../lib/forecast.js';
 import { weekOf, production, change, unbilledAgeing } from '../lib/weekly.js';
@@ -160,14 +160,22 @@ export function HomeView({ ctx }) {
   const boardYday = useMemo(() => (seesSheet ? loomBoard({ ...data, date: yesterday }) : []), [data, yesterday]);
   const board = day === today ? boardToday : boardYday;
 
+  // Meters come days late: a day's sheet is due 3 days later (src/lib/today.js). The numbers count
+  // only days whose sheet is complete; the days after the last complete one aren't zero, they wait.
+  const typedTo = useMemo(() => (seesSheet ? lastCompleteDay(data.days, data.machineList, today) : ''), [data, today]);
+  const late = useMemo(() => (seesSheet ? lateDays(data.days, data.machineList, today) : []), [data, today]);
+  const stateOf = (d) => (d > today ? 'future' : sheetState(data.days, data.machineList, d, today).state);
+  const boardTyped = useMemo(() => (seesSheet && typedTo ? loomBoard({ ...data, date: typedTo }) : []), [data, typedTo]);
+  const lb = typedTo ? boardTyped : boardToday; // the looms on the last complete day
+  const upTo = typedTo && typedTo < today ? typedTo : today;
+
   const week = weekOf(today);
   const thisWeek = useMemo(() => (seesSheet ? production({ ...data, from: week.from, to: week.to, today }) : null), [data, today]);
-  const sameDaysLastWeek = useMemo(() => (seesSheet ? production({ ...data, from: addDays(week.from, -7), to: addDays(today, -7), today }) : null), [data, today]);
   const fullLast = useMemo(() => (seesSheet ? production({ ...data, from: addDays(week.from, -7), to: addDays(week.to, -7), today }) : null), [data, today]);
   const month = monthKey(today);
   const lastEnd = addDays(month + '-01', -1);
   const lastMonth = monthKey(lastEnd);
-  const cur = useMemo(() => monthMeters(seesSheet ? data.days : {}, month, today), [data, today]);
+  const cur = useMemo(() => monthMeters(seesSheet ? data.days : {}, month, upTo), [data, upTo]);
   const last = useMemo(() => monthMeters(seesSheet ? data.days : {}, lastMonth, lastEnd), [data, today]);
 
   const unbilled = useMemo(() => (seesBill ? unbilledAgeing(data.challans, today) : null), [data, today]);
@@ -204,30 +212,38 @@ export function HomeView({ ctx }) {
   const kpis = [];
   if (seesSheet) {
     // No Meters today tile: meters are typed when the cloth comes off, every 1 or 2 days (his choice, 18 Dec).
-    const stopped = boardToday.filter((l) => l.state === 'stop').length;
+    // Looms running: on the last day with every loom typed (meters come 3 days late), not today.
+    const ran = lb.filter((l) => l.meters > 0).length;
+    const stopped = lb.filter((l) => l.state === 'stop').length;
     kpis.push(
       <Kpi
         key="lr"
         icon="🧵"
-        label="Looms running"
-        value={ranToday + ' / ' + boardToday.length}
-        sub={!boardToday.length ? 'No looms yet' : ranToday === boardToday.length ? 'All running' : stopped ? stopped + ' stopped' : 'Not all filled yet'}
-        tone={!boardToday.length ? '' : ranToday === boardToday.length ? 'good' : stopped ? 'bad' : 'warn'}
+        label={'Looms running' + (typedTo ? ' · ' + shortDate(typedTo) : '')}
+        value={ran + ' / ' + lb.length}
+        sub={!lb.length ? 'No looms yet' : ran === lb.length ? 'All running' : stopped ? stopped + ' stopped' : lb.length - ran + ' not running'}
+        tone={!lb.length ? '' : ran === lb.length ? 'good' : stopped ? 'bad' : 'warn'}
         onClick={() => go('sheet')}
       />,
     );
-    const wk = change(thisWeek.total, sameDaysLastWeek.total);
-    kpis.push(<Kpi key="wk" icon="📈" label="This week" value={fmtInt(thisWeek.total) + ' m'} delta={wk} sub={wk == null ? 'Nothing to compare yet' : ' vs last week'} onClick={() => go('r-week')} />);
+    // This week: only its complete days, against the same days of last week.
+    const wkIdx = [0, 1, 2, 3, 4, 5, 6].filter((i) => stateOf(addDays(week.from, i)) === 'complete');
+    const wkNow = wkIdx.reduce((s, i) => s + (thisWeek.dayTotals[i] || 0), 0);
+    const wkThen = wkIdx.reduce((s, i) => s + (fullLast.dayTotals[i] || 0), 0);
+    const wk = wkIdx.length ? change(wkNow, wkThen) : null;
+    kpis.push(<Kpi key="wk" icon="📈" label="This week" value={fmtInt(wkNow) + ' m'} delta={wk} sub={!wkIdx.length ? 'No day typed yet this week' : wk == null ? 'Nothing to compare yet' : ' vs the same days last week'} onClick={() => go('r-week')} />);
     const sameDay = last.running[Math.min(cur.running.length, last.running.length) - 1] || 0;
-    const mo = change(cur.total, sameDay);
-    kpis.push(<Kpi key="mo" icon="🗓️" label={monthLabel(month) + ' so far'} value={fmtInt(cur.total) + ' m'} delta={mo} sub={mo == null ? 'Nothing to compare yet' : ' vs same days'} onClick={() => go('r-week')} />);
+    const mo = cur.running.length ? change(cur.total, sameDay) : null;
+    const moLabel = monthLabel(month) + (upTo < today && upTo >= month + '-01' ? ' to ' + shortDate(upTo) : ' so far');
+    kpis.push(<Kpi key="mo" icon="🗓️" label={moLabel} value={fmtInt(cur.total) + ' m'} delta={mo} sub={!cur.running.length ? 'No day typed yet this month' : mo == null ? 'Nothing to compare yet' : ' vs same days'} onClick={() => go('r-week')} />);
   }
   if (seesPnl) {
     if (!money) kpis.push(<Kpi key="pl" icon="📊" label="P&L this month" value="…" sub="Working it out" />);
     else if (money.error) kpis.push(<Kpi key="pl" icon="📊" label="P&L this month" value="—" sub="Open P&L by month" tone="warn" onClick={() => go('pmonth')} />);
     else {
       const t = money.r.totals;
-      kpis.push(<Kpi key="pl" icon="📊" label={plWord(t.result) + ' this month'} value={rs(t.result)} sub={'Earning ' + short(t.earning) + ' · Costs ' + short(t.cost)} tone={t.result < 0 ? 'bad' : 'good'} onClick={() => go('pmonth')} />);
+      const plTo = money.r.to && money.r.to < today ? ' to ' + shortDate(money.r.to) : ' this month';
+      kpis.push(<Kpi key="pl" icon="📊" label={plWord(t.result) + plTo} value={rs(t.result)} sub={'Earning ' + short(t.earning) + ' · Costs ' + short(t.cost)} tone={t.result < 0 ? 'bad' : 'good'} onClick={() => go('pmonth')} />);
       kpis.push(
         <Kpi
           key="pm"
@@ -303,12 +319,14 @@ export function HomeView({ ctx }) {
     });
   }
   if (seesSheet) {
-    const stops = boardToday.filter((l) => l.state === 'stop');
-    if (stops.length) add({ tone: 'bad', icon: '⛔', title: plural(stops.length, 'loom') + ' stopped today', sub: stops.map((l) => l.name + ' ' + STOP_WORDS[l.stop]).join(' · '), go: 'sheet' });
-    const low = boardToday.filter((l) => l.state === 'low');
-    if (low.length) add({ tone: 'warn', icon: '🐢', title: plural(low.length, 'loom') + ' under half the usual', sub: low.map((l) => l.name + ' ' + fmtInt(l.meters) + ' of ' + fmtInt(l.usual) + ' m').join(' · '), go: 'sheet' });
-    const empty = boardToday.filter((l) => l.state === 'none');
-    if (empty.length && ranToday && hourIST() >= 12) add({ tone: 'muted', icon: '✏️', title: plural(empty.length, 'loom') + ' not filled today', sub: empty.map((l) => l.name).join(', '), go: 'sheet' });
+    // On the last complete day (a day's meters come 3 days late, so today can't be judged yet).
+    const on = typedTo ? ' on ' + shortDate(typedTo) : ' today';
+    const stops = lb.filter((l) => l.state === 'stop');
+    if (stops.length) add({ tone: 'bad', icon: '⛔', title: plural(stops.length, 'loom') + ' stopped' + on, sub: stops.map((l) => l.name + ' ' + STOP_WORDS[l.stop]).join(' · '), go: 'sheet' });
+    const low = lb.filter((l) => l.state === 'low');
+    if (low.length) add({ tone: 'warn', icon: '🐢', title: plural(low.length, 'loom') + ' under half the usual' + on, sub: low.map((l) => l.name + ' ' + fmtInt(l.meters) + ' of ' + fmtInt(l.usual) + ' m').join(' · '), go: 'sheet' });
+    // Due days (over 3 days old) whose meters aren't all typed.
+    if (late.length) add({ tone: 'warn', icon: '⏳', title: 'Meters late for ' + plural(late.length, 'day'), sub: late.slice(-4).map((l) => shortDate(l.date) + (l.none ? ': none typed' : ': ' + plural(l.missing.length, 'loom') + ' missing')).join(' · '), go: 'sheet' });
   }
   if (unbilled && unbilled.over15) {
     const p = unbilled.parties.filter((x) => x.waited > 15);
@@ -395,12 +413,16 @@ export function HomeView({ ctx }) {
               const date = addDays(week.from, i);
               const now = thisWeek.dayTotals[i] || 0;
               const before = fullLast.dayTotals[i] || 0;
+              // A day not due yet (or late) is an outline as tall as last week's, not a 0.
+              const st = stateOf(date);
+              const wait = st === 'notdue' || st === 'late';
+              const tip = st === 'notdue' ? 'Not due yet: meters come ' + SHEET_LAG + ' days later' : st === 'late' ? 'Meters late (' + fmtInt(now) + ' m typed)' : 'This week: ' + fmtInt(now) + ' m';
               return (
                 <div class={'wbar' + (date === today ? ' today' : '')} key={date}>
-                  <small class="wb-v">{date <= today ? fmtInt(now) : ''}</small>
+                  <small class="wb-v">{date > today ? '' : st === 'notdue' ? '⏳' : st === 'late' ? 'late' : fmtInt(now)}</small>
                   <div class="wb-cols">
                     <i class="last" style={{ height: (before * 100) / maxDay + '%' }} title={'Last week: ' + fmtInt(before) + ' m'} />
-                    <i class={'now' + (date > today ? ' future' : '')} style={{ height: (now * 100) / maxDay + '%' }} title={'This week: ' + fmtInt(now) + ' m'} />
+                    <i class={'now' + (date > today ? ' future' : wait ? ' pending' : '')} style={{ height: ((wait ? Math.max(now, before) : now) * 100) / maxDay + '%' }} title={tip} />
                   </div>
                   <small>{dayShort(date).slice(0, 3)}</small>
                 </div>
@@ -410,6 +432,7 @@ export function HomeView({ ctx }) {
           <div class="pkey">
             <span><i class="now" />This week</span>
             <span><i class="last" />Last week ({fmtInt(fullLast.total)} m in all)</span>
+            <span><i class="pending" />Not counted yet (⏳ not due, or late)</span>
           </div>
         </section>
       )}

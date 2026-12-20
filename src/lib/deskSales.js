@@ -185,7 +185,7 @@ export function pnlMonths(input, { challans, invoices, prices } = {}) {
       }
       billed = { base, gst: Math.round((base * rate) / 100), missing, result: base - r.totals.cost };
     }
-    out.push({ month: m, days: r.days.length, totals: r.totals, order: r.order, perMeter: pm, billed, part: m === monthKey(input.today) });
+    out.push({ month: m, days: r.days.length, totals: r.totals, order: r.order, perMeter: pm, billed, part: m === monthKey(input.today), to: r.to, waiting: r.waiting });
   }
   return out;
 }

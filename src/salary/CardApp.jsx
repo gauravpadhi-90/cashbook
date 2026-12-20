@@ -674,7 +674,7 @@ export function OfficeHome({ od, mkey, today, onOpen }) {
   return (
     <>
       <div class="card ohtotal">
-        <div class="k">{running ? 'Meters woven till today' : 'Meters woven in ' + monthName(mkey)}</div>
+        <div class="k">{running ? 'Meters woven till ' + (cmp.upTo && cmp.upTo < today ? shortDate(cmp.upTo) + ' (typed so far)' : 'today') : 'Meters woven in ' + monthName(mkey)}</div>
         <div class="ohrow">
           <div class="ohbig">{mfmt(cmp.total)} m</div>
           {cmp.pct !== null ? (
