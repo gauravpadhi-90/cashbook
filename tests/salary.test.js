@@ -4,7 +4,7 @@ import {
   periodOf, periodRange, shiftPeriod, periodLabel, designOn, workerPay, advanceBalance, productionMonth, machineMonth,
   lastAssignments, dayChanges, cardDay, buildCardDays, cardTotals, cardIds, newPin, validPin, datesIn,
   meterValue, parseMeters, meterText, sheetColumns, sheetTotals, attendanceTotals, presentText, designMarks,
-  cardGrid, masterId, validMasterPin, newMasterPin, cardIndex,
+  cardGrid, masterId, validMasterPin, newMasterPin, cardIndex, pinSecret, pinAnswer, idsOk, viewerId, viewerDocs, faultsId, tasksId,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, officeGroups, monthCompare,
  payRows, beamPayRows } from '../src/lib/salary.js';
 import { after } from 'node:test';
@@ -585,4 +585,99 @@ test('office home: a running month against the same days of the month before', (
   // 31 March against a 28-day February.
   const m = monthCompare({ '2027-03-31': { M1: { a: 10 } } }, '2027-03', '2027-03-31');
   assert.equal(m.prevTo, '2027-02-28');
+});
+
+test('safe job cards: a secret in the addresses; every card, pay, fault, task and list moves; notes stay at the old ones', async () => {
+  const backend = checked(createLocalBackend());
+  backend._reset();
+  const s = makeSalaryStore(backend);
+  const col = {};
+  for (const c of ['workers', 'workerPay', 'cards', 'cardPay', 'log']) s.watchCol([c], (st) => (col[c] = st.items));
+  const pinsOf = () => Object.fromEntries(col.workerPay.map((p) => [p.id, p]));
+  const day = { '2026-12-10': { meters: { m1: { w1: 12 } }, attendance: {} } };
+  await s.saveWorker({ worker: { id: 'w1', name: 'Mitu', kind: 'meter' }, pay: { amount: 0, pin: '5521' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  await s.saveWorker({ worker: { id: 'w2', name: 'Aman', kind: 'meter' }, pay: { amount: 0, pin: '6632' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  await s.saveWorker({ worker: { id: 'w3', name: 'Left', kind: 'meter', active: false }, pay: { amount: 0, pin: '7743' }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  await s.saveWorker({ worker: { id: 'w4', name: 'No PIN', kind: 'monthly' }, pay: { amount: 9000, pin: '' }, parts: { staff: true, pay: false }, by: 'Gaurav', days: {}, machineNames: {}, pays: [] });
+  const old = { w1: await cardIds('5521'), w2: await cardIds('6632'), w3: await cardIds('7743') };
+  // What the job card and the script keep at addresses worked out from the card: faults and tasks.
+  await backend.commit([
+    { path: ['salary', 'jacquard', 'cards', old.w1.cardId], mode: 'merge', data: { days: { '2026-12-10': { m: [{ n: 'M1', v: 12 }] } } } },
+    { path: ['salary', 'jacquard', 'cardPay', old.w1.payId], mode: 'merge', data: { periods: { '2026-12-1': { gross: 420000 } } } },
+    { path: ['salary', 'jacquard', 'cards', await faultsId(old.w1.cardId)], mode: 'set', data: { faultsDoc: true, mine: [{ id: 'f1' }] } },
+    { path: ['salary', 'jacquard', 'cards', await tasksId(old.w2.cardId)], mode: 'set', data: { tasksDoc: true, tasks: [{ id: 't1', text: 'Oil the loom' }] } },
+  ]);
+  const listId = await s.setMasterPin({ pin: '482915', old: null, index: cardIndex(col.workers, pinsOf()), groups: [{ name: 'Line 1', machines: ['M1'] }] }, 'Gaurav');
+  await s.saveViewers({ viewers: { w2: 'look' }, old: null, workerList: col.workers, workerPay: pinsOf() }, 'Gaurav');
+  const oldViewer = await viewerId('6632');
+  assert.ok(col.cards.some((c) => c.id === oldViewer));
+  assert.equal(pinSecret(pinsOf()), '');
+  const before = await pinAnswer(col.workerPay, { pin: '5521' });
+  assert.deepEqual([before.cardId, before.safe], [old.w1.cardId, false]);
+
+  const r = await s.makeCardsSafe({ workerList: col.workers, workerPay: pinsOf(), by: 'Gaurav' });
+  assert.equal(r.cards, 3);
+  const pays = pinsOf();
+  const secret = pinSecret(pays);
+  assert.match(secret, /^[0-9a-f]{64}$/);
+  assert.deepEqual(pays._secret.notes.sort(), [old.w1.cardId, old.w2.cardId, old.w3.cardId].sort());
+  const now = { w1: await cardIds('5521', secret), w2: await cardIds('6632', secret), w3: await cardIds('7743', secret) };
+  for (const id of ['w1', 'w2', 'w3']) {
+    assert.notEqual(now[id].cardId, old[id].cardId);
+    assert.equal(col.workers.find((w) => w.id === id).cardId, now[id].cardId);
+    assert.equal(pays[id].payId, now[id].payId);
+    assert.equal(pays[id].pin, (id === 'w1' ? '5521' : id === 'w2' ? '6632' : '7743')); // PINs stay
+  }
+  const card = (id) => col.cards.find((c) => c.id === id);
+  // The card moved with what it held; the old address only says to open the app again.
+  assert.deepEqual(card(now.w1.cardId).days, { '2026-12-10': { m: [{ n: 'M1', v: 12 }] } });
+  assert.equal(card(now.w1.cardId).name, 'Mitu');
+  const note = card(old.w1.cardId);
+  assert.deepEqual([note.moved, note.days, note.kind], [true, {}, '']);
+  assert.match(note.name, /open it again/);
+  assert.ok(!('periods' in note));
+  // Pay cards moved; nothing is left at the old pay address.
+  assert.equal(col.cardPay.find((c) => c.id === now.w1.payId).periods['2026-12-1'].gross, 420000);
+  assert.ok(!col.cardPay.some((c) => c.id === old.w1.payId));
+  // Saree faults and tasks follow the card.
+  assert.deepEqual(card(await faultsId(now.w1.cardId)).mine, [{ id: 'f1' }]);
+  assert.ok(!card(await faultsId(old.w1.cardId)));
+  assert.equal(card(await tasksId(now.w2.cardId)).tasks[0].text, 'Oil the loom');
+  assert.ok(!card(await tasksId(old.w2.cardId)));
+  // The office list moved, with the new addresses and its groups.
+  assert.ok(!card(listId));
+  const newList = card(pays._master.listId);
+  assert.equal(pays._master.listId, await masterId('482915', secret));
+  assert.deepEqual(newList.groups, [{ name: 'Line 1', machines: ['M1'] }]);
+  assert.deepEqual(newList.workers.map((w) => [w.name, w.cardId, w.payId]), [['Aman', now.w2.cardId, now.w2.payId], ['Left', now.w3.cardId, now.w3.payId], ['Mitu', now.w1.cardId, now.w1.payId]]);
+  // Who may open other cards: the list moved too, and the app's check finds it up to date.
+  const newViewer = await viewerId('6632', secret);
+  assert.ok(!card(oldViewer));
+  assert.deepEqual(card(newViewer).workers.map((w) => w.cardId), [now.w1.cardId]);
+  assert.deepEqual(pays._viewers.ids, [newViewer]);
+  assert.equal((await viewerDocs(pays._viewers.list, col.workers, pays)).sig, pays._viewers.sig);
+  // What the script now answers (the trial copy answers the same).
+  const after = await pinAnswer(col.workerPay, { pin: '5521' });
+  assert.deepEqual([after.cardId, after.payId, after.viewerId, after.safe], [now.w1.cardId, now.w1.payId, await viewerId('5521', secret), true]);
+  assert.equal((await pinAnswer(col.workerPay, { master: '482915' })).officeId, pays._master.listId);
+  assert.equal(await pinAnswer(col.workerPay, { pin: '9999' }), null);
+  assert.equal(await pinAnswer(col.workerPay, { master: '5521' }), null);
+  assert.ok(idsOk(after) && !idsOk({ cardId: after.cardId }) && idsOk({ officeId: after.cardId }, true));
+  // Once is enough.
+  await assert.rejects(s.makeCardsSafe({ workerList: col.workers, workerPay: pays, by: 'Gaurav' }), /already-safe/);
+  // A PIN changed later moves the card to an address with the secret.
+  await s.saveWorker({
+    worker: { id: 'w1', name: 'Mitu', kind: 'meter' }, pay: { amount: 0, pin: '5599' }, old: col.workers.find((w) => w.id === 'w1'), oldPay: pays.w1,
+    by: 'Gaurav', days: {}, machineNames: {}, pays: [], secret,
+  });
+  assert.equal(col.workers.find((w) => w.id === 'w1').cardId, (await cardIds('5599', secret)).cardId);
+  // The history says it happened, without the secret.
+  const words = col.log.map(describeSalaryLog).join(' | ');
+  assert.ok(words.includes('made the job cards safe (3 job cards moved to new addresses)'));
+  assert.ok(!JSON.stringify(col.log).includes(secret));
+  // A week on, the notes go.
+  await s.clearMovedNotes(pinsOf()._secret);
+  assert.ok(!card(old.w1.cardId) && !card(old.w2.cardId));
+  assert.deepEqual(pinsOf()._secret.notes, []);
+  assert.equal(pinSecret(pinsOf()), secret);
 });

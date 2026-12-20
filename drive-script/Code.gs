@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 30;
+var VERSION = 31;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -69,6 +69,10 @@ var ACTIONS = {
   alertSetup: alertSetup,
   alertTest: alertTest,
   weekTest: weekTest,
+  backupStatus: backupStatus,
+  backupSetup: backupSetup,
+  backupNow: backupNow,
+  cardOpen: cardOpen,
   me: me,
   phoneOn: phoneOn,
   phoneOff: phoneOff,
@@ -1292,11 +1296,160 @@ function payDue(date, f) {
   return line + late;
 }
 
+// ---- The weekly backup: every record of every app, as one file in Google Drive ----
+//
+// Firebase keeps the only copy of the apps' data; this keeps a copy in this Gmail's Drive too, in
+// Tashi files › Backups: every Sunday at 2 am (India) when the master turns it on (P&L › Setup ›
+// Weekly backup), or when the master taps Back up now. The file is the records as Firebase keeps
+// them (their fields with every type, so they can be put back exactly), gzipped. The newest 8 stay;
+// older ones go to Drive's bin. A backup that fails tells the master's phones.
+
+var BACKUP_FN = 'weeklyBackup';
+var BACKUP_KEEP = 8;
+var BACKUP_TAG = 'tashi:backup';
+// Lists inside lists inside lists: only My Tasks keeps them (the rules' mytasks/{uid}/{rest=**}).
+var BACKUP_DEEP = { mytasks: true };
+
+function backupLast() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty('backup:last') || 'null');
+  } catch (x) {
+    return null;
+  }
+}
+
+function backupOn() {
+  return ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === BACKUP_FN; });
+}
+
+function backupStatus(req) {
+  checkMaster(req.token);
+  return { on: backupOn(), last: backupLast() };
+}
+
+function backupSetup(req) {
+  checkMaster(req.token);
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === BACKUP_FN) ScriptApp.deleteTrigger(t);
+  });
+  if (req.on) ScriptApp.newTrigger(BACKUP_FN).timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(2).inTimezone('Asia/Kolkata').create();
+  return { on: !!req.on, last: backupLast() };
+}
+
+function backupNow(req) {
+  checkMaster(req.token);
+  return { on: backupOn(), last: makeBackup() };
+}
+
+// Run by the weekly trigger.
+function weeklyBackup() {
+  try {
+    makeBackup();
+  } catch (e) {
+    var msg = String((e && e.message) || e).slice(0, 200);
+    PropertiesService.getScriptProperties().setProperty('backup:last', JSON.stringify({ date: istDate(0), at: Date.now(), error: msg }));
+    try {
+      tellOwner('Tashi Creation: the weekly backup failed', msg + '. Tap Back up now in P&L › Setup › Weekly backup.', 'backup');
+    } catch (x) {
+      // no phone to tell
+    }
+  }
+}
+
+function fsCall(url, method, body) {
+  var opts = { method: method || 'get', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } };
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  var r = UrlFetchApp.fetch(url, opts);
+  if (r.getResponseCode() !== 200) throw new Error('firebase-' + r.getResponseCode());
+  return JSON.parse(r.getContentText() || '{}');
+}
+
+// The lists under a record ('' = the top of the database).
+function collectionIds(parent) {
+  var url = parent ? docUrl(parent) + ':listCollectionIds' : docUrl('').replace(/\/$/, '') + ':listCollectionIds';
+  var ids = [];
+  var token = '';
+  for (var guard = 0; guard < 20; guard++) {
+    var j = fsCall(url, 'post', token ? { pageSize: 300, pageToken: token } : { pageSize: 300 });
+    (j.collectionIds || []).forEach(function (c) {
+      ids.push(c);
+    });
+    token = j.nextPageToken || '';
+    if (!token) break;
+  }
+  return ids;
+}
+
+// One list's records as Firebase keeps them, and the records that only hold lists (no fields).
+function rawList(path) {
+  var out = [];
+  var next = '';
+  for (var guard = 0; guard < 400; guard++) {
+    var j = fsCall(docUrl(path) + '?pageSize=300&showMissing=true' + (next ? '&pageToken=' + encodeURIComponent(next) : ''));
+    (j.documents || []).forEach(function (d) {
+      var name = String(d.name);
+      out.push({ path: name.slice(name.indexOf('/documents/') + 11), fields: d.createTime ? d.fields || {} : null });
+    });
+    next = j.nextPageToken || '';
+    if (!next) break;
+  }
+  return out;
+}
+
+function backupWalk() {
+  var docs = {};
+  var count = 0;
+  var walk = function (parent, depth) {
+    collectionIds(parent).forEach(function (c) {
+      rawList(parent ? parent + '/' + c : c).forEach(function (d) {
+        if (d.fields) {
+          docs[d.path] = d.fields;
+          count += 1;
+        }
+        if (depth === 0 || (BACKUP_DEEP[d.path.split('/')[0]] && depth < 6)) walk(d.path, depth + 1);
+      });
+    });
+  };
+  walk('', 0);
+  return { docs: docs, count: count };
+}
+
+function makeBackup() {
+  var started = Date.now();
+  var w = backupWalk();
+  var stamp = new Date(Date.now() + IST_OFF).toISOString().slice(0, 16).replace('T', ' ').replace(':', '');
+  var name = 'Backup ' + stamp + '.json';
+  var text = JSON.stringify({ app: 'Tashi Creation', project: PROJECT, at: new Date().toISOString(), version: VERSION, count: w.count, docs: w.docs });
+  var blob = Utilities.gzip(Utilities.newBlob(text, 'application/json', name), name + '.gz');
+  var folder = folderFor(['Backups']);
+  var file = folder.createFile(blob);
+  file.setDescription(BACKUP_TAG);
+  // The newest BACKUP_KEEP of the backups this script made stay (the names sort by date and time).
+  var mine = [];
+  var it = folder.getFiles();
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getDescription() === BACKUP_TAG) mine.push(f);
+  }
+  mine.sort(function (a, b) { return a.getName() < b.getName() ? 1 : a.getName() > b.getName() ? -1 : 0; });
+  mine.slice(BACKUP_KEEP).forEach(function (f) {
+    f.setTrashed(true);
+  });
+  var last = { date: istDate(0), at: Date.now(), count: w.count, size: blob.getBytes().length, kept: Math.min(mine.length, BACKUP_KEEP), secs: Math.round((Date.now() - started) / 1000), name: name + '.gz' };
+  PropertiesService.getScriptProperties().setProperty('backup:last', JSON.stringify(last));
+  return last;
+}
+
 // ---- Breakdowns, saree faults and shift checks (the job card's Android app) ----
 //
 // The job card has no login: a worker opens it with his 4-digit PIN, which gives his card's address
-// (sha256 of 'cashbook-card:' + PIN). Every request below carries that address, and the script
-// finds the worker it belongs to from the PINs, read as this Gmail (which owns the Firebase project).
+// (sha256 of 'cashbook-card:' + PIN; once the job cards are made safe, of 'cashbook-card:' + the
+// secret + ':' + PIN, which only cardOpen below hands out). Every request below carries that
+// address, and the script finds the worker it belongs to from the PINs, read as this Gmail (which
+// owns the Firebase project).
 // The script alone writes breakdowns, faults and shift checks; the apps only read them.
 //
 // A breakdown: a worker reports a loom with a photo and a voice message, for one kind of repair
@@ -1385,13 +1538,15 @@ function repairSetup() {
 function people() {
   var setup = repairSetup();
   var pays = {};
-  listDocs('salary/jacquard/workerPay').forEach(function (p) {
-    if (p.pin) pays[p.id] = p.pin;
+  var list = listDocs('salary/jacquard/workerPay');
+  var secret = pinSecret(list);
+  list.forEach(function (p) {
+    if (p.pin && p.id.charAt(0) !== '_') pays[p.id] = p.pin;
   });
   var out = {};
   listDocs('salary/jacquard/workers').forEach(function (w) {
     if (w.active === false || !pays[w.id]) return;
-    out[w.id] = { id: w.id, name: w.name || '', card: sha256hex('cashbook-card:' + pays[w.id]), types: [], backup: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
+    out[w.id] = { id: w.id, name: w.name || '', card: pinIds(pays[w.id], secret).cardId, types: [], backup: [], supervisor: setup.supervisors.indexOf(w.id) >= 0 };
   });
   setup.types.forEach(function (t) {
     (t.people || []).forEach(function (id) {
@@ -1402,6 +1557,85 @@ function people() {
     });
   });
   return { byId: out, setup: setup };
+}
+
+// ---- Opening a job card from its PIN (version 31) ----
+//
+// A worker's PIN has only 4 digits. Once the office taps Make job cards safe (Salary › More ›
+// Workers), the addresses also use a secret kept with the PINs (salary/jacquard/workerPay/_secret),
+// so nobody can work them out from a PIN: the job card sends the PIN here once and keeps the
+// addresses it gets back. Wrong PINs are counted for all the job cards together: after 10 in an hour,
+// PINs are not checked until that hour is over, and the owner's phones are told once. Phones that
+// remember their PIN keep opening (they don't ask again).
+
+var PIN_TRIES = 10;
+var PIN_KEY = 'pin:wrong';
+
+function pinSecret(list) {
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === '_secret' && /^[0-9a-f]{64}$/.test(String(list[i].key || ''))) return list[i].key;
+  }
+  return '';
+}
+
+function pinIds(pin, secret) {
+  var s = secret ? secret + ':' : '';
+  return { cardId: sha256hex('cashbook-card:' + s + pin), payId: sha256hex('cashbook-pay:' + s + pin), viewerId: sha256hex('cashbook-viewer:' + s + pin) };
+}
+
+function cardOpen(req) {
+  var master = req.master !== undefined && req.master !== null && req.master !== '';
+  var pin = String(master ? req.master : req.pin || '');
+  if (!(master ? /^\d{6}$/ : /^\d{4}$/).test(pin)) throw new Error('bad-pin');
+  var list = listDocs('salary/jacquard/workerPay');
+  var secret = pinSecret(list);
+  var found = null;
+  for (var i = 0; i < list.length; i++) {
+    var p = list[i];
+    if (master ? p.id === '_master' : p.id.charAt(0) !== '_') {
+      if (String(p.pin || '') === pin) found = p;
+    }
+  }
+  // The count, the check and the answer together, so tries sent at the same time are counted too.
+  var tell = 0;
+  var out = withLock(function () {
+    var props = PropertiesService.getScriptProperties();
+    var now = Date.now();
+    var st = null;
+    try {
+      st = JSON.parse(props.getProperty(PIN_KEY) || 'null');
+    } catch (x) {
+      st = null;
+    }
+    if (!st || !(now < st.since + HOUR)) st = { since: now, n: 0 };
+    if (st.n >= PIN_TRIES) return { wait: st.since + HOUR };
+    if (found) return master ? { officeId: sha256hex('cashbook-master:' + (secret ? secret + ':' : '') + pin), safe: !!secret } : merge(pinIds(pin, secret), { safe: !!secret });
+    st.n += 1;
+    if (st.n === PIN_TRIES) tell = st.since + HOUR;
+    props.setProperty(PIN_KEY, JSON.stringify(st));
+    return { wrong: true };
+  });
+  if (tell) {
+    tellOwner('Tashi Creation: wrong job card PINs', PIN_TRIES + ' wrong PINs were typed on the job cards within an hour. New PINs are not checked until ' + clockText(tell) + '. Phones that remember their PIN still open.', 'pins');
+  }
+  if (out.wait) throw new Error('pin-wait-' + out.wait);
+  if (out.wrong) throw new Error('wrong-pin');
+  return out;
+}
+
+// '4:35 pm', India time.
+function clockText(ms) {
+  var d = new Date(ms + 330 * 60000);
+  var h = d.getUTCHours();
+  var m = d.getUTCMinutes();
+  return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h >= 12 ? ' pm' : ' am');
+}
+
+function merge(a, b) {
+  var o = {};
+  for (var k in a) o[k] = a[k];
+  for (var j in b) o[j] = b[j];
+  return o;
 }
 
 // The worker a card belongs to.

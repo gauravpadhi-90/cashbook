@@ -3,6 +3,7 @@
 import { NOW } from './now.js';
 import { guardSend, previewOn } from '../lib/previewGate.js';
 import { callScript, trialScript, codeError, blobToBase64, base64ToBlob, SCRIPT_VERSION } from '../lib/files.js';
+import { pinAnswer } from '../lib/salary.js';
 
 export function makeFileStore(backend) {
   const trial = backend.mode === 'local';
@@ -72,6 +73,15 @@ export function makeFileStore(backend) {
     async weekTest(url) {
       return call(url, { action: 'weekTest', token: await token() });
     },
+    async backupStatus(url) {
+      return call(url, { action: 'backupStatus', token: await token() });
+    },
+    async backupSetup(url, { on }) {
+      return call(url, { action: 'backupSetup', token: await token(), on });
+    },
+    async backupNow(url) {
+      return call(url, { action: 'backupNow', token: await token() });
+    },
     // A design was just sent to looms (by this login): the script tells the looms' workers.
     async designAssign(url, ids) {
       if (trial) return { rang: 0 };
@@ -96,10 +106,14 @@ export function makeFileStore(backend) {
     jobcard(url, body) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
-      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto'];
+      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto', 'cardOpen'];
       if (!body || !reads.includes(body.action)) {
         const no = guardSend();
         if (no) return Promise.reject(no);
+      }
+      // The trial copy answers a PIN from its own pay settings, as the script does.
+      if (trial && body.action === 'cardOpen') {
+        return backend.recent(['salary', 'jacquard', 'workerPay'], 0, 1000).then((list) => pinAnswer(list, body)).then((r) => (r ? { ok: true, ...r } : Promise.reject(codeError('wrong-pin'))));
       }
       if (!url) return Promise.reject(codeError(trial ? 'trial' : 'no-drive'));
       return callScript(url, body);

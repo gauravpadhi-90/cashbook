@@ -14,6 +14,7 @@ import { LoginsSheet } from './Logins.jsx';
 import { DriveSheet } from './Drive.jsx';
 import { RulesSheet } from './Rules.jsx';
 import { AlertSheet } from './Alert.jsx';
+import { BackupSheet } from './Backup.jsx';
 import { useLogins } from '../app/OwnLogin.jsx';
 import { useGoogleStatus } from '../app/OneTap.jsx';
 import { SCRIPT_VERSION } from '../lib/files.js';
@@ -110,6 +111,7 @@ export function SetupView({ ctx }) {
       {sheet === 'drive' && <DriveSheet ctx={ctx} onClose={close} />}
       {sheet === 'rules' && <RulesSheet ctx={ctx} onClose={close} />}
       {sheet === 'alert' && <AlertSheet ctx={ctx} onClose={close} />}
+      {sheet === 'backup' && <BackupSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }
@@ -574,6 +576,9 @@ function GoogleRows({ ctx, open, again }) {
       </button>
       <button class="linkrow" onClick={() => open('alert')}>
         🌙 Evening check <span>problems only, to your phone ›</span>
+      </button>
+      <button class="linkrow" onClick={() => open('backup')}>
+        💾 Weekly backup <span>a copy of everything in Google Drive ›</span>
       </button>
     </>
   );

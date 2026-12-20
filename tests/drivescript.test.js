@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { scriptText, validScriptUrl, callScript, fileErrorText, rulesHash, trialScript, SCRIPT_VERSION } from '../src/lib/files.js';
 
 const CODE = readFileSync(new URL('../drive-script/Code.gs', import.meta.url), 'utf8');
@@ -101,6 +102,15 @@ function world(source) {
       const bad = body.message.token.startsWith('gone');
       return resp(bad ? 404 : 200, bad ? '{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}' : '{"name":"x"}');
     }
+    // The lists under a record ('' = the top), for the backup (the script's own token only).
+    const childLists = (parent) => {
+      const depth = parent ? parent.split('/').length : 0;
+      return [...new Set(Object.keys(docs).filter((k) => (!parent || k.startsWith(parent + '/')) && k.split('/').length > depth + 1).map((k) => k.split('/')[depth]))].sort();
+    };
+    if (url === 'https://firestore.googleapis.com/v1/projects/demo-cashbook/databases/(default)/documents:listCollectionIds') {
+      assert.equal((opts.headers || {}).Authorization, 'Bearer oauth-token');
+      return resp(200, JSON.stringify({ collectionIds: childLists('') }));
+    }
     const m = url.match(/^https:\/\/firestore\.googleapis\.com\/v1\/projects\/([^/]+)\/databases\/\(default\)\/documents\/([^?]+)/);
     assert.ok(m, 'unexpected url ' + url);
     assert.equal(m[1], 'demo-cashbook');
@@ -108,6 +118,7 @@ function world(source) {
     // The script's own Google token (this Gmail owns the Firebase project): reads everything.
     if (auth === 'Bearer oauth-token') {
       const path = m[2];
+      if (path.endsWith(':listCollectionIds')) return resp(200, JSON.stringify({ collectionIds: childLists(path.slice(0, -':listCollectionIds'.length)) }));
       if (method === 'post' && url.includes('?documentId=')) {
         const full = path + '/' + decodeURIComponent(url.split('?documentId=')[1]);
         if (full in docs) return resp(409, '{"error":{"status":"ALREADY_EXISTS"}}');
@@ -132,7 +143,13 @@ function world(source) {
       if (url.includes('?pageSize')) {
         const depth = path.split('/').length + 1;
         const list = Object.keys(docs).filter((k) => k.startsWith(path + '/') && k.split('/').length === depth);
-        return resp(200, JSON.stringify({ documents: list.map((k) => ({ name: 'projects/demo-cashbook/databases/(default)/documents/' + k, fields: fsFields(docs[k]) })) }));
+        const out = list.map((k) => ({ name: 'projects/demo-cashbook/databases/(default)/documents/' + k, fields: fsFields(docs[k]), createTime: '2026-12-01T00:00:00Z' }));
+        // showMissing: a record that holds only lists comes too, with no fields and no createTime.
+        if (url.includes('showMissing=true')) {
+          const parents = new Set(Object.keys(docs).filter((k) => k.startsWith(path + '/') && k.split('/').length > depth).map((k) => k.split('/').slice(0, depth).join('/')));
+          for (const k of parents) if (!(k in docs)) out.push({ name: 'projects/demo-cashbook/databases/(default)/documents/' + k });
+        }
+        return resp(200, JSON.stringify({ documents: out }));
       }
       if (!(path in docs)) return resp(404, '{}');
       return resp(200, JSON.stringify({ fields: fsFields(docs[path]) }));
@@ -240,6 +257,7 @@ function world(source) {
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'UTF-8' },
       getUuid: () => 'uuid-' + String(++uuids).padStart(4, '0') + '-0000-0000-000000000000',
+      gzip: (blob, name) => ({ ...blob, name, bytes: [...gzipSync(Buffer.from(blob.bytes))], getBytes() { return this.bytes; } }),
     },
     DriveApp: {
       getRootFolder: () => root,
@@ -271,10 +289,12 @@ function world(source) {
       getScriptId: () => 'script-id-1',
       getProjectTriggers: () => triggers.slice(),
       deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1),
+      WeekDay: { SUNDAY: 'SUNDAY' },
       newTrigger: (fn) => {
         const t = { fn, getHandlerFunction: () => fn };
         const b = {
           timeBased: () => b,
+          onWeekDay: (d) => ((t.weekDay = d), b),
           everyDays: (n) => ((t.every = n), b),
           everyMinutes: (n) => ((t.minutes = n), b),
           atHour: (h) => ((t.hour = h), b),
@@ -1492,4 +1512,123 @@ test('evening reminders (cash count, beams, Monday bank statements) and the Satu
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.sent, 1);
   assert.equal(r.lines[0], 'Meters 10–16 Dec: 245 m (week before 210 m, ▲17%)');
+});
+
+test('weekly backup: every record of every app, one file in Drive, the newest 8 kept; the master only', () => {
+  const w = world();
+  w.props['p:a'] = JSON.stringify({ fcm: 'master-phone-token-123456', email: 'me@example.com', name: 'Gaurav' });
+  w.docs['books/jacquard'] = { settings: { startDate: '2026-12-01', openingBalance: 1000 } };
+  w.docs['books/jacquard/entries/e1'] = { date: '2026-12-02', type: 'in', amount: 500.5, at: new Date('2026-12-02T05:00:00Z') };
+  w.docs['bank/jacquard/months/sbi_2026-12'] = { rows: { r1: { date: '2026-12-03', cr: 100 } } }; // bank/jacquard itself holds only lists
+  w.docs['salary/jacquard/workers/w1'] = { name: 'Shanker', kind: 'meter' };
+  w.docs['mytasks/u1/tasks/t1'] = { text: 'Pay the rent' };
+  w.docs['mytasks/u1/tasks/t1/notes/n1'] = { text: 'deep' }; // My Tasks keeps lists inside lists
+  w.docs['settings/drive'] = { url: 'x' };
+  // Only the master.
+  assert.equal(w.post({ action: 'backupNow', token: SUP }).error, 'not-master');
+  let r = w.post({ action: 'backupStatus', token: MASTER });
+  assert.deepEqual([r.ok, r.on, r.last], [true, false, null]);
+  r = w.post({ action: 'backupSetup', token: MASTER, on: true });
+  assert.equal(r.on, true);
+  const t = w.triggers.filter((x) => x.fn === 'weeklyBackup');
+  assert.equal(t.length, 1);
+  assert.deepEqual([t[0].weekDay, t[0].hour, t[0].zone], ['SUNDAY', 2, 'Asia/Kolkata']);
+  w.post({ action: 'backupSetup', token: MASTER, on: true });
+  assert.equal(w.triggers.filter((x) => x.fn === 'weeklyBackup').length, 1); // never two
+  // Back up now: one gzipped file in Tashi files › Backups with every record, fields as Firebase keeps them.
+  r = w.post({ action: 'backupNow', token: MASTER });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.last.count, 7);
+  const files = Object.values(w.filesById).filter((f) => f.desc === 'tashi:backup');
+  assert.equal(files.length, 1);
+  assert.match(files[0].getName(), /^Backup \d{4}-\d{2}-\d{2} \d{4}\.json\.gz$/);
+  assert.equal(files[0].folder.name, 'Backups');
+  const data = JSON.parse(gunzipSync(Buffer.from(files[0].blob.bytes)).toString());
+  assert.equal(data.app, 'Tashi Creation');
+  assert.deepEqual(Object.keys(data.docs).sort(), ['bank/jacquard/months/sbi_2026-12', 'books/jacquard', 'books/jacquard/entries/e1', 'mytasks/u1/tasks/t1', 'mytasks/u1/tasks/t1/notes/n1', 'salary/jacquard/workers/w1', 'settings/drive']);
+  assert.deepEqual(data.docs['books/jacquard/entries/e1'].amount, { doubleValue: 500.5 });
+  assert.ok('timestampValue' in data.docs['books/jacquard/entries/e1'].at);
+  // The newest 8 stay: older backups this script made go to the bin; other files are never touched.
+  const folder = files[0].folder;
+  const other = folder.createFile({ name: 'My own file.pdf', bytes: [1] });
+  for (let i = 1; i <= 9; i++) {
+    const f = folder.createFile({ name: 'Backup 2026-11-' + String(i).padStart(2, '0') + ' 0200.json.gz', bytes: [1] });
+    f.setDescription('tashi:backup');
+  }
+  r = w.post({ action: 'backupNow', token: MASTER });
+  const kept = Object.values(w.filesById).filter((f) => f.desc === 'tashi:backup' && !f.trashed).map((f) => f.getName()).sort();
+  assert.equal(kept.length, 8);
+  assert.ok(!kept.includes('Backup 2026-11-01 0200.json.gz'));
+  assert.ok(kept.includes('Backup 2026-11-09 0200.json.gz'));
+  assert.equal(other.trashed, false);
+  assert.equal(r.last.kept, 8);
+  // A failed weekly run is kept and tells the master's phones.
+  w.props.alert = JSON.stringify({ on: true, hour: 19, email: 'me@example.com' });
+  const before = w.sent.length;
+  w.docs['books/jacquard/entries/e2'] = { date: '2026-12-02' };
+  w.ctx.Utilities.gzip = () => { throw new Error('quota'); };
+  w.ctx.weeklyBackup();
+  assert.match(JSON.parse(w.props['backup:last']).error, /quota/);
+  assert.equal(w.sent.length, before + 1);
+  assert.equal(w.sent[w.sent.length - 1].body.message.data.title, 'Tashi Creation: the weekly backup failed');
+  // Off.
+  r = w.post({ action: 'backupSetup', token: MASTER, on: false });
+  assert.equal(r.on, false);
+  assert.equal(w.triggers.filter((x) => x.fn === 'weeklyBackup').length, 0);
+});
+
+test('cardOpen: the PIN gives its addresses; wrong PINs are counted, 10 in an hour stop new PINs and tell the owner', () => {
+  const { w } = factory();
+  w.docs['salary/jacquard/workerPay/_master'] = { pin: '482913', listId: sha('cashbook-master:482913') };
+  w.props['p:a'] = JSON.stringify({ fcm: 'master-phone-token-123456', email: 'me@example.com', name: 'Gaurav' });
+  w.props.alert = JSON.stringify({ on: true, hour: 19, email: 'me@example.com' });
+  // Before the cards are made safe: the same addresses as worked out from the PIN.
+  let r = w.post({ action: 'cardOpen', pin: '1111' });
+  assert.deepEqual([r.ok, r.cardId, r.payId, r.viewerId, r.safe], [true, cardOf('1111'), sha('cashbook-pay:1111'), sha('cashbook-viewer:1111'), false]);
+  assert.equal(w.post({ action: 'cardOpen', pin: '5555' }).cardId, cardOf('5555')); // left: his card still opens
+  r = w.post({ action: 'cardOpen', master: '482913' });
+  assert.deepEqual([r.officeId, r.safe], [sha('cashbook-master:482913'), false]);
+  assert.equal(w.post({ action: 'cardOpen', pin: '12a4' }).error, 'bad-pin'); // not counted
+  assert.equal(w.post({ action: 'cardOpen', master: '482913', pin: '1111' }).officeId, sha('cashbook-master:482913'));
+  // The master PIN is not a worker's, and a worker's PIN is not the master's.
+  assert.equal(w.post({ action: 'cardOpen', master: '111111' }).error, 'wrong-pin');
+  const before = w.sent.length;
+  for (let i = 0; i < 8; i++) assert.equal(w.post({ action: 'cardOpen', pin: String(6000 + i) }).error, 'wrong-pin');
+  assert.equal(w.sent.length, before);
+  assert.equal(w.post({ action: 'cardOpen', pin: '6009' }).error, 'wrong-pin'); // the 10th
+  assert.equal(w.sent.length, before + 1);
+  assert.equal(w.sent[before].body.message.data.title, 'Tashi Creation: wrong job card PINs');
+  assert.match(w.sent[before].body.message.data.body, /^10 wrong PINs were typed on the job cards within an hour\. New PINs are not checked until \d{1,2}:\d\d [ap]m\./);
+  // Now even a right PIN waits (the PIN is not checked), and the owner is not told again.
+  r = w.post({ action: 'cardOpen', pin: '1111' });
+  assert.match(r.error, /^pin-wait-\d+$/);
+  const until = Number(r.error.slice(9));
+  assert.ok(until > Date.now() && until <= Date.now() + 3600000);
+  assert.match(w.post({ action: 'cardOpen', pin: '7777' }).error, /^pin-wait-/);
+  assert.equal(w.sent.length, before + 1);
+  // An hour later the count starts again.
+  const st = JSON.parse(w.props['pin:wrong']);
+  w.props['pin:wrong'] = JSON.stringify({ ...st, since: st.since - 3600001 });
+  assert.equal(w.post({ action: 'cardOpen', pin: '1111' }).cardId, cardOf('1111'));
+  assert.equal(w.post({ action: 'cardOpen', pin: '7777' }).error, 'wrong-pin');
+  assert.equal(JSON.parse(w.props['pin:wrong']).n, 1);
+});
+
+test('safe job cards: with the secret the addresses change, and only they work for the job card', () => {
+  const { w } = factory();
+  const secret = 'ab'.repeat(32);
+  w.docs['salary/jacquard/workerPay/_secret'] = { key: secret, notes: [] };
+  w.docs['salary/jacquard/workerPay/_master'] = { pin: '482913', listId: 'x' };
+  const safeCard = (pin) => sha('cashbook-card:' + secret + ':' + pin);
+  let r = w.post({ action: 'cardOpen', pin: '1111' });
+  assert.deepEqual([r.cardId, r.payId, r.viewerId, r.safe], [safeCard('1111'), sha('cashbook-pay:' + secret + ':1111'), sha('cashbook-viewer:' + secret + ':1111'), true]);
+  assert.equal(w.post({ action: 'cardOpen', master: '482913' }).officeId, sha('cashbook-master:' + secret + ':482913'));
+  // The script knows the worker by the new address only.
+  assert.deepEqual(w.post({ action: 'me', card: safeCard('1111') }).worker, { id: 'w1', name: 'Ramesh' });
+  assert.equal(w.post({ action: 'me', card: cardOf('1111') }).error, 'no-card');
+  // His saree faults record follows the new address.
+  assert.ok(w.post({ action: 'phoneOn', card: safeCard('1111'), fcm: 'r1'.padEnd(30, 'x') }).registered);
+  // A broken secret counts as none.
+  w.docs['salary/jacquard/workerPay/_secret'] = { key: 'short' };
+  assert.equal(w.post({ action: 'cardOpen', pin: '1111' }).cardId, cardOf('1111'));
 });

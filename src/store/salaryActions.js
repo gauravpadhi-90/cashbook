@@ -3,11 +3,13 @@
 import { NOW, DEL } from './now.js';
 import { todayIST } from '../lib/dates.js';
 import { entrySummary } from '../lib/history.js';
-import { cardDay, workersInDay, buildCardDays, cardIds, masterId, viewerDocs, dayChanges, periodLabel, sortByName } from '../lib/salary.js';
+import { cardDay, workersInDay, buildCardDays, cardIds, masterId, viewerDocs, dayChanges, periodLabel, sortByName, pinSecret, newSecret, validPin, faultsId, tasksId, cardIndex } from '../lib/salary.js';
 import { HOW, HOW_UNIT, FROM_START } from '../lib/pnl.js';
 import { LOAN_TYPES } from '../lib/loans.js';
 
 const UNIT = 'jacquard';
+// Shown as the name on an old job card address (made safe): a phone still on the old page reads it.
+export const MOVED_NOTE = '🔄 Close the app and open it again · ऐप बंद करके फिर खोलें · ଆପ୍ ବନ୍ଦ କରି ପୁଣି ଖୋଲନ୍ତୁ';
 
 // One box of a date's sheet changed: the whole day after the change, and the patch that writes only that box.
 // box: { kind: 'm', machineId, workerId } meters · { kind: 'inc', machineId, workerId, reason } incentive ·
@@ -131,7 +133,8 @@ export function makeSalaryStore(backend) {
     // office: { id, others } when a master PIN is set: the office list is rewritten with this worker in it.
     // parts: what this login may change (P&L › Setup › Logins): staff (name, kind, still working) needs
     // Salary · workers & machines; pay (salary and PIN, so also his job card) needs Salary · pay.
-    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by, office, parts = { staff: true, pay: true } }) {
+    // secret: the job cards' secret once they are made safe (pinSecret of the pay settings).
+    async saveWorker({ worker, pay, old, oldPay, days, machineNames, pays, by, office, secret = '', parts = { staff: true, pay: true } }) {
       const id = worker.id || backend.newId();
       if (!parts.pay) {
         // Name, kind and still working only. His job card (if he has one) gets the new name.
@@ -143,7 +146,7 @@ export function makeSalaryStore(backend) {
         return id;
       }
       if (!parts.staff && old) worker = { ...worker, name: old.name, kind: old.kind, active: old.active !== false };
-      const { cardId, payId } = await cardIds(pay.pin);
+      const { cardId, payId } = await cardIds(pay.pin, secret);
       const writes = [
         parts.staff || !old
           ? { path: S('workers', id), mode: 'set', data: { name: worker.name, kind: worker.kind, active: worker.active !== false, cardId } }
@@ -299,8 +302,8 @@ export function makeSalaryStore(backend) {
 
     // The office's master PIN: kept with the pay settings (owner only); the list of every worker's
     // card is stored where only that PIN finds it. The PIN itself never goes into the history.
-    async setMasterPin({ pin, old, index, groups }, by) {
-      const id = await masterId(pin);
+    async setMasterPin({ pin, old, index, groups, secret = '' }, by) {
+      const id = await masterId(pin, secret);
       const g = groups || [];
       const writes = [
         { path: S('workerPay', '_master'), mode: 'set', data: { pin, listId: id, groupsSig: JSON.stringify(g) } },
@@ -322,6 +325,100 @@ export function makeSalaryStore(backend) {
       writes.push({ path: S('workerPay', '_viewers'), mode: 'set', data: { list: viewers || {}, ids, sig } });
       if (by) writes.push(log({ action: 'viewers', change: ids.length + ' may open other job cards', by }));
       await backend.commit(writes);
+    },
+
+    // Make job cards safe (Salary › More › Workers, the owner, once the Google script is version 31):
+    // every job card, pay card, saree-fault and task record moves to addresses that also use a new
+    // secret, and so do the office list and the lists of who may open other cards. Copies come first
+    // (nothing changes for anyone if this stops half way), then one save switches every worker over,
+    // then the old records go. Each old card keeps a note for a week (moved: no pay, no days), so a
+    // phone still showing the old page says to close the app and open it again.
+    async makeCardsSafe({ workerList, workerPay, by }) {
+      if (pinSecret(workerPay)) throw Object.assign(new Error('already-safe'), { code: 'already-safe' });
+      const secret = newSecret();
+      const fresh = { ...workerPay, _secret: { key: secret } };
+      const list = [];
+      const copies = [];
+      const gone = [];
+      const notes = [];
+      const people = workerList.filter((w) => workerPay[w.id] && validPin(workerPay[w.id].pin));
+      const plan = await Promise.all(people.map(async (w) => {
+        const p = workerPay[w.id];
+        const was = await cardIds(p.pin);
+        const now = await cardIds(p.pin, secret);
+        const from = { card: w.cardId || was.cardId, pay: p.payId || was.payId };
+        const [card, payCard, faults, tasks] = await Promise.all([
+          backend.read(S('cards', from.card)),
+          backend.read(S('cardPay', from.pay)),
+          backend.read(S('cards', await faultsId(from.card))),
+          backend.read(S('cards', await tasksId(from.card))),
+        ]);
+        return { w, p, from, now, card, payCard, faults, tasks, faultsTo: await faultsId(now.cardId), tasksTo: await tasksId(now.cardId), faultsFrom: await faultsId(from.card), tasksFrom: await tasksId(from.card) };
+      }));
+      for (const x of plan) {
+        fresh[x.w.id] = { ...x.p, payId: x.now.payId };
+        list.push({ ...x.w, cardId: x.now.cardId });
+        if (x.card) {
+          copies.push({ path: S('cards', x.now.cardId), mode: 'set', data: x.card });
+          notes.push(x.from.card);
+        }
+        if (x.payCard) {
+          copies.push({ path: S('cardPay', x.now.payId), mode: 'set', data: x.payCard });
+          gone.push(S('cardPay', x.from.pay));
+        }
+        if (x.faults) {
+          copies.push({ path: S('cards', x.faultsTo), mode: 'set', data: x.faults });
+          gone.push(S('cards', x.faultsFrom));
+        }
+        if (x.tasks) {
+          copies.push({ path: S('cards', x.tasksTo), mode: 'set', data: x.tasks });
+          gone.push(S('cards', x.tasksFrom));
+        }
+      }
+      for (const w of workerList) if (!list.some((x) => x.id === w.id)) list.push(w);
+      // The switch: the secret, each worker's new addresses, the office list and who may open others.
+      const sw = [
+        { path: S('workerPay', '_secret'), mode: 'set', data: { key: secret, at: NOW, by, notes, until: Date.now() + 7 * 86400000 } },
+      ];
+      for (const x of plan) {
+        sw.push({ path: S('workers', x.w.id), mode: 'merge', data: { cardId: x.now.cardId } });
+        sw.push({ path: S('workerPay', x.w.id), mode: 'merge', data: { payId: x.now.payId } });
+      }
+      const m = workerPay._master;
+      if (m && m.listId && m.pin) {
+        const oldList = await backend.read(S('cards', m.listId));
+        const id = await masterId(m.pin, secret);
+        sw.push({ path: S('cards', id), mode: 'set', data: { office: true, workers: cardIndex(list, fresh), groups: (oldList && oldList.groups) || [] } });
+        sw.push({ path: S('workerPay', '_master'), mode: 'merge', data: { listId: id } });
+        if (id !== m.listId) gone.push(S('cards', m.listId));
+      }
+      const v = workerPay._viewers;
+      if (v && v.list) {
+        const { docs, sig } = await viewerDocs(v.list, list, fresh);
+        for (const [id, data] of Object.entries(docs)) sw.push({ path: S('cards', id), mode: 'set', data });
+        for (const id of v.ids || []) if (!docs[id]) gone.push(S('cards', id));
+        sw.push({ path: S('workerPay', '_viewers'), mode: 'set', data: { list: v.list, ids: Object.keys(docs), sig } });
+      }
+      const note = (id) => ({ path: S('cards', id), mode: 'set', data: { name: MOVED_NOTE, kind: '', days: {}, moved: true } });
+      sw.push(log({ action: 'cards-safe', change: plan.length + ' job cards', by }));
+      if (sw.length + notes.length > 450) throw Object.assign(new Error('too-many'), { code: 'too-many' });
+      for (const id of notes) sw.push(note(id));
+      const chunks = (ws) => {
+        const out = [];
+        for (let i = 0; i < ws.length; i += 400) out.push(ws.slice(i, i + 400));
+        return out;
+      };
+      for (const c of chunks(copies)) await backend.commit(c);
+      await backend.commit(sw);
+      for (const c of chunks(gone.map((path) => ({ path, mode: 'delete' })))) await backend.commit(c);
+      return { cards: plan.length };
+    },
+
+    // A week after the job cards were made safe, the notes at the old card addresses go.
+    clearMovedNotes(secretDoc) {
+      const writes = (secretDoc.notes || []).map((id) => ({ path: S('cards', id), mode: 'delete' }));
+      writes.push({ path: S('workerPay', '_secret'), mode: 'merge', data: { notes: [] } });
+      return backend.commit(writes);
     },
 
     removeMasterPin(old, by) {
@@ -576,6 +673,8 @@ export function describeSalaryLog(it) {
       return who + ' ' + (it.change || 'changed the machine groups');
     case 'master-set':
       return who + ' set the office master PIN';
+    case 'cards-safe':
+      return who + ' made the job cards safe (' + (it.change || '') + ' moved to new addresses)';
     case 'master-change':
       return who + ' changed the office master PIN';
     case 'viewers':

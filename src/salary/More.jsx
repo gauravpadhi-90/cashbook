@@ -1,9 +1,10 @@
 import { DesignChangeNote } from './DesignChange.jsx';
 import { PageRows } from './PageRows.jsx';
 import { useEffect, useState } from 'preact/hooks';
-import { sal, beamStore } from './store.js';
+import { sal, beamStore, files } from './store.js';
 import { patternEnds, patternText, cleanPattern, cleanColours, fmtInt, endsInUse, ratesFor, withRate, BEAM_TYPES, TYPE_NAMES, qualitiesFor, machinesUsing } from '../lib/beams.js';
-import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups, VIEW_MODES } from '../lib/salary.js';
+import { KINDS, sortByName, designOn, newPin, validPin, newMasterPin, validMasterPin, cardIndex, officeGroups, VIEW_MODES, pinSecret } from '../lib/salary.js';
+import { SCRIPT_VERSION } from '../lib/files.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
 import { rupees, toPaise } from '../lib/ledger.js';
 import { shortDate, stampIST } from '../lib/dates.js';
@@ -53,6 +54,7 @@ function WorkerForm({ ctx, worker, onClose }) {
         machineNames: mnames,
         pays: data.pays,
         by: name,
+        secret: pinSecret(data.workerPay),
         office: data.workerPay._master
           ? { id: data.workerPay._master.listId, others: cardIndex(data.workerList.filter((w) => !old || w.id !== old.id), data.workerPay) }
           : null,
@@ -124,7 +126,7 @@ function MasterPinCard({ ctx }) {
     if (master && master.pin === pin) return setEdit(false);
     setBusy(true);
     try {
-      await sal.setMasterPin({ pin, old: master, index: cardIndex(data.workerList, data.workerPay), groups: officeGroups((data.config || {}).machineGroups, data.machines) }, name);
+      await sal.setMasterPin({ pin, old: master, index: cardIndex(data.workerList, data.workerPay), groups: officeGroups((data.config || {}).machineGroups, data.machines), secret: pinSecret(data.workerPay) }, name);
       toast('Master PIN saved.');
       setEdit(false);
     } catch (e) {
@@ -161,6 +163,64 @@ function MasterPinCard({ ctx }) {
             <button class="btn small alt" onClick={() => setEdit(false)}>Cancel</button>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+// Safe job cards (the owner, once): until then a job card's address comes from its 4-digit PIN
+// alone, which anyone who has the app's code could try one by one. Safe: the addresses also use a
+// secret only the office and the Google script know, and the job card asks the script, which
+// counts wrong PINs. Workers keep their PINs.
+function SafeCardsCard({ ctx }) {
+  const { data, toast, name } = ctx;
+  const s = data.workerPay._secret || null;
+  const safe = !!pinSecret(data.workerPay);
+  const [ver, setVer] = useState(null); // the Google script's version (null: still asking)
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    if (safe || !ctx.drive) return;
+    files.ping(ctx.drive).then((r) => setVer(Number(r.version) || 0), (e) => setVer(Number(e && e.version) || 0));
+  }, [safe, ctx.drive]);
+  const count = data.workerList.filter((w) => validPin((data.workerPay[w.id] || {}).pin)).length;
+  async function go() {
+    if (!sure) return setSure(true);
+    setSure(false);
+    setBusy(true);
+    try {
+      const r = await sal.makeCardsSafe({ workerList: data.workerList, workerPay: data.workerPay, by: name });
+      toast('Done: ' + r.cards + ' job cards are safe. Workers keep their PINs.');
+    } catch (e) {
+      const c = String((e && (e.code || e.message)) || '');
+      toast(c === 'too-many' ? 'Too many workers to move in one go. Ask for help.' : errorText(e));
+    }
+    setBusy(false);
+  }
+  const since = s && s.at ? shortDate(new Date(Number(s.at) + 330 * 60000).toISOString().slice(0, 10)) : '';
+  return (
+    <div class="card">
+      <div class="row">
+        <b class="grow">🔒 Safe job cards</b>
+        {safe ? <span class="chip ok">On{since ? ' since ' + since : ''}</span> : <span class="small muted">Off</span>}
+      </div>
+      {safe ? (
+        <p class="small muted" style="margin:6px 0 0">A job card opens through the Google script, which counts wrong PINs: after 10 in an hour, new PINs wait until the hour is over and your phone is told. Phones that remember their PIN keep opening. Workers kept their PINs.</p>
+      ) : (
+        <>
+          <p class="small muted" style="margin:6px 0 10px">Now a job card's address comes from its 4-digit PIN alone, so someone who has the app's code could try all 10,000 PINs and read every card and pay. Safe: the addresses also use a secret that only the office and the Google script know, and wrong PINs are counted. Workers keep their PINs; their phones find the card again by themselves.</p>
+          {!ctx.drive ? (
+            <p class="small" style="margin:0">Set up Google Drive first: P&L › Setup › Google Drive.</p>
+          ) : ver === null ? (
+            <p class="small muted" style="margin:0">Checking the Google script…</p>
+          ) : ver < SCRIPT_VERSION ? (
+            <p class="small" style="margin:0">Update the Google script first: P&L › Setup › Google Drive › Update script{ver ? ' (it is version ' + ver + ')' : ''}.</p>
+          ) : (
+            <button class="btn" disabled={busy || !count} onClick={go}>
+              {busy ? 'Moving the job cards…' : sure ? 'Tap again: move ' + count + ' job cards' : 'Make job cards safe'}
+            </button>
+          )}
+        </>
       )}
     </div>
   );
@@ -224,6 +284,7 @@ function WorkersSheet({ ctx, onClose }) {
   const list = sortByName(data.workerList);
   return (
     <Sheet title="Workers" onClose={onClose}>
+      {ctx.access.master && ctx.can('sal_pay', 'edit') && <SafeCardsCard ctx={ctx} />}
       {ctx.can('sal_pay') && <MasterPinCard ctx={ctx} />}
       {ctx.can('sal_pay', 'edit') && <ViewersCard ctx={ctx} />}
       {ctx.can('sal_staff', 'add') && <button class="btn" style="margin-bottom:12px" onClick={() => setForm({})}>+ Add worker</button>}

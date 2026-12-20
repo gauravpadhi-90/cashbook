@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
 import {
-  cardIds, masterId, viewerId, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
+  cardIds, masterId, viewerId, idsOk, cardTotals, cardGrid, periodOf, periodRange, periodLabel, shiftPeriod, validPin, validMasterPin, KINDS,
   officeRange, shiftOffice, officeLabel, officeDays, officeMachines, machineGrid, groupGrid, groupsGrid, dailyTotals, monthCompare,
 } from '../lib/salary.js';
 import { todayIST, ddmm, shortDate, dateOfMs, timeIST } from '../lib/dates.js';
@@ -24,6 +24,9 @@ import { MachineBoard } from './MachineBoard.jsx';
 
 const PIN_KEY = 'jobcard-pin';
 const MASTER_KEY = 'jobcard-master';
+// The addresses the Google script gave for the PIN (so the PIN goes to the script only once).
+const IDS_KEY = 'jobcard-ids';
+const OFFICE_KEY = 'jobcard-office';
 const S = (...r) => ['salary', 'jacquard', ...r];
 const beamStore = makeBeamStore(backend);
 const ATT = { P: 'Present', H: 'Half day', A: 'Absent' };
@@ -54,6 +57,38 @@ const keep = {
     }
   },
 };
+
+function savedIds(key, pin, master) {
+  try {
+    const x = JSON.parse(keep.get(key) || 'null');
+    return x && x.pin === pin && idsOk(x, master) ? x : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The addresses for a PIN. The Google script (version 31) works them out, as only it and the office
+// know the secret once the job cards are made safe, and it counts wrong PINs. When the script can't
+// answer (none, an older one, no internet) they are worked out here as before: once the cards are
+// safe those addresses hold nothing, so this only keeps the job card opening as it always did.
+async function askIds(drive, body) {
+  try {
+    const r = await files.jobcard(drive, { action: 'cardOpen', ...body });
+    if (idsOk(r, !!body.master)) return r;
+  } catch (e) {
+    const code = String((e && e.code) || '');
+    if (code === 'wrong-pin' || code.startsWith('pin-wait-')) throw e;
+  }
+  if (body.master) return { officeId: await masterId(body.master) };
+  return { ...(await cardIds(body.pin)), viewerId: await viewerId(body.pin) };
+}
+
+function openError(e, master) {
+  const code = String((e && e.code) || '');
+  const wait = code.match(/^pin-wait-(\d+)$/);
+  if (wait) return 'Too many wrong PINs were typed on the job cards. Try again after ' + timeIST(Number(wait[1])) + '.';
+  return master ? 'Wrong master PIN. Try again.' : 'Wrong PIN. Try again.';
+}
 
 function useDoc(path) {
   const key = path ? path.join('/') : '';
@@ -402,10 +437,11 @@ function WorkerCard({ ids, onLeave, onMissing, viewer }) {
     storeLang(id);
     setLang(id);
   };
+  // moved: the job cards were made safe and this address only holds a note.
   useEffect(() => {
-    if (card.ready && !card.data && onMissing) onMissing(card.error);
+    if (card.ready && (!card.data || card.data.moved) && onMissing) onMissing(card.error, !!(card.data && card.data.moved));
   }, [card]);
-  if (!card.ready || !card.data) return <div class="center muted" style="text-align:center">Opening the job card…</div>;
+  if (!card.ready || !card.data || card.data.moved) return <div class="center muted" style="text-align:center">Opening the job card…</div>;
   const may = others.data && others.data.viewer ? others.data : null;
   if (as) return <AsWorker worker={as} canSend={!!may && may.mode === 'send'} onBack={() => setAs(null)} />;
   const c = card.data;
@@ -982,36 +1018,97 @@ export function CardApp() {
   const [officeId, setOfficeId] = useState(null);
   const [error, setError] = useState('');
   const office = useDoc(officeId ? S('cards', officeId) : null);
+  const looms = useLooms(); // where the Google script is
+  // fresh: the addresses came from asking just now. A saved address that is gone (the cards were made
+  // safe, or moved again) is asked once more with the saved PIN; prev keeps it from asking twice.
+  const [card, setCard] = useState({ ask: 0, fresh: false, prev: '' });
+  const [desk, setDesk] = useState({ ask: 0, fresh: false, prev: '' });
 
   useEffect(() => {
     document.documentElement.dataset.unit = 'jacquard';
   }, []);
 
-  useEffect(() => {
-    setIds(null);
-    if (validPin(pin)) Promise.all([cardIds(pin), viewerId(pin)]).then(([x, v]) => setIds({ ...x, viewerId: v }));
-  }, [pin]);
-
-  useEffect(() => {
-    setOfficeId(null);
-    if (validMasterPin(master)) masterId(master).then(setOfficeId);
-  }, [master]);
-
   const forgetPin = () => {
     keep.del(PIN_KEY);
+    keep.del(IDS_KEY);
     setPin('');
+    setCard({ ask: 0, fresh: false, prev: '' });
+  };
+  const forgetMaster = () => {
+    keep.del(MASTER_KEY);
+    keep.del(OFFICE_KEY);
+    setMaster('');
+    setDesk({ ask: 0, fresh: false, prev: '' });
   };
   const lock = () => {
-    keep.del(MASTER_KEY);
-    setMaster('');
+    forgetMaster();
     setMode('worker');
   };
 
   useEffect(() => {
+    setIds(null);
+    if (!validPin(pin) || !looms.ready) return undefined;
+    const saved = savedIds(IDS_KEY, pin);
+    if (saved) {
+      setIds(saved);
+      return undefined;
+    }
+    let live = true;
+    askIds(looms.drive, { pin }).then(
+      (r) => {
+        if (!live) return;
+        const x = { pin, cardId: r.cardId, payId: r.payId, viewerId: r.viewerId };
+        keep.set(IDS_KEY, JSON.stringify(x));
+        setCard((c) => ({ ...c, fresh: true }));
+        setIds(x);
+      },
+      (e) => {
+        if (!live) return;
+        setError(openError(e));
+        forgetPin();
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [pin, looms.ready, card.ask]);
+
+  useEffect(() => {
+    setOfficeId(null);
+    if (!validMasterPin(master) || !looms.ready) return undefined;
+    const saved = savedIds(OFFICE_KEY, master, true);
+    if (saved) {
+      setOfficeId(saved.officeId);
+      return undefined;
+    }
+    let live = true;
+    askIds(looms.drive, { master }).then(
+      (r) => {
+        if (!live) return;
+        keep.set(OFFICE_KEY, JSON.stringify({ pin: master, officeId: r.officeId }));
+        setDesk((d) => ({ ...d, fresh: true }));
+        setOfficeId(r.officeId);
+      },
+      (e) => {
+        if (!live) return;
+        setError(openError(e, true));
+        forgetMaster();
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [master, looms.ready, desk.ask]);
+
+  useEffect(() => {
     if (officeId && office.ready && !(office.data && office.data.office)) {
+      if (!office.error && !desk.fresh && desk.prev !== officeId) {
+        keep.del(OFFICE_KEY);
+        setDesk((d) => ({ ask: d.ask + 1, fresh: false, prev: officeId }));
+        return;
+      }
       setError(office.error ? 'Could not open the list. Check the internet.' : 'Wrong master PIN. Try again.');
-      keep.del(MASTER_KEY);
-      setMaster('');
+      forgetMaster();
     }
   }, [office]);
 
@@ -1069,7 +1166,12 @@ export function CardApp() {
       ids={ids}
       viewer={ids.viewerId}
       onLeave={forgetPin}
-      onMissing={(err) => {
+      onMissing={(err, moved) => {
+        if (!err && (moved || !card.fresh) && card.prev !== ids.cardId) {
+          keep.del(IDS_KEY);
+          setCard((c) => ({ ask: c.ask + 1, fresh: false, prev: ids.cardId }));
+          return;
+        }
         setError(err ? 'Could not open the job card. Check the internet.' : 'Wrong PIN. Try again.');
         forgetPin();
       }}

@@ -205,6 +205,13 @@ function Main({ user, production }) {
     if (master.groupsSig !== JSON.stringify(groups)) sal.syncOfficeGroups(master, groups).catch(() => {});
   }, [owner, data]);
 
+  // A week after the job cards were made safe, the notes at their old addresses go.
+  useEffect(() => {
+    if (!access.master || !access.can('sal_pay', 'edit') || !workerPay.ready) return;
+    const s = data.workerPay._secret;
+    if (s && (s.notes || []).length && Date.now() > (Number(s.until) || 0)) sal.clearMovedNotes(s).catch(() => {});
+  }, [data]);
+
   // Workers allowed to open other job cards: keep their lists up to date (new workers, PINs, names).
   useEffect(() => {
     if (!owner || !access.can('sal_pay', 'edit') || !workerPay.ready || !workers.ready) return undefined;

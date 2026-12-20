@@ -701,8 +701,47 @@ async function sha256hex(text) {
 }
 
 // Where a worker's job card lives: worked out from his PIN, so the PIN itself is never stored there.
-export async function cardIds(pin) {
-  return { cardId: await sha256hex('cashbook-card:' + pin), payId: await sha256hex('cashbook-pay:' + pin) };
+// A 4-digit PIN alone is easy to try one by one, so once the job cards are made safe (Salary ›
+// More › Workers) the addresses also use a secret: kept with the PINs (workerPay/_secret), read
+// only by the office and the Google script. The job card then sends the PIN to the script, which
+// counts wrong PINs, and gets its addresses back (cardOpen below).
+const salt = (secret) => (secret ? secret + ':' : '');
+export async function cardIds(pin, secret = '') {
+  return { cardId: await sha256hex('cashbook-card:' + salt(secret) + pin), payId: await sha256hex('cashbook-pay:' + salt(secret) + pin) };
+}
+
+// The secret in the pay settings ('' until the job cards are made safe).
+export function pinSecret(workerPayMap) {
+  const s = workerPayMap && workerPayMap._secret;
+  return s && /^[0-9a-f]{64}$/.test(String(s.key || '')) ? s.key : '';
+}
+
+export function newSecret() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// What the Google script answers the job card for a PIN (the trial copy answers the same way here):
+// payDocs are the pay settings, each { id, pin, ... }. A worker's PIN: his addresses; the master
+// PIN (6 digits): the office list's. null: no such PIN.
+export async function pinAnswer(payDocs, { pin, master }) {
+  const list = payDocs || [];
+  const s = list.find((p) => p.id === '_secret');
+  const secret = s && /^[0-9a-f]{64}$/.test(String(s.key || '')) ? s.key : '';
+  if (master) {
+    const m = list.find((p) => p.id === '_master');
+    return m && m.pin === String(master) ? { officeId: await masterId(master, secret), safe: !!secret } : null;
+  }
+  const w = list.find((p) => p.id[0] !== '_' && p.pin === String(pin));
+  if (!w) return null;
+  return { ...(await cardIds(pin, secret)), viewerId: await viewerId(pin, secret), safe: !!secret };
+}
+
+// The job card's own copy of what the script gave it, so the PIN goes to the script only once.
+export function idsOk(x, master) {
+  const ok = (v) => /^[0-9a-f]{64}$/.test(String(v || ''));
+  return !!x && (master ? ok(x.officeId) : ok(x.cardId) && ok(x.payId) && ok(x.viewerId));
 }
 
 // The list of machines the job card shows for Beam finished (names and how many beams, nothing
@@ -734,8 +773,8 @@ export function tasksId(cardId) {
 
 // The office's master PIN (6 digits) opens a list of every worker's card. The list is stored where
 // only that PIN finds it, like a worker's card.
-export async function masterId(pin) {
-  return sha256hex('cashbook-master:' + pin);
+export async function masterId(pin, secret = '') {
+  return sha256hex('cashbook-master:' + salt(secret) + pin);
 }
 
 const WEAK6 = new Set(['000000', '111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '999999', '123456', '654321', '121212', '112233']);
@@ -766,8 +805,8 @@ export function cardIndex(workerList, workerPayMap) {
 // Workers). Each gets a list stored like a card, at an address only his PIN works out: the working
 // workers' names and card ids (production only: no pay ids), himself left out.
 export const VIEW_MODES = { look: 'Look only', send: 'Look and send' };
-export function viewerId(pin) {
-  return sha256hex('cashbook-viewer:' + pin);
+export function viewerId(pin, secret = '') {
+  return sha256hex('cashbook-viewer:' + salt(secret) + pin);
 }
 export function viewerIndex(workerList, workerPayMap, selfId) {
   return sortByName(workerList.filter((w) => w.id !== selfId && w.active !== false && w.cardId && workerPayMap[w.id] && workerPayMap[w.id].payId)).map((w) => ({
@@ -783,7 +822,7 @@ export async function viewerDocs(viewers, workerList, workerPayMap) {
     const pin = workerPayMap[wid] && workerPayMap[wid].pin;
     const w = workerList.find((x) => x.id === wid);
     if (!VIEW_MODES[mode] || !w || w.active === false || !validPin(pin)) continue;
-    docs[await viewerId(pin)] = { viewer: true, mode, workers: viewerIndex(workerList, workerPayMap, wid) };
+    docs[await viewerId(pin, pinSecret(workerPayMap))] = { viewer: true, mode, workers: viewerIndex(workerList, workerPayMap, wid) };
   }
   const sig = JSON.stringify(Object.keys(docs).sort().map((id) => [id, docs[id]]));
   return { docs, sig };
