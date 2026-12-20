@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import {
   amountInWords, lowestBalance, gapNow, searchEntries, monthReport, categorySuggestions, closingOn,
+  liveEntries,
 } from '../src/lib/ledger.js';
 import { timeIST, stampIST, ddmmyyyy, todayIST } from '../src/lib/dates.js';
 import { describeLog, changes } from '../src/lib/history.js';
@@ -374,4 +375,20 @@ print(json.dumps(rows))
   assert.deepEqual([rows[8][0], rows[8][2], rows[8][4], rows[8][6]], ['01-12-2026', 'Cash sales', 500, 1500]);
   assert.deepEqual([rows[9][0], rows[9][6]], ['Opening balance', 1000]);
   assert.deepEqual([rows[11][0], rows[11][4], rows[11][5]], ['Total', 550, 300]);
+});
+
+test('entries deleted to the bin count nowhere (the web app\'s Cash book page counted them)', () => {
+  const book = [
+    { id: 'a', date: '2026-12-01', type: 'in', amount: 1000, category: 'Bank withdrawal', createdAt: 1 },
+    { id: 'b', date: '2026-12-02', type: 'out', amount: 300, category: 'Repairs', createdAt: 2 },
+    { id: 'c', date: '2026-12-02', type: 'out', amount: 900, category: 'Repairs', createdAt: 3, deleted: true },
+  ];
+  const settings = { openingBalance: 0, startDate: '2026-12-01' };
+  assert.deepEqual(liveEntries(book).map((e) => e.id), ['a', 'b']);
+  assert.deepEqual(liveEntries(undefined), []);
+  const list = ledgerList(liveEntries(book), settings, { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(list.closing, 70000);
+  assert.equal(list.rows.length, 2);
+  // What the page showed before: the deleted entry in the list and the balance.
+  assert.equal(ledgerList(book, settings, { from: '2026-12-01', to: '2026-12-31' }).closing, -20000);
 });

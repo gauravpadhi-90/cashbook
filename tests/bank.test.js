@@ -112,3 +112,25 @@ test('the passbook in the P&L: costs by category, OD interest and amount used, E
   assert.equal(emiSeen(pays['l-1'], '2026-12-05', 1309500), true);
   assert.equal(emiSeen(pays['l-1'], '2026-11-05', 1309500), false);
 });
+
+test('a cash entry named after the bank (TMB) matches that bank\'s cash withdrawal and deposit', () => {
+  const rows = [
+    { id: 'w', date: '2026-12-17', dr: 1000000, cr: 0, cat: 'Cash withdrawal' },
+    { id: 'd', date: '2026-12-18', dr: 0, cr: 500000, cat: 'Cash deposit' },
+  ];
+  const entries = [
+    { id: 'e1', type: 'in', amount: 10000, date: '2026-12-17', category: 'TMB' },
+    { id: 'e2', type: 'out', amount: 5000, date: '2026-12-18', category: 'tmb deposit cash' },
+    { id: 'e3', type: 'in', amount: 10000, date: '2026-12-17', category: 'TMBX' },
+  ];
+  const m = matchCash(rows, entries, ['TMB']);
+  assert.equal(m.w.id, 'e1');
+  assert.equal(m.d.id, 'e2');
+  // Without the bank's name, "TMB" is not a bank move (as before); a longer word is never the bank.
+  assert.equal(matchCash(rows, entries).w, null);
+  assert.equal(matchCash(rows, [entries[2]], ['TMB']).w, null);
+  // A deleted entry never matches.
+  assert.equal(matchCash(rows, [{ ...entries[0], deleted: true }], ['TMB']).w, null);
+  // An empty or one-letter bank name adds nothing.
+  assert.equal(matchCash(rows, [{ ...entries[0], category: 'T' }], ['T', '']).w, null);
+});

@@ -166,6 +166,12 @@ export function monthGrid(monthKeyStr) {
   return cells.concat(list);
 }
 
+// The entries still in the book. Deleted ones wait in the bin and count nowhere: not in a balance,
+// a list, a total or an Excel.
+export function liveEntries(entries) {
+  return (entries || []).filter((e) => e && !e.deleted);
+}
+
 export function sortEntries(entries) {
   return entries.slice().sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;

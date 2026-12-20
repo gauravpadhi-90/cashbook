@@ -3,7 +3,7 @@
 // profit a meter, cash, bank, challans not billed). Middle: every loom with its meters, worker and
 // design. Right: what needs a look, most urgent first. Bottom: the month against last month and this
 // week by day. Each part shows only when this login may see it; a click opens the full screen.
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { addDays, dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
 import { stopIcon, STOP_WORDS } from '../lib/today.js';
 import { fmtInt, openReports } from '../lib/beams.js';
@@ -88,10 +88,30 @@ function niceStep(top) {
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
 }
 
+// The size of the box a drawing fills, in screen pixels, kept up to date as the window changes.
+// A chart drawn at its box's own size keeps its words and dots in shape (a stretched drawing made
+// them tall and thin on a big screen).
+function useBoxSize(ref, fallback) {
+  const [size, setSize] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const w = Math.round(r.width);
+      const h = Math.round(r.height);
+      if (w > 80 && h > 80) setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return size;
+}
+
 // The month's meters added up day by day, against last month's (days 1 to 31 along the bottom).
 export function MonthChart({ cur, last, label }) {
-  const W = 640;
-  const H = 220;
+  const box = useRef(null);
+  const { w: W, h: H } = useBoxSize(box, { w: 640, h: 220 });
   const L = 46;
   const B = 24;
   const T = 10;
@@ -108,7 +128,7 @@ export function MonthChart({ cur, last, label }) {
   const marks = [1, 5, 10, 15, 20, 25, n].filter((d, i, a) => a.indexOf(d) === i && (d === n || n - d >= 3));
   const end = cur.running.length - 1;
   return (
-    <svg class="mchart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label}>
+    <svg ref={box} class="mchart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
       {ticks.map((v) => (
         <g key={v}>
           <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} class="grid" />

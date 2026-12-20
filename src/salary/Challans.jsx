@@ -14,6 +14,9 @@ import { inDesk } from '../app/desk.js';
 import { invoiceMark } from '../lib/invoices.js';
 import { ToBill, InvoiceForm, InvoiceSheet, PartyPricesSheet } from './Invoices.jsx';
 
+// An invoice no. like TC/26-27/311 may wrap after a / on a phone (TC/26-27/ · 311), never mid-number.
+const breakAfterSlash = (no) => String(no || '').replace(/\//g, '/\u200b');
+
 // The Challan tab (Production and Salary apps, the Challans tick): delivery challans for job work.
 // The challan stays handwritten; the supervisor types its challan no., date, party name and total
 // sarees, and takes a photo of it (kept in Google Drive). Each month's challans with the sarees sent
@@ -407,7 +410,7 @@ export function ChallanView({ ctx }) {
                       <td class="inv" rowSpan={span}>
                         {c.invoice ? (
                           <button class="invcell" aria-label={'Invoice ' + c.invoice.no} onClick={(e) => { e.stopPropagation(); setInvoiceId(c.invoice.id); }}>
-                            <b>{c.invoice.no}</b> {invoiceMark(data.invoices[c.invoice.id], data.challans, data.prices)}
+                            <b>{breakAfterSlash(c.invoice.no)}</b> {invoiceMark(data.invoices[c.invoice.id], data.challans, data.prices)}
                             <div class="idt">{shortDate(c.invoice.date)}</div>
                           </button>
                         ) : <span class="nobill" aria-label="No invoice">✕</span>}

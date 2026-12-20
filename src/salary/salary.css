@@ -187,7 +187,7 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .machinegrid.beamgrid { grid-template-columns: 1fr 1fr; }
 
 /* The Challan tab's table: one row per challan, the month's total at the bottom. */
-.tablecard { padding: 4px 8px; }
+.tablecard { padding: 4px 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .ctable { width: 100%; border-collapse: collapse; font-size: 15px; }
 .ctable th { text-align: left; font-size: 12px; font-weight: 700; color: var(--muted); padding: 10px 6px 8px; border-bottom: 1px solid var(--line); }
 .ctable td { padding: 11px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -240,6 +240,15 @@ table.sgrid tr.tot td.usedc { background: var(--soft); color: var(--ink); }
 .ctable.dense { font-size: 14px; }
 .ctable.dense th, .ctable.dense td { padding-left: 3px; padding-right: 3px; }
 .ctable.dense th { font-size: 11px; }
+/* On a phone the month's challan list fits the screen: the invoice no. may wrap after a / and the
+   words are a size smaller, so the page never slides sideways (it did at 390 px with an invoice column). */
+@media (max-width: 440px) {
+  .ctable.mlist { font-size: 14px; }
+  .ctable.mlist.dense { font-size: 13px; }
+  .ctable.mlist th, .ctable.mlist td { padding-left: 3px; padding-right: 3px; }
+  .ctable.mlist .inv { white-space: normal; font-size: 12px; }
+  .ctable.mlist .ph { width: 22px; padding-left: 1px; padding-right: 1px; font-size: 13px; }
+}
 
 /* Pay › Details as a table. */
 .details.tabled { padding: 2px 8px; }

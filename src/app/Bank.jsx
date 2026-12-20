@@ -282,8 +282,8 @@ function AccountView({ ctx, group, acct, account, g, openNames, startMonth, visi
   // Matching with the cash book only when this login can see that book.
   const withCash = group === ctx.unit && ctx.can('see');
   const cash = useMemo(
-    () => (withCash ? matchCash(views.map(({ r, v }) => ({ id: r.id, date: r.date, dr: r.dr, cr: r.cr, cat: v.cat })), ctx.data.entries) : {}),
-    [views, withCash, ctx.data.entries]
+    () => (withCash ? matchCash(views.map(({ r, v }) => ({ id: r.id, date: r.date, dr: r.dr, cr: r.cr, cat: v.cat })), ctx.data.entries, [account.bank]) : {}),
+    [views, withCash, ctx.data.entries, account.bank]
   );
   const needle = q.trim().toLowerCase();
   const shown = views.filter(({ r, v }) => {

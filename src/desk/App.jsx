@@ -15,6 +15,7 @@ import { Loading, useToday, storedName } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
 import { useAccess } from '../app/useAccess.js';
 import { dayShort } from '../lib/dates.js';
+import { liveEntries } from '../lib/ledger.js';
 import { searchEntries } from '../lib/deskHome.js';
 import { openReports } from '../lib/beams.js';
 import { HomeView, hello } from './Home.jsx';
@@ -171,9 +172,11 @@ function usePrices(on) {
   return st;
 }
 
+// A unit's cash book for the web app's pages. Entries deleted to the bin are left out here, once,
+// so no page counts them (the phone app does the same).
 function useBook(unit, on) {
   const [st, setSt] = useState({ ready: !on, settings: null, entries: [], days: {} });
-  useEffect(() => (on ? store.watchBook(unit, setSt) : setSt({ ready: true, settings: null, entries: [], days: {} })), [on]);
+  useEffect(() => (on ? store.watchBook(unit, (s) => setSt({ ...s, entries: liveEntries(s.entries) })) : setSt({ ready: true, settings: null, entries: [], days: {} })), [on]);
   return st;
 }
 
