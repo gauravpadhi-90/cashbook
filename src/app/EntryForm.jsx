@@ -1,22 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { store } from '../store/index.js';
 import {
-  UNITS, OTHER_UNIT, rupees, toPaise, fromPaise, validateEntry, amountInWords, lowestBalance,
+  UNITS, OTHER_UNIT, rupees, toPaise, fromPaise, validateEntry, amountInWords, lowestBalance, isCounted,
 } from '../lib/ledger.js';
 import { categoryLists, activeNames, withCategory } from '../lib/categories.js';
-import { shortDate, stampIST } from '../lib/dates.js';
+import { addDays, dayShort, monthLabel, shortDate, stampIST, timeIST } from '../lib/dates.js';
+import {
+  salaryKind, madeBySalary, topCategories, recentTwin, isLocked, monthOf, billLimit, wantsBillPhoto, wantsNote,
+} from '../lib/cashchecks.js';
 import { compressPhoto } from '../lib/photo.js';
 import { Sheet, PhotoViewer, run, errorText } from './ui.jsx';
+import { salaryStore, openPay } from './salaryLink.js';
+
+const MADE_BY = {
+  pay: 'a salary paid in the Salary app (Pay)',
+  upad: 'an upad given in the Salary app (Upad)',
+  pasrami: 'a beam pasrami payment in the Salary app',
+};
 
 export function EntryForm({ ctx, entry, date, onClose, inline }) {
   const { unit, data, today, toast, name } = ctx;
-  const { entries, settings } = data;
+  const { entries, settings, days } = data;
+  const locks = data.locks || {};
+  const master = !!(ctx.access && ctx.access.master);
   const editing = !!entry;
   const other = OTHER_UNIT[unit];
+  const short = UNITS[unit].short;
   // A transfer is written in both books, so it needs the right in both.
   const both = (right) => ctx.can(right) && (!(entry && entry.transferId) || ctx.can(right, 'cash_' + entry.twinUnit));
-  const readOnly = editing && !both('edit');
-  const canBin = editing && both('delete');
+  // Made by the Salary app (a pay, an upad): changed there only, so the two never differ.
+  const madeBy = madeBySalary(entry);
+  // A month the owner checked and locked: only the owner changes it.
+  const lockedOld = editing && !master && isLocked(locks, entry.date);
+  const readOnly = editing && (!both('edit') || !!madeBy || lockedOld);
+  const canBin = editing && both('delete') && !madeBy && !lockedOld;
   const canTransfer = ctx.can('add', 'cash_' + other);
   const [kind, setKind] = useState(editing ? (entry.transferId ? 'transfer' : entry.type) : 'out');
   const [direction, setDirection] = useState('to');
@@ -30,6 +47,14 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
   const [otherStart, setOtherStart] = useState(undefined); // undefined: not read yet; null: not set up; '': unknown
   const [adding, setAdding] = useState(false);
   const [newCat, setNewCat] = useState('');
+  const [moreCats, setMoreCats] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [workerId, setWorkerId] = useState('');
+  const [workers, setWorkers] = useState(null); // null: not read
+  // A question to answer before saving ({ key, text, another }), and the ones already answered.
+  const [ask, setAsk] = useState(null);
+  const [okd, setOkd] = useState([]);
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -59,12 +84,45 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
   const options = activeNames(lists, catType);
   // An old entry may have a category that is now switched off: keep it selectable for that entry.
   const offCurrent = category && !options.includes(category) ? category : '';
+  // The most used categories as big buttons; the rest under More….
+  const top = useMemo(() => topCategories(entries, catType, options, today), [entries, catType, options.join('|'), today]);
+  const showSelect = moreCats || adding || (!!category && !top.includes(category));
+
+  // Salary and upad belong in the Salary app (jacquard): upad given from here goes there, pay is
+  // made there (its Pay tab puts the cash entry here by itself).
+  const salKind = editing || kind === 'transfer' ? '' : salaryKind(unit, kind, category);
+  const mayUpad = salKind === 'upad' && !!(ctx.access && ctx.access.can('sal_pay', 'add'));
+  const mayPay = !!(ctx.access && ctx.access.can('sal_pay', 'see'));
+
+  useEffect(() => {
+    if (!mayUpad || workers) return undefined;
+    let alive = true;
+    let un = null;
+    salaryStore().then((s) => {
+      if (!alive) return;
+      un = s.watchCol(['workers'], (st) => {
+        if (!alive) return;
+        const list = (st.items || []).filter((w) => w.active !== false && w.name);
+        setWorkers(list.sort((a, b) => a.name.localeCompare(b.name)));
+      });
+    });
+    return () => {
+      alive = false;
+      if (un) un();
+    };
+  }, [mayUpad]);
 
   // Switching between cash in and cash out: the category must come from the right list.
   useEffect(() => {
     if (category && !lists[catType].some((c) => c.name === category)) setCategory('');
     setAdding(false);
   }, [catType]);
+
+  // A changed box takes back an answered question: it is asked again if it still applies.
+  useEffect(() => {
+    setAsk(null);
+    setOkd([]);
+  }, [kind, direction, amount, category, note, when, photo.data, workerId, reason]);
 
   function pickCategory(v) {
     if (v === '__new') {
@@ -93,41 +151,97 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
     return lowestBalance(list, settings, from, today);
   }, [entries, settings, when, type, paise, today]);
 
+  const yesterday = addDays(today, -1);
+  const lockWord = (d) => '🔒 ' + monthLabel(monthOf(d)) + ' is locked: only the owner can add or change its entries.';
+  const lockedNew = !master && isLocked(locks, when);
+  // Changing a day whose cash was already counted needs a reason (kept in the history).
+  const countedEdit = editing && (isCounted(days, entry.date) || isCounted(days, when));
+  const dirty = editing && (
+    toPaise(entry.amount) !== paise || (entry.category || '') !== category || (entry.note || '') !== note
+    || entry.date !== when || (!entry.transferId && entry.type !== kind) || photo.changed
+  );
+  const transferCategory = type === 'out' ? 'Transfer to ' + UNITS[other].name : 'Transfer from ' + UNITS[other].name;
+
   function reset() {
     setAmount('');
     setNote('');
+    setWorkerId('');
     setPhoto({ data: null, changed: false, loading: false });
+    setAsk(null);
+    setOkd([]);
     toast('Saved. Add the next one.');
+  }
+
+  // The questions this entry raises, in order: [key, text]. Each is asked once; "Yes, save" goes on.
+  function questions(amt) {
+    const qs = [];
+    if (editing) return qs;
+    if (salKind === 'pay') qs.push(['pay', 'Saved only here, the Salary app will still show him unpaid. Pay salary in Salary › Pay: it works out his pay, takes out his upad and puts the cash entry here by itself. Save it here anyway?']);
+    if (salKind === 'upad' && !mayUpad) qs.push(['upad', "This login can't give upad in the Salary app, so this won't be taken out of his pay. Ask the owner to give it in Salary › Upad. Save it here anyway?"]);
+    if (isCounted(days, when)) qs.push(['counted', dayShort(when) + "'s cash was already counted. This entry will make the count stop matching. Save anyway?"]);
+    const twin = recentTwin(entries, { date: when, type, amount: amt, category: kind === 'transfer' ? transferCategory : category.trim(), transfer: kind === 'transfer' }, Date.now());
+    if (twin) qs.push(['twin', 'Already saved at ' + timeIST(twin.createdAt) + (twin.by ? ' by ' + twin.by : '') + ': ' + rupees(toPaise(twin.amount)) + ' · ' + (twin.category || '') + '. Save it again?']);
+    if (wantsBillPhoto({ type, category: category.trim(), amount: amt, transfer: kind === 'transfer', hasPhoto: !!photo.data, limit: billLimit(data.checks) })) {
+      qs.push(['photo', 'No bill photo for ' + rupees(toPaise(amt)) + '. Add one with 📷 below, or save without it?']);
+    }
+    return qs;
   }
 
   function save(another) {
     const amt = fromPaise(paise);
+    if (editing && !dirty) return onClose();
+    const draft = kind === 'transfer'
+      ? { type, amount: amt, date: when, category: 'Transfer' }
+      : { type: kind, amount: amt, category: category.trim(), note: note.trim(), date: when };
+    const problem = validateEntry(draft, { startDate: settings.startDate, today });
+    if (problem) return toast(problem);
+    if (lockedNew) return toast(lockWord(when));
     if (kind === 'transfer') {
-      const problem = validateEntry({ type, amount: amt, date: when, category: 'Transfer' }, { startDate: settings.startDate, today });
-      if (problem) return toast(problem);
       if (!editing && otherStart === null) return toast('Set up ' + UNITS[other].name + ' first.');
       if (otherStart && when < otherStart) return toast('The date is before ' + UNITS[other].name + "'s cashbook started.");
-      const p = editing
-        ? store.updateTransfer(unit, entry, { amount: amt, date: when, note: note.trim() }, name, photo.changed ? photo.data : undefined)
-        : store.addTransfer(unit, { direction, date: when, amount: amt, note: note.trim() }, name, photo.data || null);
-      run(p, toast);
-    } else {
-      const draft = { type: kind, amount: amt, category: category.trim(), note: note.trim(), date: when };
-      const problem = validateEntry(draft, { startDate: settings.startDate, today });
-      if (problem) return toast(problem);
-      const p = editing
-        ? store.updateEntry(unit, entry, draft, name, photo.changed ? photo.data : undefined)
-        : store.addEntry(unit, draft, name, photo.data || null);
-      run(p, toast);
+    } else if (!editing && wantsNote(category, note)) {
+      return toast('Write in the note what this ' + category.trim() + ' was for.');
     }
+    if (countedEdit && !reason.trim()) return toast('Write why this counted day is changed.');
+    const worker = mayUpad && workers ? workers.find((w) => w.id === workerId) : null;
+    if (mayUpad && !worker) return toast('Choose the worker who took the upad.');
+
+    // Questions: the first not answered yet is shown; "Yes, save" answers it and goes on.
+    const answered = new Set(okd);
+    if (ask) answered.add(ask.key);
+    const next = questions(amt).find(([k]) => !answered.has(k));
+    if (next) {
+      setOkd([...answered]);
+      setAsk({ key: next[0], text: next[1], another });
+      return undefined;
+    }
+
+    let p;
+    let okText;
+    if (mayUpad) {
+      p = salaryStore().then((s) => s.addAdvance({ worker, date: when, amount: amt, note: note.trim(), mode: 'cash', category: category.trim() }, name));
+      okText = another ? '' : 'Saved as ' + worker.name + "'s upad in the Salary app too.";
+    } else if (kind === 'transfer') {
+      p = editing
+        ? store.updateTransfer(unit, entry, { amount: amt, date: when, note: note.trim() }, name, photo.changed ? photo.data : undefined, reason.trim())
+        : store.addTransfer(unit, { direction, date: when, amount: amt, note: note.trim() }, name, photo.data || null);
+    } else {
+      p = editing
+        ? store.updateEntry(unit, entry, draft, name, photo.changed ? photo.data : undefined, reason.trim())
+        : store.addEntry(unit, draft, name, photo.data || null);
+    }
+    run(p, toast, okText);
     if (another) reset();
     else onClose();
+    return undefined;
   }
 
   function bin() {
+    if (countedEdit && !reason.trim()) return toast('Write why this counted day is changed.');
     if (!sure) return setSure(true);
-    run(store.binEntry(unit, entry, name), toast, 'Moved to the bin. Restore it from More › Bin.');
+    run(store.binEntry(unit, entry, name, reason.trim()), toast, 'Moved to the bin. Restore it from More › Bin.');
     onClose();
+    return undefined;
   }
 
   async function pickPhoto(ev) {
@@ -144,16 +258,22 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
     }
   }
 
+  const pickDay = (d) => {
+    setPicking(false);
+    setWhen(d);
+  };
+  const datePicked = picking || (when !== today && when !== yesterday);
+
   return (
     <Sheet
-      title={readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry'}
+      title={(readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry') + ' · ' + short}
       onClose={inline && !editing ? null : onClose}
       inline={inline}
       onKeyDown={(e) => {
         // On the web app's wide screen, Enter in a box saves (a new entry stays open for the next one).
         if (e.key === 'Enter' && !readOnly && !photo.loading && e.target.tagName === 'INPUT' && e.target.type !== 'file') {
           e.preventDefault();
-          save(!editing);
+          save(ask ? ask.another : !editing);
         }
       }}
     >
@@ -164,7 +284,9 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
           {canTransfer && <button class={kind === 'transfer' ? 'on tr' : ''} onClick={() => setKind('transfer')}>Transfer</button>}
         </div>
       )}
-      {readOnly && <p class="small muted" style="margin-top:-6px">This login can see entries but not change them.</p>}
+      {madeBy && <p class="small muted" style="margin-top:-6px">This is {MADE_BY[madeBy]}. Change or remove it there, so both stay the same.</p>}
+      {!madeBy && lockedOld && <p class="small muted" style="margin-top:-6px">{lockWord(entry.date)}</p>}
+      {!madeBy && !lockedOld && readOnly && <p class="small muted" style="margin-top:-6px">This login can see entries but not change them.</p>}
       <fieldset class="plainset" disabled={readOnly}>
       {editing && kind !== 'transfer' && (
         <div class="seg">
@@ -196,14 +318,25 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
       )}
 
       {kind !== 'transfer' && (
-        <label class="f">Category
-          <select value={adding ? '__new' : category} onChange={(e) => pickCategory(e.target.value)}>
-            <option value="" disabled>Choose a category</option>
-            {options.map((c) => <option key={c} value={c}>{c}</option>)}
-            {offCurrent && <option value={offCurrent}>{offCurrent} (switched off)</option>}
-            {ctx.can('edit') && <option value="__new">+ New category…</option>}
-          </select>
-        </label>
+        <div class="f">
+          <span>Category</span>
+          {top.length > 0 && (
+            <div class="catgrid">
+              {top.map((c) => (
+                <button key={c} type="button" class={'catbtn' + (category === c ? ' on' : '')} onClick={() => { setMoreCats(false); pickCategory(c); }}>{c}</button>
+              ))}
+              {!showSelect && <button type="button" class="catbtn more" onClick={() => setMoreCats(true)}>More…</button>}
+            </div>
+          )}
+          {(showSelect || top.length === 0) && (
+            <select value={adding ? '__new' : category} onChange={(e) => pickCategory(e.target.value)} aria-label="All categories">
+              <option value="" disabled>{top.length ? 'Another category' : 'Choose a category'}</option>
+              {options.map((c) => <option key={c} value={c}>{c}</option>)}
+              {offCurrent && <option value={offCurrent}>{offCurrent} (switched off)</option>}
+              {ctx.can('edit') && <option value="__new">+ New category…</option>}
+            </select>
+          )}
+        </div>
       )}
       {kind !== 'transfer' && adding && (
         <div class="row" style="gap:8px;margin:-4px 0 12px">
@@ -212,14 +345,56 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
           <button class="btn small alt" onClick={() => setAdding(false)}>Cancel</button>
         </div>
       )}
-      <label class="f">Note (optional)
+
+      {salKind === 'upad' && mayUpad && (
+        <div class="salbox">
+          <label class="f">Worker who took the upad
+            <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+              <option value="" disabled>{workers ? 'Choose the worker' : 'Loading workers…'}</option>
+              {(workers || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </label>
+          <p class="small" style="margin:-6px 0 0">It is saved as his upad in the Salary app too, so it is taken out of his pay.</p>
+        </div>
+      )}
+      {salKind === 'upad' && !mayUpad && (
+        <div class="salbox">
+          <p class="small" style="margin:0">Upad is given in Salary › Upad, so it is taken out of his pay. This login can't do that: ask the owner.</p>
+        </div>
+      )}
+      {salKind === 'pay' && (
+        <div class="salbox">
+          <p class="small" style="margin:0 0 8px">Pay salary in Salary › Pay: it works out his pay, takes out his upad and puts the cash entry here by itself. Saved here, the Salary app still shows him unpaid.</p>
+          {mayPay && <button type="button" class="btn small" onClick={openPay}>Open Pay</button>}
+        </div>
+      )}
+
+      <label class="f">Note{kind !== 'transfer' && wantsNote(category, '') ? ' (what was it for?)' : ' (optional)'}
         <input value={note} onInput={(e) => setNote(e.target.value)} />
       </label>
-      <label class="f">Date
-        <input type="date" value={when} min={settings.startDate} max={today} onInput={(e) => setWhen(e.target.value)} />
-      </label>
 
+      <div class="f">
+        <span>Date</span>
+        <div class="seg dates">
+          <button type="button" class={!datePicked && when === today ? 'on' : ''} onClick={() => pickDay(today)}>Today</button>
+          <button type="button" class={!datePicked && when === yesterday ? 'on' : ''} disabled={yesterday < settings.startDate} onClick={() => pickDay(yesterday)}>Yesterday</button>
+          <button type="button" class={datePicked ? 'on' : ''} onClick={() => setPicking(true)}>Pick a date</button>
+        </div>
+        {datePicked && (
+          <input type="date" value={when} min={settings.startDate} max={today} onInput={(e) => setWhen(e.target.value)} aria-label="Date" />
+        )}
+      </div>
+      {!editing && when && when !== today && (
+        <div class="dayline">This goes on <b>{dayShort(when)}</b>, not today.</div>
+      )}
+      {lockedNew && <div class="warn">{lockWord(when)}</div>}
+      {master && isLocked(locks, when) && <p class="small muted" style="margin:-4px 0 10px">🔒 {monthLabel(monthOf(when))} is locked. You can still change it as the owner.</p>}
       </fieldset>
+      {countedEdit && (!readOnly || canBin) && (
+        <label class="f">Why change this day? Its cash was already counted.
+          <input value={reason} onInput={(e) => setReason(e.target.value)} maxLength={200} placeholder="For example: typed ₹50 instead of ₹500" />
+        </label>
+      )}
       <div class="photo-row">
         {photo.loading ? (
           <span class="small muted">Loading photo…</span>
@@ -241,9 +416,19 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
         </p>
       )}
 
-      {!readOnly && <button class="btn" disabled={photo.loading} onClick={() => save(false)}>{editing ? 'Save changes' : 'Save'}</button>}
-      {!editing && <button class="btn alt" style="margin-top:8px" disabled={photo.loading} onClick={() => save(true)}>Save and add another</button>}
-      {canBin && (
+      {ask && !readOnly ? (
+        <div class="askbox">
+          <p>{ask.text}</p>
+          <button class="btn" disabled={photo.loading} onClick={() => save(ask.another)}>Yes, save</button>
+          <button class="btn alt" style="margin-top:8px" onClick={() => setAsk(null)}>Go back</button>
+        </div>
+      ) : (
+        <>
+          {!readOnly && <button class="btn" disabled={photo.loading || lockedNew} onClick={() => save(false)}>{editing ? 'Save changes' : 'Save in ' + short}</button>}
+          {!editing && <button class="btn alt" style="margin-top:8px" disabled={photo.loading || lockedNew} onClick={() => save(true)}>Save and add another</button>}
+        </>
+      )}
+      {canBin && !ask && (
         <button class="btn danger" style="margin-top:8px" onClick={bin}>
           {sure ? 'Tap again to move it to the bin' : entry.transferId ? 'Delete (both books)' : 'Delete'}
         </button>

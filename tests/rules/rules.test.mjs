@@ -148,6 +148,26 @@ test('cashbook: Add, Edit and Delete each allow only their own change', async ()
   await assertFails(deleteDoc(doc(d, 'books/jacquard/entries/e1')));
 });
 
+test('cashbook: a locked month is changed by the master only; only the master locks', async () => {
+  // e1 is on 2 Dec; December gets locked.
+  await give('all@test.app', { cash_jacquard: ALL });
+  const a = as('all@test.app');
+  await assertFails(updateDoc(doc(a, 'books/jacquard'), { locks: { '2026-12': { by: 'x' } } }));
+  await assertSucceeds(updateDoc(doc(as(ME), 'books/jacquard'), { locks: { '2026-12': { by: 'Gaurav', at: serverTimestamp() } } }));
+  await assertFails(setDoc(doc(a, 'books/jacquard/entries/n1'), entry()));
+  await assertFails(updateDoc(doc(a, 'books/jacquard/entries/e1'), { amount: 11, editedBy: 'x' }));
+  await assertFails(updateDoc(doc(a, 'books/jacquard/entries/e1'), { date: '2027-01-02', editedBy: 'x' }));
+  await assertFails(bin(a));
+  // Another month stays open, but an entry can't be moved into the locked one.
+  await assertSucceeds(setDoc(doc(a, 'books/jacquard/entries/n2'), entry({ date: '2027-01-02' })));
+  await assertFails(updateDoc(doc(a, 'books/jacquard/entries/n2'), { date: '2026-12-30', editedBy: 'x' }));
+  // The master still can; and unlocking opens it again.
+  await assertSucceeds(updateDoc(doc(as(ME), 'books/jacquard/entries/e1'), { amount: 12, editedBy: 'm' }));
+  await assertSucceeds(setDoc(doc(as(ME), 'books/jacquard/entries/n3'), entry()));
+  await assertSucceeds(setDoc(doc(as(ME), 'books/jacquard'), { locks: { '2026-12': deleteField() } }, { merge: true }));
+  await assertSucceeds(updateDoc(doc(a, 'books/jacquard/entries/e1'), { amount: 13, editedBy: 'x' }));
+});
+
 test('cashbook: the opening cash and start date are set once', async () => {
   await seed((db) => setDoc(doc(db, 'books/viscose'), { categories: { out: [] } }));
   await give('add@test.app', { cash_viscose: ['see', 'add'] });

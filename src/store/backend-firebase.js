@@ -89,7 +89,7 @@ export function createFirebaseBackend(config) {
       return batch.commit();
     },
     watchBook(unit, cb) {
-      const state = { ready: false, settings: null, categories: null, entries: [], days: {} };
+      const state = { ready: false, settings: null, categories: null, locks: {}, checks: null, entries: [], days: {} };
       const got = { settings: false, entries: false, days: false };
       const push = () => {
         state.ready = got.settings && got.entries && got.days;
@@ -105,6 +105,9 @@ export function createFirebaseBackend(config) {
         onSnapshot(doc(db, 'books', unit), (snap) => {
           state.settings = snap.exists() ? snap.data().settings || null : null;
           state.categories = snap.exists() ? snap.data().categories || null : null;
+          const locks = snap.exists() ? snap.data(est).locks || {} : {};
+          state.locks = Object.fromEntries(Object.entries(locks).map(([m, v]) => [m, plain(v || {})]));
+          state.checks = snap.exists() ? snap.data().checks || null : null;
           got.settings = true;
           push();
         }, fail),

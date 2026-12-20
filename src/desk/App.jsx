@@ -325,6 +325,18 @@ function Main({ user }) {
     return () => clearInterval(timer);
   }, [shownNow]);
 
+  // A phone page asks for another page of the web app (the cash entry form's "Open Pay", say).
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    const hear = (e) => {
+      if (e.origin !== location.origin || !e.data || typeof e.data.deskGo !== 'string') return;
+      goRef.current(e.data.deskGo);
+    };
+    addEventListener('message', hear);
+    return () => removeEventListener('message', hear);
+  }, []);
+
   // A phone app moved to another tab by itself (Today's checklist opens the sheet, say): follow it.
   useEffect(() => {
     const hear = (e) => {

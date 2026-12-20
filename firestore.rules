@@ -18,8 +18,9 @@ rules_version = '2';
 //   shared cashbook login (its email goes below as replace-with-cashbook-email) everything except
 //   Logins and the personal accounts; supervisors listed on salary/jacquard the daily sheet, beams
 //   and challans, and they see the workers and machines.
-// Also: entries are never wiped, only moved to the bin; a day's cash count only on that India date,
-// locked afterwards (only the reason for a difference can be added); the opening cash and start date
+// Also: entries are never wiped, only moved to the bin; a month the master has checked and locked
+// (books/{unit}.locks) has its entries added, changed or binned by the master only; a day's cash
+// count only on that India date, locked afterwards (only the reason for a difference can be added); the opening cash and start date
 // are set once and never changed; change histories only grow; bill photos stay small; job cards
 // are read with a PIN, without signing in, and can send a Beam finished report that someone with
 // the Beams tick checks. Files in Google Drive go through a Google script that asks these rules,
@@ -115,6 +116,12 @@ service cloud.firestore {
           && (!ch.hasAny(['categories']) || can(cash(unit), 'edit'))
           && (!ch.hasAny(['logins']) || (isShared() && resource.data.get('logins', {}).get('me', '') == ''))));
     }
+    // A month the master has checked and locked: { 'YYYY-MM': {...} } on the book.
+    function lockedMonth(unit, date) {
+      let p = date.split('-');
+      return p.size() >= 2
+        && get(/databases/$(database)/documents/books/$(unit)).data.get('locks', {}).get(p[0] + '-' + p[1], null) != null;
+    }
     // Moving an entry to the bin or back needs Delete, and changes nothing else.
     function binChange() {
       return request.resource.data.get('deleted', false) != resource.data.get('deleted', false);
@@ -133,11 +140,13 @@ service cloud.firestore {
         allow create: if okUnit(unit) && can(cash(unit), 'add')
           && validEntry(request.resource.data)
           && request.resource.data.addedAt == request.time
-          && request.resource.data.get('deleted', false) == false;
+          && request.resource.data.get('deleted', false) == false
+          && (isMe() || !lockedMonth(unit, request.resource.data.date));
         allow update: if okUnit(unit)
           && validEntry(request.resource.data)
           && request.resource.data.addedAt == resource.data.addedAt
-          && (binChange() ? (binOnly() && can(cash(unit), 'delete')) : can(cash(unit), 'edit'));
+          && (binChange() ? (binOnly() && can(cash(unit), 'delete')) : can(cash(unit), 'edit'))
+          && (isMe() || (!lockedMonth(unit, request.resource.data.date) && !lockedMonth(unit, resource.data.date)));
         allow delete: if false;
       }
       match /days/{day} {

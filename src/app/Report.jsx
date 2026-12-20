@@ -1,11 +1,49 @@
 import { useMemo, useState } from 'preact/hooks';
+import { store } from '../store/index.js';
 import { UNITS, monthReport, rupees } from '../lib/ledger.js';
-import { monthKey, shiftMonth, monthLabel, shortDate } from '../lib/dates.js';
+import { monthKey, shiftMonth, monthLabel, shortDate, dateOfMs } from '../lib/dates.js';
+import { canLockMonth } from '../lib/cashchecks.js';
+import { run } from './ui.jsx';
 import { reportWorkbook } from '../lib/report.js';
 import { XLSX_MIME } from '../lib/xlsx.js';
 import { shareOrDownload } from '../lib/share.js';
 
 const MARK = { perfect: '✓', diff: '≠', missed: '✗', pending: '…' };
+
+// A month the owner has checked: locked, so only the owner can add, change or delete its entries.
+function LockCard({ ctx, month }) {
+  const { unit, data, today, toast, name } = ctx;
+  const [sure, setSure] = useState(false);
+  const master = !!(ctx.access && ctx.access.master);
+  const lock = (data.locks || {})[month];
+  const label = monthLabel(month);
+  if (lock) {
+    return (
+      <div class="card">
+        <h2>🔒 {label} is locked</h2>
+        <p class="small muted" style="margin-top:-4px">
+          Locked{lock.by ? ' by ' + lock.by : ''}{lock.at ? ' on ' + shortDate(dateOfMs(lock.at)) : ''}. {master ? 'Only you can add, change or delete its entries now.' : 'Only the owner can change its entries now.'}
+        </p>
+        {master && (
+          <button class="btn small alt" onClick={() => { setSure(false); run(store.unlockMonth(unit, month, name), toast, label + ' unlocked.'); }}>Unlock</button>
+        )}
+      </div>
+    );
+  }
+  if (!master || !canLockMonth(month, today)) return null;
+  return (
+    <div class="card">
+      <h2>🔒 Lock {label}</h2>
+      <p class="small muted" style="margin-top:-4px">Once you have checked this month, lock it. Then only you can add, change or delete its entries, so its report stays the same.</p>
+      <button class="btn small" onClick={() => {
+        if (!sure) return setSure(true);
+        setSure(false);
+        run(store.lockMonth(unit, month, name), toast, label + ' locked.');
+        return undefined;
+      }}>{sure ? 'Tap again to lock ' + label : 'Lock ' + label}</button>
+    </div>
+  );
+}
 
 function Cats({ title, list, total, cls }) {
   if (!list.length) return null;
@@ -84,6 +122,7 @@ export function Report({ ctx }) {
             </table>
             <p class="small muted" style="margin-bottom:0">Count: ✓ matched · ≠ difference · ✗ missed</p>
           </div>
+          <LockCard key={month} ctx={ctx} month={month} />
         </>
       )}
     </div>

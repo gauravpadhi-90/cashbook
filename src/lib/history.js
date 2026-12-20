@@ -1,6 +1,6 @@
 // Words for the change history.
 import { rupees, toPaise } from './ledger.js';
-import { shortDate } from './dates.js';
+import { shortDate, monthLabel } from './dates.js';
 
 // What is kept about an entry in the history (never the photo itself).
 export function entrySummary(e) {
@@ -23,16 +23,18 @@ export function changes(before, after) {
 
 export function describeLog(item) {
   const who = item.by || 'Someone';
+  // Why a day already counted was changed.
+  const why = item.reason && item.action !== 'fix' ? ' · reason: ' + item.reason : '';
   switch (item.action) {
     case 'add':
       return who + ' added ' + what(item.after) + (item.photo ? ' · ' + item.photo : '');
     case 'edit': {
       const c = changes(item.before, item.after);
       if (item.photo) c.push(item.photo);
-      return who + ' edited ' + item.before.category + ' (' + shortDate(item.before.date) + ')' + (c.length ? ': ' + c.join(', ') : '');
+      return who + ' edited ' + item.before.category + ' (' + shortDate(item.before.date) + ')' + (c.length ? ': ' + c.join(', ') : '') + why;
     }
     case 'delete':
-      return who + ' moved to the bin: ' + what(item.before);
+      return who + ' moved to the bin: ' + what(item.before) + why;
     case 'restore':
       return who + ' restored ' + what(item.after);
     case 'count': {
@@ -48,6 +50,12 @@ export function describeLog(item) {
     }
     case 'settings':
       return who + ' set the opening cash to ' + rupees(toPaise(item.after.openingBalance)) + ' from ' + shortDate(item.after.startDate);
+    case 'lock':
+      return who + ' locked ' + monthLabel(item.month) + ': only the owner can change its entries now';
+    case 'unlock':
+      return who + ' unlocked ' + monthLabel(item.month);
+    case 'checks':
+      return who + ' set the bill photo check: cash out over ' + rupees(toPaise((item.after && item.after.billPhotoOver) || 0)) + ' asks for a photo';
     default:
       return who + ' made a change';
   }

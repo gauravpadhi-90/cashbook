@@ -1,6 +1,6 @@
 // Everything the app can change, written once for both backends.
 // Every change also writes a line to the unit's change history (books/<unit>/log).
-import { NOW } from './now.js';
+import { NOW, DEL } from './now.js';
 import { todayIST } from '../lib/dates.js';
 import { UNITS, OTHER_UNIT } from '../lib/ledger.js';
 import { entrySummary } from '../lib/history.js';
@@ -65,12 +65,14 @@ export function makeStore(backend) {
     },
 
     // photo: undefined = unchanged, null = remove, data URL = new photo.
-    updateEntry(unit, entry, patch, by, photo) {
+    // reason: why a day already counted is changed (kept in the history).
+    updateEntry(unit, entry, patch, by, photo, reason = '') {
       const data = { ...patch, editedBy: by, editedAt: NOW };
       if (photo !== undefined) data.photo = !!photo;
       const item = { action: 'edit', entryId: entry.id, before: entrySummary(entry), after: entrySummary({ ...entry, ...patch }), by };
       const word = photoWord(entry, photo);
       if (word) item.photo = word;
+      if (reason) item.reason = reason;
       return backend.commit([
         { path: P(unit, 'entries', entry.id), mode: 'update', data },
         ...photoWrites(unit, entry.id, photo, by),
@@ -101,7 +103,7 @@ export function makeStore(backend) {
     },
 
     // Amount, date and note change in both books together.
-    updateTransfer(unit, entry, patch, by, photo) {
+    updateTransfer(unit, entry, patch, by, photo, reason = '') {
       const shared = { amount: patch.amount, date: patch.date, note: patch.note, editedBy: by, editedAt: NOW };
       const mine = { ...shared };
       if (photo !== undefined) mine.photo = !!photo;
@@ -109,25 +111,27 @@ export function makeStore(backend) {
       const mineItem = { action: 'edit', entryId: entry.id, before: entrySummary(entry), after: entrySummary({ ...entry, ...patch }), by };
       const word = photoWord(entry, photo);
       if (word) mineItem.photo = word;
+      if (reason) mineItem.reason = reason;
       return backend.commit([
         { path: P(unit, 'entries', entry.id), mode: 'update', data: mine },
         { path: P(entry.twinUnit, 'entries', entry.twinId), mode: 'update', data: shared },
         ...photoWrites(unit, entry.id, photo, by),
         log(unit, mineItem),
-        log(entry.twinUnit, { action: 'edit', entryId: entry.twinId, before: entrySummary(twin), after: entrySummary({ ...twin, ...patch, category: twin.category }), by }),
+        log(entry.twinUnit, { action: 'edit', entryId: entry.twinId, before: entrySummary(twin), after: entrySummary({ ...twin, ...patch, category: twin.category }), by, ...(reason ? { reason } : {}) }),
       ]);
     },
 
     // Entries are never wiped: they go to the bin and can be restored.
-    binEntry(unit, entry, by) {
+    binEntry(unit, entry, by, reason = '') {
       const data = { deleted: true, deletedBy: by, deletedAt: NOW };
+      const why = reason ? { reason } : {};
       const writes = [
         { path: P(unit, 'entries', entry.id), mode: 'update', data },
-        log(unit, { action: 'delete', entryId: entry.id, before: entrySummary(entry), by }),
+        log(unit, { action: 'delete', entryId: entry.id, before: entrySummary(entry), by, ...why }),
       ];
       if (entry.transferId) {
         writes.push({ path: P(entry.twinUnit, 'entries', entry.twinId), mode: 'update', data });
-        writes.push(log(entry.twinUnit, { action: 'delete', entryId: entry.twinId, before: entrySummary(twinOf(unit, entry)), by }));
+        writes.push(log(entry.twinUnit, { action: 'delete', entryId: entry.twinId, before: entrySummary(twinOf(unit, entry)), by, ...why }));
       }
       return backend.commit(writes);
     },
@@ -151,6 +155,30 @@ export function makeStore(backend) {
       return backend.commit([
         { path: P(unit), mode: 'merge', data: { categories } },
         log(unit, { action: 'category', ...change, by }),
+      ]);
+    },
+
+    // A month the owner has checked: locked, its entries can then be changed by the owner only
+    // (the safety rules hold this too). month: 'YYYY-MM'.
+    lockMonth(unit, month, by) {
+      return backend.commit([
+        { path: P(unit), mode: 'merge', data: { locks: { [month]: { by, at: NOW } } } },
+        log(unit, { action: 'lock', month, by }),
+      ]);
+    },
+
+    unlockMonth(unit, month, by) {
+      return backend.commit([
+        { path: P(unit), mode: 'merge', data: { locks: { [month]: DEL } } },
+        log(unit, { action: 'unlock', month, by }),
+      ]);
+    },
+
+    // The owner's checks on new entries: { billPhotoOver } (rupees; a cash-out above it asks for a bill photo).
+    saveChecks(unit, checks, by) {
+      return backend.commit([
+        { path: P(unit), mode: 'merge', data: { checks } },
+        log(unit, { action: 'checks', after: checks, by }),
       ]);
     },
 

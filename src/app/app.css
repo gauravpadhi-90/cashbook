@@ -370,3 +370,20 @@ html.desk .bankpage .brow .bm { grid-column: 3; margin-top: 0; }
 html.desk .bankpage .brow .bt { grid-column: 4; margin-top: 0; font-size: 12px; }
 html.desk .bankpage .brow .ba { grid-column: 5; }
 html.desk .bankpage .search { max-width: 520px; }
+
+/* The cash entry form: categories and dates as big buttons, and its checks before saving. */
+div.f { display: block; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+div.f > span { display: block; margin-bottom: 6px; }
+.catgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.catbtn { min-height: 46px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.catbtn.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.catbtn.more { background: var(--soft); color: var(--primary); }
+.seg.dates { margin-bottom: 8px; }
+.seg.dates button.on { background: var(--primary); color: #fff; }
+.seg.dates button:disabled { opacity: .4; }
+div.f input[type='date'] { display: block; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); font-size: 16px; box-sizing: border-box; }
+.dayline { background: #fff0d1; color: #8a5a00; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin: -4px 0 12px; }
+.salbox { background: var(--soft); border-radius: 12px; padding: 10px 12px; margin: -4px 0 12px; color: var(--ink); }
+.salbox label.f { margin-bottom: 8px; }
+.askbox { background: #fff0d1; border-radius: 14px; padding: 12px; margin-top: 4px; }
+.askbox p { margin: 0 0 10px; color: #6b4600; font-size: 15px; line-height: 1.4; }

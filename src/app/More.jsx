@@ -4,6 +4,7 @@ import { UNITS, toPaise, fromPaise, rupees } from '../lib/ledger.js';
 import { prettyDate, stampIST, shortDate } from '../lib/dates.js';
 import { describeLog } from '../lib/history.js';
 import { categoryLists, withCategory, setActive } from '../lib/categories.js';
+import { billLimit } from '../lib/cashchecks.js';
 import { APP_URL } from '../config.js';
 import { Sheet, NamePicker, run } from './ui.jsx';
 
@@ -154,6 +155,27 @@ function BinSheet({ ctx, onClose }) {
   );
 }
 
+// The owner's check on new cash-outs: over this amount with no bill photo, the form asks for one.
+function ChecksCard({ ctx }) {
+  const { unit, data, toast, name } = ctx;
+  const limit = billLimit(data.checks);
+  const [val, setVal] = useState(String(limit));
+  const n = Math.round(Number(val));
+  const ok = n > 0 && n !== limit;
+  return (
+    <div class="card">
+      <h2>Bill photo</h2>
+      <p class="small muted" style="margin-top:-4px">A cash out over this amount with no bill photo asks once for one. Salary, upad, bank and transfers don't.</p>
+      <div class="row" style="gap:8px;align-items:flex-end">
+        <label class="f grow" style="margin:0">Over (₹)
+          <input type="number" inputMode="numeric" min="1" value={val} onInput={(e) => setVal(e.target.value)} />
+        </label>
+        <button class="btn small" disabled={!ok} onClick={() => run(store.saveChecks(unit, { ...(data.checks || {}), billPhotoOver: n }, name), toast, 'Saved.')}>Save</button>
+      </div>
+    </div>
+  );
+}
+
 export function More({ ctx }) {
   const { unit, data, name, setName, access } = ctx;
   const [sheet, setSheet] = useState('');
@@ -188,6 +210,8 @@ export function More({ ctx }) {
           </p>
         </div>
       )}
+
+      {access.master && data.settings && <ChecksCard ctx={ctx} />}
 
       <div class="card">
         <h2>Put it on the iPhone</h2>

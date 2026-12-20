@@ -401,25 +401,29 @@ export function makeSalaryStore(backend) {
       return backend.commit(writes);
     },
 
-    // An advance (upad). Given in cash, it also goes into the jacquard cashbook.
-    addAdvance({ worker, date, amount, note, mode }, by) {
+    // An advance (upad). Given in cash, it also goes into the jacquard cashbook, under the category
+    // picked there (the cashbook's own "Advance", say) or "Advance (upad)"; the cash entry knows its
+    // upad (advanceId), so it is changed in the Salary app only. Returns the upad's id.
+    addAdvance({ worker, date, amount, note, mode, category }, by) {
       const id = backend.newId();
+      const cat = String(category || '').trim() || 'Advance (upad)';
       const record = { workerId: worker.id, name: worker.name, date, amount: Number(amount), note: note || '', mode, by, at: NOW };
       const writes = [];
       if (mode === 'cash') {
-        const c = cashEntry({ date, amount: Number(amount), category: 'Advance (upad)', note: worker.name + (note ? ' · ' + note : '') }, by);
+        const c = cashEntry({ date, amount: Number(amount), category: cat, note: worker.name + (note ? ' · ' + note : ''), advanceId: id }, by);
         record.cashEntryId = c.id;
+        record.category = cat;
         writes.push(...c.writes);
       }
       writes.push({ path: S('advances', id), mode: 'set', data: record });
       writes.push(log({ action: 'advance', name: worker.name, amount: Number(amount), mode, date, by }));
-      return backend.commit(writes);
+      return backend.commit(writes).then(() => id);
     },
 
     removeAdvance(adv, by) {
       const writes = [{ path: S('advances', adv.id), mode: 'update', data: { deleted: true, deletedBy: by, deletedAt: NOW } }];
       if (adv.cashEntryId) {
-        writes.push(...binCashEntry(adv.cashEntryId, { date: adv.date, type: 'out', amount: adv.amount, category: 'Advance (upad)', note: adv.name }, by));
+        writes.push(...binCashEntry(adv.cashEntryId, { date: adv.date, type: 'out', amount: adv.amount, category: adv.category || 'Advance (upad)', note: adv.name }, by));
       }
       writes.push(log({ action: 'advance-remove', name: adv.name, amount: adv.amount, by }));
       return backend.commit(writes);

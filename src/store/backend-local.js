@@ -55,6 +55,8 @@ export function createLocalBackend() {
       ready: true,
       settings: book && book.settings ? copy(book.settings) : null,
       categories: book && book.categories ? copy(book.categories) : null,
+      locks: book && book.locks ? copy(book.locks) : {},
+      checks: book && book.checks ? copy(book.checks) : null,
       entries,
       days,
     };
