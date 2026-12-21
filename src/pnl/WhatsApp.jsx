@@ -6,7 +6,7 @@ import { useDriveUrl } from '../app/OneTap.jsx';
 import { sortByName } from '../lib/salary.js';
 
 // P&L › Setup › WhatsApp (the master only). The factory's own number on Meta's WhatsApp Cloud API,
-// run by the Google script (drive-script/Code.gs, version 35). Nothing is sent until: the number is
+// run by the Google script (drive-script/Code.gs, version 36). Nothing is sent until: the number is
 // connected, sending is turned on, and that one feature is ticked "I approve". Each person gets
 // messages only after they send "Hi" to the number; STOP takes them off. Meta's access token goes to
 // the script once and stays there: the app never gets it back.
@@ -34,6 +34,7 @@ const WHY = {
   'daily-limit': '200 messages today already',
   'needs-their-message-first': 'This one answers only after they write',
   'waiting-meta': 'Meta hasn’t approved this message yet. Try again once step 3 shows ✅',
+  'needs-hi-24h': 'Meta lets this test go only if that phone sent a WhatsApp to the factory number in the last 24 hours. Send Hi from it, then try again',
 };
 
 export function WhatsAppSheet({ ctx, onClose }) {
@@ -187,7 +188,7 @@ export function WhatsAppSheet({ ctx, onClose }) {
         {(st.log || []).length === 0 && <p class="small muted">None yet.</p>}
         {(st.log || []).slice(0, 20).map((l, i) => (
           <div key={i} class="row small" style="padding:3px 0">
-            <span class="grow">{l.feature === 'in' ? '⬅️ From ' + l.to : '➡️ ' + (l.feature === 'hello' ? 'Hello World' : (features.find((f) => f.id === l.feature) || {}).name || l.feature) + ' to ' + l.to}{l.test ? ' (test)' : ''}</span>
+            <span class="grow">{l.feature === 'in' ? '⬅️ From ' + l.to : '➡️ ' + (l.feature === 'hello' ? 'Test' : (features.find((f) => f.id === l.feature) || {}).name || l.feature) + ' to ' + l.to}{l.test ? ' (test)' : ''}</span>
             <span class="muted">{l.status}{l.err ? ': ' + l.err : ''} · {when(l.at)}</span>
           </div>
         ))}
@@ -197,8 +198,8 @@ export function WhatsAppSheet({ ctx, onClose }) {
   );
 }
 
-// Meta's ready-made Hello World message works before our own are approved: a quick check that the
-// number really sends, to anyone on the list who has said Hi.
+// A plain test text works before our own messages are approved, to anyone who wrote to the number in
+// the last 24 hours (Meta's Hello World works only from its test numbers, so it isn't used).
 function Hello({ people, busy, ask, toast, connected }) {
   const ok = people.filter((p) => p.consent === 'yes' && p.id);
   const [to, setTo] = useState('');
@@ -206,12 +207,12 @@ function Hello({ people, busy, ask, toast, connected }) {
   async function send() {
     const r = await ask('waHello', { person: pick }, 'hello');
     if (!r) return;
-    toast(r.sent ? 'Hello World sent to ' + r.to + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
+    toast(r.sent ? 'Test sent to ' + r.to + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
   }
   return (
     <div class="card">
-      <b>Test the number with Hello World</b>
-      <p class="small muted" style="margin:4px 0 6px">Meta’s own test message, already approved. It says “Hello World” and works before your messages are approved.</p>
+      <b>Test the number</b>
+      <p class="small muted" style="margin:4px 0 6px">Sends “Test from Tashi Creation”. It works before Meta approves your messages, but only to a phone that sent a WhatsApp to the factory number in the last 24 hours: send Hi from it first.</p>
       {ok.length === 0 ? (
         <p class="small muted">Nobody on the list has sent Hi yet.</p>
       ) : (
@@ -222,7 +223,7 @@ function Hello({ people, busy, ask, toast, connected }) {
             ))}
           </select>
           <button class="btn small alt" style="margin-top:8px" disabled={!!busy || !connected || !pick} onClick={send}>
-            {busy === 'hello' ? 'Sending…' : 'Send Hello World'}
+            {busy === 'hello' ? 'Sending…' : 'Send a test'}
           </button>
         </>
       )}

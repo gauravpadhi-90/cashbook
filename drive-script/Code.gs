@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 35;
+var VERSION = 36;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -4379,8 +4379,9 @@ function waMetaWhy(why) {
   return /132001|does not exist in the translation|template name does not exist/i.test(why) ? 'waiting-meta' : why;
 }
 
-// Meta's ready-made "hello_world" message (approved for every account), sent to one person on the list
-// who has said Hi, to check the number sends before our own messages are approved.
+// A plain test text to one person on the list, to check the number sends before our own messages
+// are approved. Meta lets plain text go only to someone who wrote to the number in the last 24 hours
+// (its hello_world template works only from Meta's test numbers, not a real one).
 function waHello(req) {
   checkMaster(req.token);
   var c = waCfg();
@@ -4391,14 +4392,14 @@ function waHello(req) {
   if (p.consent !== 'yes') return { sent: false, why: 'no-yes-from-them', to: p.name || '' };
   if (waCountToday() >= WA_CAP) return { sent: false, why: 'daily-limit', to: p.name || '' };
   var r = waCall('post', c.phoneId + '/messages', {
-    messaging_product: 'whatsapp', to: waPhone(p.phone), type: 'template',
-    template: { name: 'hello_world', language: { code: 'en_US' } },
+    messaging_product: 'whatsapp', to: waPhone(p.phone), type: 'text',
+    text: { body: 'Test from Tashi Creation: WhatsApp from the app works.' },
   });
   var msg = r.json.messages && r.json.messages[0] ? r.json.messages[0].id : '';
   var err = r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || 'error ' + r.code).slice(0, 160);
   waCountAdd();
-  waLogAdd({ at: Date.now(), feature: 'hello', to: p.name || '', kind: 'template', status: r.code === 200 ? 'sent' : 'failed', msg: msg, err: err, test: true });
-  return { sent: r.code === 200, why: err, to: p.name || '' };
+  waLogAdd({ at: Date.now(), feature: 'hello', to: p.name || '', kind: 'text', status: r.code === 200 ? 'sent' : 'failed', msg: msg, err: err, test: true });
+  return { sent: r.code === 200, why: /131047|re-engagement|24 hours/i.test(err) ? 'needs-hi-24h' : err, to: p.name || '' };
 }
 
 // Once the number is added in Meta's WhatsApp Manager it must be registered for the API with a

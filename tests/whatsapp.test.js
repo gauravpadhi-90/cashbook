@@ -1,4 +1,4 @@
-// The WhatsApp part of the Google script (drive-script/Code.gs, version 35), run in Node with
+// The WhatsApp part of the Google script (drive-script/Code.gs, version 36), run in Node with
 // stand-ins for Google's services and Meta's WhatsApp Cloud API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -399,7 +399,7 @@ test('WhatsApp: masters answer a breakdown with buttons; no app means at once; N
   assert.ok(w.meta[w.meta.length - 1].body.text.body.includes('M5'));
 });
 
-test('WhatsApp: Hello World test to a person who said Hi; a test of a message Meta hasn\'t approved says so plainly', () => {
+test('WhatsApp: a plain test text to a person who said Hi; a test of a message Meta hasn\'t approved says so plainly', () => {
   const w = world();
   const r = connected(w);
   const anand = r.people[1];
@@ -411,7 +411,8 @@ test('WhatsApp: Hello World test to a person who said Hi; a test of a message Me
   assert.equal(h.to, 'Anand');
   const m = w.meta.at(-1);
   assert.equal(m.body.to, '919123456789');
-  assert.deepEqual(m.body.template, { name: 'hello_world', language: { code: 'en_US' } });
+  assert.equal(m.body.type, 'text');
+  assert.match(m.body.text.body, /Test from Tashi Creation/);
   // Owner said Hi in person (no message in the last 24 hours), our template not approved by Meta yet.
   w.post({ action: 'waPeopleSave', token: 'MASTER', people: r.people.map((p, i) => (i === 0 ? { ...p, inPerson: true } : p)) });
   w.props['wa:token'] = TOKEN;
