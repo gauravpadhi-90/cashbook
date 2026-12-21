@@ -102,15 +102,38 @@ function afterSave(ctx, done, okText) {
 
 // ---- A new challan, or changing one ----
 
+// The newest challan saved (by date, then time saved), for a new challan's starting party and quality.
+function lastChallan(list) {
+  let best = null;
+  for (const c of list || []) {
+    if (!c || c.deleted) continue;
+    if (!best || c.date > best.date || (c.date === best.date && (Number(c.at) || 0) > (Number(best.at) || 0))) best = c;
+  }
+  return best;
+}
+
+
 function ChallanForm({ ctx, challan, onClose, inline }) {
   const { data, today, toast, name, t } = ctx;
   const list = data.challans;
   const editing = !!challan;
   const [no, setNo] = useState(() => (editing ? challan.no : nextChallanNo(list)));
   const [date, setDate] = useState(editing ? challan.date : today);
-  const [party, setParty] = useState(editing ? challan.party : '');
+  // A new challan starts with the party and quality of the last challan saved (any phone); both can be changed.
+  const last = useMemo(() => (editing ? null : lastChallan(list)), [list]);
+  const [party, setParty] = useState(editing ? challan.party : last ? last.party || '' : '');
   const blank = () => ({ design: '', name: '', sarees: '' });
-  const [lines, setLines] = useState(() => (editing && challan.lines && challan.lines.length ? challan.lines.map((l) => ({ ...l, sarees: String(l.sarees) })) : [blank()]));
+  const firstLine = () => {
+    const l = last && last.lines && last.lines[0];
+    return l ? { design: l.design || '', name: l.name || '', sarees: '' } : blank();
+  };
+  const [lines, setLines] = useState(() => (editing && challan.lines && challan.lines.length ? challan.lines.map((l) => ({ ...l, sarees: String(l.sarees) })) : [firstLine()]));
+  // The challans may load after the form opens (web app): fill in then, if nothing was typed yet.
+  useEffect(() => {
+    if (editing || !last) return;
+    if (!party) setParty(last.party || '');
+    if (lines.length === 1 && !lines[0].design && !lines[0].name && !lines[0].sarees) setLines([firstLine()]);
+  }, [last && last.id]);
   const choices = designChoices(ctx.designNames, lines.map((l) => l.design));
   const setLine = (i, patch) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const total = lines.reduce((t, l) => t + (Number(l.sarees) > 0 ? Math.round(Number(l.sarees)) : 0), 0);
