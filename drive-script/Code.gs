@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 31;
+var VERSION = 32;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -106,6 +106,12 @@ var ACTIONS = {
   staffTaskDone: staffTaskDone,
   staffTaskVoice: staffTaskVoice,
   sharedNotify: sharedNotify,
+  waStatus: waStatus,
+  waSetup: waSetup,
+  waApprove: waApprove,
+  waPeopleSave: waPeopleSave,
+  waTemplates: waTemplates,
+  waTest: waTest,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
@@ -123,11 +129,14 @@ function withLock(fn) {
   }
 }
 
-function doGet() {
+function doGet(e) {
+  // Meta checks the WhatsApp webhook address once with a GET that carries our secret (version 32).
+  if (e && e.parameter && e.parameter.wa) return waVerify(e) || reply({ ok: true, version: VERSION });
   return reply({ ok: true, version: VERSION });
 }
 
 function doPost(e) {
+  if (e && e.parameter && e.parameter.wa) return waHook(e);
   var req;
   try {
     req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
@@ -393,6 +402,11 @@ function notify(req) {
   }
   var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ');
   var body = (rep.machineName || 'A machine') + (slots ? ' · ' + slots : '') + ', sent by ' + (rep.worker || 'a worker') + '. Tap to check.';
+  try {
+    waBeran(rep, id);
+  } catch (e) {
+    // WhatsApp is extra: the phone notification still goes
+  }
   return send(phones(), 'Beam beran?', body, 'beam-' + id);
 }
 
@@ -2837,6 +2851,12 @@ function ringDueNow(now, biram, props) {
     props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
   }
   var biramChanged = !!biram || JSON.stringify(b.open) !== was;
+  try {
+    waBreakdowns(now, b, people);
+    props.deleteProperty('waError');
+  } catch (e) {
+    props.setProperty('waError', String((e && e.message) || e).slice(0, 200));
+  }
   // Waiting for a part, or already sent to the owner: no calls.
   var calling = function (s) { return s.state === 'open' && !s.waitingAt && !s.ownerAt; };
   var due = b.open.filter(function (s) { return calling(s) && s.nextRing <= now + EARLY; });
@@ -3419,4 +3439,670 @@ function sharedNotify(req) {
   var list = taskPhones(spaceOf(other, tm));
   if (!list.length) return { sent: 0 };
   return { sent: sendTask(list, SHARED_WHAT[what].replace('{n}', name), String(t.title || ''), 'mt-sh-' + id.slice(0, 40), taskLink()) };
+}
+
+// ---- WhatsApp (version 32) ----
+//
+// The factory's own WhatsApp number, on Meta's WhatsApp Cloud API. Nothing is sent until the master
+// (P&L › Setup › WhatsApp) has: connected the number, turned sending on, and ticked "I approve" on
+// that one feature. Each person gets messages only after they send "Hi" to the number once (their
+// yes); STOP takes them off. Meta's key (the access token) is kept only here, in this script's
+// settings, never in the apps or in Firebase.
+//
+// Inside 24 hours of a person's last message the script sends plain text (free up to 1,000 a month);
+// outside it, only a template that Meta has approved goes. Meta has no Odia templates, so Odia
+// readers get the Hindi template outside the 24 hours, and Odia text inside them.
+
+var WA_API = 'https://graph.facebook.com/v24.0/';
+var WA_WINDOW = 23.5 * HOUR;
+var WA_CAP = 200; // messages a day at most, so a mistake can't send hundreds
+var WA_LOG = 60;
+var WA_DAILY_FN = 'waDaily';
+var WA_ROLES = { owner: 1, supervisor: 1, repair: 1, office: 1 };
+var WA_LANGS = { en: 1, hi: 1, or: 1 };
+var WA_PEOPLE_MAX = 40;
+var WA_BD_FIRST = 10 * 60 * 1000; // a breakdown nobody started in 10 minutes: WhatsApp to the repair people
+var WA_BD_SUP = 30 * 60 * 1000; // in 30 minutes: to the supervisors too
+
+// Each feature, its words (en/hi templates for Meta; or for plain text), and who gets it.
+// {{1}}… are filled in when it is sent.
+var WA_FEATURES = [
+  {
+    id: 'breakdown', name: 'Breakdown backup', who: 'Repair people, then supervisors',
+    what: 'A breakdown nobody has started in 10 minutes goes to the repair people on WhatsApp; after 30 minutes to the supervisors too. The Job card app keeps ringing as now.',
+    template: 'tashi_breakdown', example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    words: {
+      en: 'Loom {{1}}: {{2}} breakdown reported by {{3}} at {{4}}. Nobody has started the repair yet. Please open the Job card app.',
+      hi: 'लूम {{1}}: {{2}} की खराबी, {{3}} ने {{4}} बजे बताई। अभी तक किसी ने मरम्मत शुरू नहीं की। कृपया जॉब कार्ड ऐप खोलें।',
+      or: 'ଲୁମ୍ {{1}}: {{2}} ଖରାପ, {{3}} {{4}} ରେ ଜଣାଇଲେ। ଏପର୍ଯ୍ୟନ୍ତ କେହି ମରାମତି ଆରମ୍ଭ କରିନାହାନ୍ତି। ଦୟାକରି ଜବ କାର୍ଡ ଆପ ଖୋଲନ୍ତୁ।',
+    },
+  },
+  {
+    id: 'beran', name: 'Beam beran alert', who: 'Office and supervisors',
+    what: 'When a worker sends Beam beran, the office and the supervisors get a WhatsApp too, as well as the phone notification.',
+    template: 'tashi_beam_beran', example: ['M5', 'Gada beam', 'Ramesh'],
+    words: {
+      en: 'Beam beran on loom {{1}} ({{2}}), sent by {{3}}. Please check it in the Production app.',
+      hi: 'लूम {{1}} पर बीम बेरन ({{2}}), {{3}} ने भेजा। कृपया प्रोडक्शन ऐप में जाँच करें।',
+      or: 'ଲୁମ୍ {{1}} ରେ ବିମ୍ ବେରନ୍ ({{2}}), {{3}} ପଠାଇଲେ। ଦୟାକରି ପ୍ରଡକ୍ସନ ଆପରେ ଯାଞ୍ଚ କରନ୍ତୁ।',
+    },
+  },
+  {
+    id: 'daily', name: 'Your 8 PM summary', who: 'Owner',
+    what: 'At 8 PM: breakdowns still open, beams beran waiting, and what else needs a look today. If you messaged the number in the last day, the full list comes; otherwise the short version, and a reply brings the rest.',
+    template: 'tashi_daily', example: ['21 Dec', '2', '1', '3'],
+    words: {
+      en: 'Tashi Creation today, {{1}}: {{2}} breakdowns open, {{3}} beams beran waiting, {{4}} other things need a look. Reply to this message to see the full list.',
+      hi: 'ताशी क्रिएशन आज, {{1}}: {{2}} खराबी खुली, {{3}} बीम बेरन बाकी, {{4}} और चीज़ें देखनी हैं। पूरी सूची के लिए इस संदेश का जवाब दें।',
+      or: 'ତାଶୀ କ୍ରିଏସନ୍ ଆଜି, {{1}}: {{2}} ଖରାପ ଖୋଲା, {{3}} ବିମ୍ ବେରନ୍ ବାକି, {{4}} ଅନ୍ୟ ଜିନିଷ ଦେଖିବାକୁ ଅଛି। ପୂରା ତାଲିକା ପାଇଁ ଏହି ମେସେଜର ଉତ୍ତର ଦିଅନ୍ତୁ।',
+    },
+  },
+  {
+    id: 'weekly', name: 'Saturday meters report', who: 'Supervisors',
+    what: 'On Saturday at 8 PM the supervisors get the week\'s meters against the week before. No money in it.',
+    template: 'tashi_weekly', example: ['12 to 18 Dec', '4,250 m'],
+    words: {
+      en: 'Tashi Creation week {{1}}: {{2}} woven. Reply to this message to see more.',
+      hi: 'ताशी क्रिएशन सप्ताह {{1}}: {{2}} बुनाई हुई। और देखने के लिए इस संदेश का जवाब दें।',
+      or: 'ତାଶୀ କ୍ରିଏସନ୍ ସପ୍ତାହ {{1}}: {{2}} ବୁଣା ହେଲା। ଅଧିକ ଦେଖିବାକୁ ଏହି ମେସେଜର ଉତ୍ତର ଦିଅନ୍ତୁ।',
+    },
+  },
+  {
+    id: 'ask', name: 'Ask by WhatsApp', who: 'Owner, supervisors, office',
+    what: 'Send "status" for open breakdowns and beams beran, "m5" for loom M5, "help" for the list. Answers come at once, free, as plain text.',
+    template: '', example: [],
+    words: { en: 'Send status, m5 or help.', hi: 'status, m5 या help भेजें।', or: 'status, m5 କିମ୍ବା help ପଠାନ୍ତୁ।' },
+  },
+];
+
+var WA_WELCOME = {
+  en: 'Thank you. Tashi Creation will send you work alerts here. Send STOP to stop them.',
+  hi: 'धन्यवाद। ताशी क्रिएशन आपको काम की सूचनाएँ यहाँ भेजेगा। बंद करने के लिए STOP भेजें।',
+  or: 'ଧନ୍ୟବାଦ। ତାଶୀ କ୍ରିଏସନ୍ ଆପଣଙ୍କୁ କାମ ସୂଚନା ଏଠାରେ ପଠାଇବ। ବନ୍ଦ କରିବାକୁ STOP ପଠାନ୍ତୁ।',
+};
+var WA_BYE = {
+  en: 'Stopped. Tashi Creation will not send you messages here. Send Hi to start again.',
+  hi: 'बंद कर दिया। ताशी क्रिएशन अब यहाँ संदेश नहीं भेजेगा। फिर से शुरू करने के लिए Hi भेजें।',
+  or: 'ବନ୍ଦ ହେଲା। ତାଶୀ କ୍ରିଏସନ୍ ଆଉ ଏଠାରେ ମେସେଜ ପଠାଇବ ନାହିଁ। ପୁଣି ଆରମ୍ଭ କରିବାକୁ Hi ପଠାନ୍ତୁ।',
+};
+var WA_YES = /^(hi|hii|hello|hey|start|yes|ok|okay|haan|ha|han|हाँ|हां|हा|नमस्ते|ହଁ|ନମସ୍କାର)[\s.!]*$/i;
+var WA_STOP = /^(stop|बंद|ବନ୍ଦ|unsubscribe)[\s.!]*$/i;
+
+function waFeature(id) {
+  for (var i = 0; i < WA_FEATURES.length; i++) if (WA_FEATURES[i].id === id) return WA_FEATURES[i];
+  return null;
+}
+
+function waGet(key, empty) {
+  try {
+    var v = PropertiesService.getScriptProperties().getProperty(key);
+    return v ? JSON.parse(v) : empty;
+  } catch (e) {
+    return empty;
+  }
+}
+
+function waPut(key, v) {
+  PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(v));
+}
+
+function waCfg() {
+  var c = waGet('wa:cfg', {});
+  if (!c.hook) {
+    c.hook = sha256hex('wa-hook:' + newId() + Date.now()).slice(0, 32);
+    c.verify = sha256hex('wa-verify:' + newId() + Date.now()).slice(0, 24);
+    waPut('wa:cfg', c);
+  }
+  c.approved = c.approved || {};
+  return c;
+}
+
+function waToken() {
+  return PropertiesService.getScriptProperties().getProperty('wa:token') || '';
+}
+
+function waPeople() {
+  return waGet('wa:people', []);
+}
+
+// 10 digits: an Indian mobile, so 91 goes in front. Otherwise the full number with its country code.
+function waPhone(s) {
+  var d = String(s || '').replace(/[^0-9]/g, '');
+  if (d.length === 10) d = '91' + d;
+  if (d.length === 12 && d.indexOf('0') === 0) d = d.slice(1);
+  return /^[1-9][0-9]{9,14}$/.test(d) ? d : '';
+}
+
+function waFill(text, params) {
+  return String(text).replace(/\{\{(\d)\}\}/g, function (m, n) { return params[Number(n) - 1] === undefined ? m : String(params[Number(n) - 1]); });
+}
+
+function waClean(s) {
+  // Meta refuses a template value with line breaks, tabs or more than 4 spaces in a row.
+  return String(s === undefined || s === null ? '' : s).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 120) || '-';
+}
+
+function waCall(method, path, body) {
+  var token = waToken();
+  if (!token) throw new Error('wa-not-connected');
+  var opts = { method: method, headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true };
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  var r = UrlFetchApp.fetch(WA_API + path, opts);
+  var j = {};
+  try {
+    j = JSON.parse(r.getContentText() || '{}');
+  } catch (e) {
+    j = {};
+  }
+  return { code: r.getResponseCode(), json: j };
+}
+
+function waToday() {
+  return istDate(0);
+}
+
+function waCountToday() {
+  var c = waGet('wa:count', {});
+  return c.date === waToday() ? c.n || 0 : 0;
+}
+
+function waCountAdd() {
+  var d = waToday();
+  var c = waGet('wa:count', {});
+  waPut('wa:count', { date: d, n: (c.date === d ? c.n || 0 : 0) + 1 });
+}
+
+function waLogAdd(e) {
+  var list = waGet('wa:log', []);
+  list.unshift(e);
+  waPut('wa:log', list.slice(0, WA_LOG));
+}
+
+function waLogStatus(msgId, status, err) {
+  var list = waGet('wa:log', []);
+  var hit = false;
+  list.forEach(function (e) {
+    if (e.msg === msgId) {
+      e.status = status;
+      if (err) e.err = err;
+      hit = true;
+    }
+  });
+  if (hit) waPut('wa:log', list);
+}
+
+function waOpen(p, now) {
+  return !!(p.lastIn && (now || Date.now()) - p.lastIn < WA_WINDOW);
+}
+
+// Sends one feature's message to one person, when everything allows it. Returns what happened.
+function waDeliver(p, featureId, params, fullText, opts) {
+  opts = opts || {};
+  var c = waCfg();
+  var f = waFeature(featureId);
+  var now = Date.now();
+  var why = '';
+  // A reply to Hi or STOP goes whenever the number is connected; everything else waits for the
+  // master's switch and that feature's approval (a test only needs the connection).
+  var free = opts.test || opts.consent;
+  if (!f) why = 'bad-feature';
+  else if (!waToken() || !c.phoneId) why = 'not-connected';
+  else if (!free && !c.on) why = 'sending-off';
+  else if (!free && !c.approved[featureId]) why = 'not-approved';
+  else if (!opts.reply && p.consent !== 'yes') why = 'no-yes-from-them';
+  else if (waCountToday() >= WA_CAP) why = 'daily-limit';
+  if (why) return { sent: false, why: why };
+  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  var to = waPhone(p.phone);
+  var body;
+  if (opts.reply || waOpen(p, now)) {
+    var text = fullText || waFill(f.words[lang] || f.words.en, params);
+    body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: String(text).slice(0, 4000) } };
+  } else if (f.template) {
+    body = {
+      messaging_product: 'whatsapp', to: to, type: 'template',
+      template: { name: f.template, language: { code: lang === 'en' ? 'en' : 'hi' }, components: [{ type: 'body', parameters: params.map(function (v) { return { type: 'text', text: waClean(v) }; }) }] },
+    };
+  } else return { sent: false, why: 'needs-their-message-first' };
+  var r = waCall('post', c.phoneId + '/messages', body);
+  var msg = r.json.messages && r.json.messages[0] ? r.json.messages[0].id : '';
+  var err = r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || 'error ' + r.code).slice(0, 160);
+  waCountAdd();
+  waLogAdd({ at: now, feature: featureId, to: p.name || '', kind: body.type, status: r.code === 200 ? 'sent' : 'failed', msg: msg, err: err, test: !!opts.test });
+  return { sent: r.code === 200, why: err };
+}
+
+function waSendTo(list, featureId, params, fullText) {
+  var n = 0;
+  list.forEach(function (p) {
+    try {
+      if (waDeliver(p, featureId, params, typeof fullText === 'function' ? fullText(p) : fullText).sent) n++;
+    } catch (e) {
+      // one failed person doesn't stop the rest
+    }
+  });
+  return n;
+}
+
+function waByRole(roles) {
+  return waPeople().filter(function (p) { return roles.indexOf(p.role) >= 0; });
+}
+
+function waByWorker(ids) {
+  return waPeople().filter(function (p) { return p.workerId && ids.indexOf(p.workerId) >= 0; });
+}
+
+function waReady(featureId) {
+  var c = waGet('wa:cfg', {});
+  return !!(c.on && c.phoneId && (c.approved || {})[featureId] && waToken());
+}
+
+// ---- The features ----
+
+// Called by the 15-minute timer with the board: breakdowns nobody started.
+function waBreakdowns(now, b, getPeople) {
+  if (!waReady('breakdown')) return 0;
+  var ps = null;
+  var done = waGet('wa:bd', {});
+  var openIds = {};
+  var n = 0;
+  b.open.forEach(function (s) {
+    openIds[s.id] = 1;
+    if (s.state !== 'open' || s.startedAt || s.waitingAt) return;
+    var age = now - s.at;
+    var mark = done[s.id] || {};
+    var when = clockText(s.at);
+    var params = [s.machineName || 'Loom', s.typeName || '', s.reporter || '', when];
+    if (age >= WA_BD_FIRST && !mark.first) {
+      ps = ps || getPeople();
+      var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
+      n += waSendTo(waByWorker(ids).filter(function (p) { return p.role === 'repair'; }), 'breakdown', params);
+      mark.first = now;
+    }
+    if (age >= WA_BD_SUP && !mark.sup) {
+      n += waSendTo(waByRole(['supervisor']), 'breakdown', params);
+      mark.sup = now;
+    }
+    done[s.id] = mark;
+  });
+  for (var id in done) if (!openIds[id]) delete done[id];
+  waPut('wa:bd', done);
+  return n;
+}
+
+function waBeran(rep, id) {
+  if (!waReady('beran')) return 0;
+  var slots = (rep.slots || []).map(function (s) { return BEAM_NAMES[s] || 'Beam ' + s; }).join(' & ') || 'Beam';
+  return waSendTo(waByRole(['office', 'supervisor']), 'beran', [rep.machineName || 'Loom', slots, rep.worker || '']);
+}
+
+function waMachines() {
+  var out = {};
+  listDocs('salary/jacquard/machines').forEach(function (m) { out[m.id] = m; });
+  return out;
+}
+
+function waStatusLines(b, machines) {
+  var lines = [];
+  var open = b.open.filter(function (s) { return s.state === 'open'; });
+  lines.push('Breakdowns open: ' + open.length);
+  open.forEach(function (s) {
+    lines.push('• ' + (s.machineName || 'Loom') + ' ' + (s.typeName || '') + ', ' + (s.urgent ? 'loom stopped' : 'can wait') + ', since ' + clockText(s.at) + (s.startedBy ? ', ' + s.startedBy + ' on it' : '') + (s.waitingAt ? ', waiting for a part' : ''));
+  });
+  var bir = Object.keys(b.biram || {});
+  lines.push('Beams beran waiting: ' + bir.length);
+  bir.forEach(function (mid) {
+    var m = machines[mid] || {};
+    var x = b.biram[mid];
+    lines.push('• ' + (m.name || mid) + ' since ' + clockText(x.at));
+  });
+  return lines;
+}
+
+// Run by the daily trigger at 8 PM: the owner's summary; on Saturdays the supervisors' meters.
+function waDaily() {
+  var date = istDate(0);
+  var out = { daily: 0, weekly: 0 };
+  if (waReady('daily')) {
+    var b = readBoard();
+    var f = factoryNow();
+    var problems = [];
+    try {
+      problems = dayProblems(date, f);
+    } catch (e) {
+      problems = [];
+    }
+    var machines = {};
+    f.machines.forEach(function (m) { machines[m.id] = m; });
+    var lines = waStatusLines(b, machines);
+    var open = b.open.filter(function (s) { return s.state === 'open'; }).length;
+    var full = 'Tashi Creation, ' + dayWords(date) + '\n' + lines.join('\n') + (problems.length ? '\nAlso:\n• ' + problems.join('\n• ') : '\nNothing else needs a look.');
+    if (weekday(date) === 6) {
+      try {
+        full += '\n\nThis week:\n' + weekLines(date, f).join('\n');
+      } catch (e) {
+        // no week lines
+      }
+    }
+    out.daily = waSendTo(waByRole(['owner']), 'daily', [dayWords(date), open, Object.keys(b.biram || {}).length, problems.length], full);
+  }
+  if (weekday(date) === 6 && waReady('weekly')) {
+    var w = waWeekMeters(date, factoryNow());
+    out.weekly = waSendTo(waByRole(['supervisor']), 'weekly', [w.range, w.meters], w.text);
+  }
+  waPut('wa:dailyLast', { date: date, at: Date.now(), daily: out.daily, weekly: out.weekly });
+  return out;
+}
+
+function waWeekMeters(date, f) {
+  var to = addDay(date, -SHEET_LAG);
+  var week = 0;
+  var before = 0;
+  for (var i = 0; i < 14; i++) {
+    var day = f.days[addDay(to, -i)];
+    var m = 0;
+    for (var mid in (day && day.meters) || {}) m += loomMeters(day, mid);
+    if (i < 7) week += m;
+    else before += m;
+  }
+  var range = rangeWords(addDay(to, -6), to);
+  var text = 'Tashi Creation week ' + range + ': ' + meterText(week) + ' woven' + (before > 0 ? ' (week before ' + meterText(before) + ')' : '') + '.';
+  return { range: range, meters: meterText(week), text: text };
+}
+
+function waEnsureDaily(on) {
+  var has = false;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() !== WA_DAILY_FN) return;
+    if (on && !has) has = true;
+    else ScriptApp.deleteTrigger(t);
+  });
+  if (on && !has) ScriptApp.newTrigger(WA_DAILY_FN).timeBased().everyDays(1).atHour(20).inTimezone('Asia/Kolkata').create();
+}
+
+// ---- Messages coming in (Meta's webhook) ----
+
+function waVerify(e) {
+  var q = (e && e.parameter) || {};
+  var c = waGet('wa:cfg', {});
+  if (!c.hook || q.wa !== c.hook) return null;
+  if (q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === c.verify) return ContentService.createTextOutput(String(q['hub.challenge'] || ''));
+  return ContentService.createTextOutput('no');
+}
+
+function waHook(e) {
+  var q = (e && e.parameter) || {};
+  var c = waGet('wa:cfg', {});
+  // The secret in the address Meta was given: anyone else posting here is ignored.
+  if (!c.hook || q.wa !== c.hook) return ContentService.createTextOutput('no');
+  var body = {};
+  try {
+    body = JSON.parse((e.postData && e.postData.contents) || '{}');
+  } catch (x) {
+    return ContentService.createTextOutput('ok');
+  }
+  try {
+    withLock(function () { waHandle(body); });
+  } catch (x) {
+    PropertiesService.getScriptProperties().setProperty('wa:hookError', String((x && x.message) || x).slice(0, 200));
+  }
+  return ContentService.createTextOutput('ok');
+}
+
+function waHandle(body) {
+  var c = waGet('wa:cfg', {});
+  (body.entry || []).forEach(function (en) {
+    (en.changes || []).forEach(function (ch) {
+      var v = ch.value || {};
+      if (c.phoneId && v.metadata && v.metadata.phone_number_id && v.metadata.phone_number_id !== c.phoneId) return;
+      (v.statuses || []).forEach(function (s) {
+        var err = s.errors && s.errors[0] ? String(s.errors[0].title || s.errors[0].message || '').slice(0, 160) : '';
+        waLogStatus(s.id, s.status, err);
+      });
+      (v.messages || []).forEach(function (m) { waIncoming(m); });
+    });
+  });
+}
+
+function waSeen(id) {
+  var seen = waGet('wa:seen', []);
+  if (seen.indexOf(id) >= 0) return true;
+  seen.unshift(id);
+  waPut('wa:seen', seen.slice(0, 60));
+  return false;
+}
+
+function waIncoming(m) {
+  if (!m || !m.id || waSeen(m.id)) return;
+  var from = waPhone(m.from);
+  var people = waPeople();
+  var p = null;
+  for (var i = 0; i < people.length; i++) if (waPhone(people[i].phone) === from) p = people[i];
+  var text = m.type === 'text' && m.text ? String(m.text.body || '') : m.type === 'button' && m.button ? String(m.button.text || '') : m.type === 'interactive' && m.interactive && m.interactive.button_reply ? String(m.interactive.button_reply.title || '') : '';
+  text = text.trim();
+  var now = Date.now();
+  if (!p) {
+    // Unknown numbers get one line a day at most, and nothing about the factory.
+    var unk = waGet('wa:unknown', {});
+    var today = waToday();
+    if (unk[from] !== today) {
+      unk[from] = today;
+      var keys = Object.keys(unk);
+      if (keys.length > 50) delete unk[keys[0]];
+      waPut('wa:unknown', unk);
+      waRaw(from, 'This is Tashi Creation\'s work number. It answers only people of the factory.');
+    }
+    waLogAdd({ at: now, feature: 'in', to: 'unknown number', kind: m.type, status: 'received' });
+    return;
+  }
+  p.lastIn = now;
+  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  var reply = '';
+  var consent = false;
+  if (WA_STOP.test(text)) {
+    consent = true;
+    p.consent = 'stop';
+    p.consentAt = now;
+    reply = WA_BYE[lang];
+  } else if (p.consent !== 'yes' && WA_YES.test(text)) {
+    consent = true;
+    p.consent = 'yes';
+    p.consentAt = now;
+    reply = WA_WELCOME[lang];
+  } else if (p.consent === 'yes' && text) {
+    reply = waAnswer(p, text);
+  }
+  waPut('wa:people', people);
+  waLogAdd({ at: now, feature: 'in', to: p.name || '', kind: m.type, status: 'received' });
+  if (reply) waDeliver(p, 'ask', [], reply, { reply: true, consent: consent });
+}
+
+// A plain message to a number, inside the 24 hours (only used for the one line to unknown numbers).
+function waRaw(to, text) {
+  var c = waGet('wa:cfg', {});
+  if (!c.on || !c.phoneId || !waToken() || waCountToday() >= WA_CAP) return;
+  try {
+    waCall('post', c.phoneId + '/messages', { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: text } });
+    waCountAdd();
+  } catch (e) {
+    // nothing more
+  }
+}
+
+// What the owner, the supervisors and the office can ask. Others only get a thank-you.
+function waAnswer(p, text) {
+  var t = text.toLowerCase().replace(/\s+/g, ' ').trim();
+  var asker = p.role === 'owner' || p.role === 'supervisor' || p.role === 'office';
+  if (!asker || !waReady('ask')) return '';
+  if (t === 'help' || t === '?') return 'Send:\n• status: open breakdowns and beams beran\n• m5 (or any loom): that loom\n• stop: no more messages';
+  var b = readBoard();
+  var machines = waMachines();
+  if (t === 'status' || t === 'स्थिति') return waStatusLines(b, machines).join('\n');
+  var lm = t.match(/^m?\s*(\d{1,3})$/);
+  if (lm) {
+    var want = 'm' + lm[1];
+    var hit = null;
+    for (var id in machines) {
+      var nm = String(machines[id].name || '').toLowerCase().replace(/[\s-]+/g, '');
+      if (nm === want || nm === lm[1] || nm === 'loom' + lm[1]) hit = machines[id];
+    }
+    if (!hit) return 'No loom ' + lm[1].toUpperCase() + '. Send status or help.';
+    var lines = [hit.name + ':'];
+    var bd = b.open.filter(function (s) { return s.machineId === hit.id && s.state === 'open'; });
+    lines.push(bd.length ? bd.map(function (s) { return 'Breakdown: ' + s.typeName + ' since ' + clockText(s.at) + (s.startedBy ? ', ' + s.startedBy + ' on it' : ', not started'); }).join('\n') : 'No open breakdown.');
+    lines.push(b.biram && b.biram[hit.id] ? 'Beam beran since ' + clockText(b.biram[hit.id].at) + '.' : 'No beam beran.');
+    if (hit.active === false) lines.push('Switched off in the app.');
+    return lines.join('\n');
+  }
+  return 'Send status, m5 or help.';
+}
+
+// ---- The master's WhatsApp page (P&L › Setup › WhatsApp) ----
+
+function waView(c, extra) {
+  var out = {
+    connected: !!(waToken() && c.phoneId),
+    hasToken: !!waToken(),
+    phoneId: c.phoneId || '',
+    wabaId: c.wabaId || '',
+    on: !!c.on,
+    approved: c.approved || {},
+    hook: c.hook,
+    verify: c.verify,
+    features: WA_FEATURES.map(function (f) { return { id: f.id, name: f.name, who: f.who, what: f.what, template: f.template, example: f.example, words: f.words }; }),
+    people: waPeople().map(function (p) { return { id: p.id, name: p.name, phone: p.phone, lang: p.lang, role: p.role, workerId: p.workerId || '', consent: p.consent || 'waiting', consentAt: p.consentAt || 0, lastIn: p.lastIn || 0 }; }),
+    log: waGet('wa:log', []),
+    today: waCountToday(),
+    cap: WA_CAP,
+    dailyLast: waGet('wa:dailyLast', null),
+    hookError: PropertiesService.getScriptProperties().getProperty('wa:hookError') || '',
+  };
+  for (var k in extra || {}) out[k] = extra[k];
+  return out;
+}
+
+function waStatus(req) {
+  checkMaster(req.token);
+  return waView(waCfg());
+}
+
+// Connect the number (Meta's phone number ID, WhatsApp account ID and access token), or turn
+// sending on or off. The token is never sent back to the app.
+function waSetup(req) {
+  checkMaster(req.token);
+  var c = waCfg();
+  if (req.phoneId !== undefined) {
+    var pid = String(req.phoneId || '').trim();
+    if (pid && !/^[0-9]{6,25}$/.test(pid)) throw new Error('bad-phone-id');
+    c.phoneId = pid;
+  }
+  if (req.wabaId !== undefined) {
+    var wid = String(req.wabaId || '').trim();
+    if (wid && !/^[0-9]{6,25}$/.test(wid)) throw new Error('bad-account-id');
+    c.wabaId = wid;
+  }
+  if (req.accessToken) {
+    var tok = String(req.accessToken).trim();
+    if (!/^[A-Za-z0-9_\-|.]{40,600}$/.test(tok)) throw new Error('bad-token');
+    PropertiesService.getScriptProperties().setProperty('wa:token', tok);
+  }
+  if (req.forget) PropertiesService.getScriptProperties().deleteProperty('wa:token');
+  if (req.on !== undefined) {
+    if (req.on && !(waToken() && c.phoneId)) throw new Error('wa-not-connected');
+    c.on = !!req.on;
+  }
+  waPut('wa:cfg', c);
+  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly)));
+  var check = '';
+  if (req.accessToken || req.phoneId) {
+    try {
+      var r = waCall('get', c.phoneId + '?fields=display_phone_number,verified_name,quality_rating');
+      check = r.code === 200 ? (r.json.verified_name || '') + ' ' + (r.json.display_phone_number || '') : 'Meta said: ' + String((r.json.error && r.json.error.message) || r.code).slice(0, 160);
+    } catch (e) {
+      check = String(e.message || e);
+    }
+  }
+  return waView(c, { check: check });
+}
+
+// The master ticks "I approve" on a feature (or takes it back).
+function waApprove(req) {
+  var email = checkMaster(req.token);
+  var f = waFeature(String(req.feature || ''));
+  if (!f) throw new Error('bad-feature');
+  var c = waCfg();
+  if (req.on) c.approved[f.id] = { at: Date.now(), by: email };
+  else delete c.approved[f.id];
+  waPut('wa:cfg', c);
+  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly)));
+  return waView(c);
+}
+
+// The people the number may write to. Their yes (Hi) and STOP are kept when the list changes.
+function waPeopleSave(req) {
+  checkMaster(req.token);
+  var old = {};
+  waPeople().forEach(function (p) { old[waPhone(p.phone)] = p; });
+  var list = (req.people || []).slice(0, WA_PEOPLE_MAX).map(function (x) {
+    var phone = waPhone(x.phone);
+    if (!phone) throw new Error('bad-phone');
+    if (!WA_ROLES[x.role]) throw new Error('bad-role');
+    var was = old[phone] || {};
+    return {
+      id: was.id || newId(),
+      name: cleanName(x.name || '').slice(0, 40) || phone,
+      phone: phone,
+      lang: WA_LANGS[x.lang] ? x.lang : 'hi',
+      role: x.role,
+      workerId: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.workerId || '')) ? String(x.workerId) : '',
+      consent: was.consent || 'waiting',
+      consentAt: was.consentAt || 0,
+      lastIn: was.lastIn || 0,
+    };
+  });
+  var seen = {};
+  list.forEach(function (p) {
+    if (seen[p.phone]) throw new Error('same-phone-twice');
+    seen[p.phone] = 1;
+  });
+  waPut('wa:people', list);
+  return waView(waCfg());
+}
+
+// Templates at Meta: their state (approved, pending, rejected), and sending ours for approval.
+function waTemplates(req) {
+  checkMaster(req.token);
+  var c = waCfg();
+  if (!c.wabaId) throw new Error('wa-no-account-id');
+  var made = [];
+  if (req.submit) {
+    WA_FEATURES.forEach(function (f) {
+      if (!f.template) return;
+      ['en', 'hi'].forEach(function (lang) {
+        var r = waCall('post', c.wabaId + '/message_templates', {
+          name: f.template, language: lang, category: 'UTILITY',
+          components: [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }],
+        });
+        made.push({ name: f.template, lang: lang, ok: r.code === 200, err: r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 160) });
+      });
+    });
+  }
+  var r = waCall('get', c.wabaId + '/message_templates?fields=name,status,language,category,rejected_reason&limit=100');
+  var list = (r.json.data || []).map(function (t) { return { name: t.name, lang: t.language, status: t.status, category: t.category, why: t.rejected_reason || '' }; });
+  return { templates: list, made: made, error: r.code === 200 ? '' : String((r.json.error && r.json.error.message) || r.code).slice(0, 160) };
+}
+
+// A test of one feature to the master's own WhatsApp (the person with role owner), before approving it.
+function waTest(req) {
+  checkMaster(req.token);
+  var f = waFeature(String(req.feature || ''));
+  if (!f) throw new Error('bad-feature');
+  var owner = waByRole(['owner'])[0];
+  if (!owner) throw new Error('wa-no-owner');
+  if (owner.consent !== 'yes') throw new Error('wa-owner-no-hi');
+  var r = waDeliver(owner, f.id, f.example, waOpen(owner) ? '[Test] ' + waFill(f.words[owner.lang] || f.words.en, f.example) : '', { test: true });
+  return { sent: r.sent, why: r.why || '', window: waOpen(owner) };
 }

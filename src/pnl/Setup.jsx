@@ -15,6 +15,7 @@ import { DriveSheet } from './Drive.jsx';
 import { RulesSheet } from './Rules.jsx';
 import { AlertSheet } from './Alert.jsx';
 import { BackupSheet } from './Backup.jsx';
+import { WhatsAppSheet } from './WhatsApp.jsx';
 import { useLogins } from '../app/OwnLogin.jsx';
 import { useGoogleStatus } from '../app/OneTap.jsx';
 import { SCRIPT_VERSION } from '../lib/files.js';
@@ -112,6 +113,7 @@ export function SetupView({ ctx }) {
       {sheet === 'rules' && <RulesSheet ctx={ctx} onClose={close} />}
       {sheet === 'alert' && <AlertSheet ctx={ctx} onClose={close} />}
       {sheet === 'backup' && <BackupSheet ctx={ctx} onClose={close} />}
+      {sheet === 'whatsapp' && <WhatsAppSheet ctx={ctx} onClose={close} />}
     </div>
   );
 }
@@ -579,6 +581,9 @@ function GoogleRows({ ctx, open, again }) {
       </button>
       <button class="linkrow" onClick={() => open('backup')}>
         💾 Weekly backup <span>a copy of everything in Google Drive ›</span>
+      </button>
+      <button class="linkrow" onClick={() => open('whatsapp')}>
+        💬 WhatsApp <span>the factory number, each feature off until you approve it ›</span>
       </button>
     </>
   );

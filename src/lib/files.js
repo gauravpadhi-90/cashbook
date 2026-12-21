@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 31;
+export const SCRIPT_VERSION = 32;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -77,6 +77,14 @@ export function sizeText(bytes) {
 export function fileErrorText(e) {
   const code = String((e && (e.code || e.message)) || '');
   if (code === 'no-drive') return 'Google Drive is not set up yet (P&L › Setup › Google Drive).';
+  if (code === 'wa-not-connected') return 'Connect the WhatsApp number first (step 1).';
+  if (code === 'wa-no-account-id') return 'Type the WhatsApp account ID in step 1 first.';
+  if (code === 'wa-no-owner') return 'Add yourself in step 2 with the role Owner first.';
+  if (code === 'wa-owner-no-hi') return 'Send "Hi" from your own WhatsApp to the factory number first, so it may write to you.';
+  if (code === 'bad-phone') return 'A mobile number is wrong: type 10 digits, or the number with its country code.';
+  if (code === 'same-phone-twice') return 'The same mobile number is in the list twice.';
+  if (code === 'bad-token') return 'That access token looks wrong. Copy it again from Meta.';
+  if (code === 'bad-phone-id' || code === 'bad-account-id') return 'The IDs from Meta are numbers only. Copy them again.';
   if (code === 'offline') return 'No internet. It will be tried again.';
   if (code === 'login-expired') return 'Sign in again, then try again.';
   if (code === 'not-allowed') return "This login isn't allowed to do that.";
@@ -138,6 +146,11 @@ function trialGoogle() {
     return {};
   }
 }
+// The trial copy has no Google script; its WhatsApp page shows the features by name only.
+const TRIAL_WA_FEATURES = [
+  { id: 'breakdown', name: 'Breakdown backup', who: 'Repair people, then supervisors', what: 'Trial copy: the real list comes from the Google script.', template: 'tashi_breakdown', example: [], words: { en: '' } },
+];
+
 export async function trialScript(body) {
   const files = trialFiles();
   const g = trialGoogle();
@@ -169,6 +182,26 @@ export async function trialScript(body) {
     g.rules = g.prev === 'none' ? '' : g.prev;
     delete g.prev;
     return keep({ back: true });
+  }
+  if (String(body.action).startsWith('wa')) {
+    if (body.action === 'waTemplates') return keep({ templates: [], made: [], error: '' });
+    if (body.action === 'waTest') throw codeError('wa-not-connected');
+    const wa = g.wa || (g.wa = { on: false, approved: {}, people: [], phoneId: '', wabaId: '', hasToken: false });
+    if (body.action === 'waSetup') {
+      if (body.phoneId !== undefined) wa.phoneId = body.phoneId;
+      if (body.wabaId !== undefined) wa.wabaId = body.wabaId;
+      if (body.accessToken) wa.hasToken = true;
+      if (body.on !== undefined) {
+        if (body.on && !(wa.hasToken && wa.phoneId)) throw codeError('wa-not-connected');
+        wa.on = !!body.on;
+      }
+    }
+    if (body.action === 'waApprove') {
+      if (body.on) wa.approved[body.feature] = { at: Date.now(), by: 'trial' };
+      else delete wa.approved[body.feature];
+    }
+    if (body.action === 'waPeopleSave') wa.people = (body.people || []).map((x, i) => ({ ...x, id: x.id || 'p' + i, consent: 'waiting' }));
+    return keep({ ...wa, connected: !!(wa.hasToken && wa.phoneId), hook: 'trial', verify: 'trial', features: TRIAL_WA_FEATURES, log: [], today: 0, cap: 200 });
   }
   if (body.action === 'alertStatus') return keep({ on: !!(g.alert && g.alert.on), hour: (g.alert && g.alert.hour) || 19, last: null });
   if (body.action === 'alertSetup') {

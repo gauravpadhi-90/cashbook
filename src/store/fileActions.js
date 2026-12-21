@@ -61,6 +61,11 @@ export function makeFileStore(backend) {
       return call(url, { action: 'rulesBack', token: await token() });
     },
     // The evening check (the master only): its settings, turning it on or off, and a check right now.
+    // WhatsApp (the master only; the script checks). The access token goes to the script once and
+    // stays there.
+    async wa(url, action, extra = {}) {
+      return call(url, { action, token: await token(), ...extra });
+    },
     async alertStatus(url) {
       return call(url, { action: 'alertStatus', token: await token() });
     },
