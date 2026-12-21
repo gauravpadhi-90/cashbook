@@ -2523,7 +2523,10 @@ function shiftCheck(req) {
   var n = 0;
   for (var k in req.items || {}) {
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(k) || ++n > 40) continue;
-    items[k] = req.items[k] === 'ok' ? 'ok' : 'problem';
+    // Version 34: Working or Not working, and Beam beran / Machine problem on a loom that has one
+    // open. 'ok' (older job cards) is Working.
+    var v = String(req.items[k]);
+    items[k] = v === 'ok' || v === 'running' ? 'running' : v === 'beran' || v === 'problem' ? v : 'stopped';
   }
   if (!n) throw new Error('no-looms');
   var date = istDate(0);

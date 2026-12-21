@@ -57,12 +57,27 @@ function MediaLinks({ url, of, item }) {
   );
 }
 
+// A loom's state at Shift end (version 34): Working, Not working, Beam beran, Machine problem.
+const LOOM_ST = { ok: '✅ OK', running: '✅ OK', stopped: '⛔ Not OK', beran: '🧵 Beam beran', problem: '🔧 Machine problem' };
+function loomText(looms, names) {
+  return Object.entries(looms || {}).map(([id, v]) => (names[id] || id) + ': ' + (LOOM_ST[v] || v).replace(/^\S+ /, '')).join(', ');
+}
+function loomStates(looms, names) {
+  const list = Object.entries(looms || {});
+  if (!list.length) return '—';
+  return list.map(([id, v]) => (
+    <span key={id} class={'lvl ' + (v === 'ok' || v === 'running' ? 'ok' : 'bad')} style="margin:1px 3px 1px 0;display:inline-block">{(names[id] || id) + ' ' + (LOOM_ST[v] || v).split(' ')[0]}</span>
+  ));
+}
+
 export function RepairsPage({ ctx }) {
   const { today } = ctx;
   const url = useDriveUrl();
   const bds = useCol('breakdowns');
   const faults = useCol('faults');
   const checks = useCol('shiftChecks');
+  const mcs = useCol('machines');
+  const names = Object.fromEntries(mcs.items.map((m) => [m.id, m.name || m.id]));
   const [tab, setTab] = useState('open');
   const [month, setMonth] = useState(monthKey(today || todayIST()));
   const [loom, setLoom] = useState('');
@@ -125,31 +140,40 @@ export function RepairsPage({ ctx }) {
   const todays = {};
   for (const c of checks.items.filter((x) => x.date === day)) {
     const k = c.workerId;
-    todays[k] = todays[k] || { worker: c.worker, problems: 0 };
+    todays[k] = todays[k] || { worker: c.worker, problems: 0, looms: {}, reported: 0 };
     todays[k][c.shift] = c.at;
-    todays[k].problems += Object.values(c.items || {}).filter((v) => v === 'problem').length;
+    if (c.shift === 'end') todays[k].looms = c.items || {};
+    todays[k].problems += Object.values(c.items || {}).filter((v) => v !== 'ok' && v !== 'running').length;
+  }
+  // What each worker reported during the day: breakdowns from his job card.
+  for (const b of bds.items.filter((x) => dayOf(x.at) === day && x.reporterId)) {
+    const k = b.reporterId;
+    todays[k] = todays[k] || { worker: b.reporter, problems: 0, looms: {}, reported: 0 };
+    todays[k].reported += 1;
   }
   const checkRows = Object.entries(todays).map(([id, r]) => ({ id, ...r }));
   const cCols = [
     { key: 'worker', label: 'Worker', sort: (r) => r.worker, cell: (r) => <b>{r.worker}</b> },
     { key: 'start', label: 'Shift start', sort: (r) => r.start || 0, cell: (r) => (r.start ? when(r.start) : <span class="lvl warn">Not done</span>) },
     { key: 'end', label: 'Shift end', sort: (r) => r.end || 0, cell: (r) => (r.end ? when(r.end) : <span class="lvl warn">Not done</span>) },
-    { key: 'problems', label: 'Looms with a problem', r: true, sort: (r) => r.problems, cell: (r) => (r.problems ? <span class="lvl bad">{r.problems}</span> : '0') },
+    { key: 'reported', label: 'Breakdowns reported', r: true, sort: (r) => r.reported, cell: (r) => r.reported || '0' },
+    { key: 'looms', label: 'Looms at Shift end', sort: (r) => r.problems, cell: (r) => loomStates(r.looms, names) },
+    { key: 'problems', label: 'Not OK', r: true, sort: (r) => r.problems, cell: (r) => (r.problems ? <span class="lvl bad">{r.problems}</span> : '0') },
   ];
   const fRows = faults.items.filter((f) => month === 'all' || monthKey(dayOf(f.at)) === month).sort((a, b) => b.at - a.at);
-  const title = tab === 'open' ? 'Repairs not done' : tab === 'all' ? 'Repairs · ' + (month === 'all' ? 'all time' : monthLabel(month)) : tab === 'faults' ? 'Saree faults' : 'Shift checks today';
+  const title = tab === 'open' ? 'Repairs not done' : tab === 'all' ? 'Repairs · ' + (month === 'all' ? 'all time' : monthLabel(month)) : tab === 'faults' ? 'Saree faults' : 'Shift report today';
   const sheetRows = (tab === 'faults' ? fRows : tab === 'checks' ? checkRows : tab === 'open' ? open : inMonth).map((r) => ({ ...r }));
   return (
     <>
       <PageBar
         onExcel={() =>
           excel(
-            [{ name: title.slice(0, 30), rows: [[title], [], tab === 'checks' ? ['Worker', 'Shift start', 'Shift end', 'Looms with a problem'] : tab === 'faults' ? ['Sent', 'Worker', 'Loom', 'Sent by', 'Note', 'Answer'] : ['Reported', 'Loom', 'Repair', 'Loom state', 'Reported by', 'Note', 'State', 'Repaired by', 'Took'], ...sheetRows.map((r) => (tab === 'checks' ? [r.worker, r.start ? when(r.start) : '', r.end ? when(r.end) : '', r.problems] : tab === 'faults' ? [when(r.at), r.worker, r.machineName || '', r.by, r.note || '', (FSTATE[r.state] || [])[1] || r.state] : [when(r.at), r.machineName, r.typeName, r.urgent ? 'Stopped' : 'Running', r.reporter, r.note || '', (STATE[r.state] || [])[1] || r.state, r.repairedBy || '', r.repairedAt ? hours(r.took) : '']))] }],
+            [{ name: title.slice(0, 30), rows: [[title], [], tab === 'checks' ? ['Worker', 'Shift start', 'Shift end', 'Breakdowns reported', 'Looms at Shift end', 'Not OK'] : tab === 'faults' ? ['Sent', 'Worker', 'Loom', 'Sent by', 'Note', 'Answer'] : ['Reported', 'Loom', 'Repair', 'Loom state', 'Reported by', 'Note', 'State', 'Repaired by', 'Took'], ...sheetRows.map((r) => (tab === 'checks' ? [r.worker, r.start ? when(r.start) : '', r.end ? when(r.end) : '', r.reported || 0, loomText(r.looms, names), r.problems] : tab === 'faults' ? [when(r.at), r.worker, r.machineName || '', r.by, r.note || '', (FSTATE[r.state] || [])[1] || r.state] : [when(r.at), r.machineName, r.typeName, r.urgent ? 'Stopped' : 'Running', r.reporter, r.note || '', (STATE[r.state] || [])[1] || r.state, r.repairedBy || '', r.repairedAt ? hours(r.took) : '']))] }],
             title,
           )
         }
       >
-        <Seg value={tab} options={[['open', 'Not done (' + open.length + ')'], ['all', 'All repairs'], ['faults', 'Saree faults'], ['checks', 'Shift checks today']]} onChange={setTab} />
+        <Seg value={tab} options={[['open', 'Not done (' + open.length + ')'], ['all', 'All repairs'], ['faults', 'Saree faults'], ['checks', 'Shift report today']]} onChange={setTab} />
         {(tab === 'all' || tab === 'faults') && <PeriodPick value={month} months={months} onChange={setMonth} allLabel="All time" />}
         {tab === 'all' && <Pick value={loom} options={looms} onChange={setLoom} label="Loom" />}
       </PageBar>
@@ -160,7 +184,7 @@ export function RepairsPage({ ctx }) {
           { label: 'Looms stopped now', value: stoppedNow, tone: stoppedNow ? 'bad' : 'good' },
           { label: 'Repairs in ' + (month === 'all' ? 'all time' : monthLabel(month)), value: inMonth.length },
           { label: 'Average time to repair', value: hours(avg) },
-          { label: 'Shift checks today', value: checkRows.filter((r) => r.start).length + ' start · ' + checkRows.filter((r) => r.end).length + ' end' },
+          { label: 'Shift report today', value: checkRows.filter((r) => r.start).length + ' start · ' + checkRows.filter((r) => r.end).length + ' end' },
         ]}
       />
       {tab === 'open' && <DataTable cols={bdCols} rows={open} initial={{ key: 'at', dir: 1 }} empty="Nothing is broken. Every repair is done." />}

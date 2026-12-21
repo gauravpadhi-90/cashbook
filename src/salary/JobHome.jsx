@@ -505,13 +505,17 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
 
 // ---- Shift check ----
 
-export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) {
+// Each loom: OK or Not OK (his words, Dec 21); Beam beran and Machine problem only on a loom that has one open.
+const SHIFT_ST = { running: ['ok', '✅', 'jcStWorking'], stopped: ['no', '⛔', 'jcStNotWorking'], beran: ['no', '🧵', 'beamFinished'], problem: ['no', '🔧', 'jcMachineProblem'] };
+
+export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, openBd = {}, biram = {} }) {
   // Only Shift end: it is also the next worker's shift start.
   const shift = 'end';
   const [marks, setMarks] = useState({});
   const [state, setState] = useState('');
   const all = looms.every((m) => marks[m.id]);
-  const problems = looms.filter((m) => marks[m.id] === 'problem');
+  // Not working with no breakdown open yet: he can report it now.
+  const problems = looms.filter((m) => marks[m.id] === 'stopped' && !openBd[m.id]);
   async function save() {
     setState('sending');
     try {
@@ -541,8 +545,11 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem }) 
           {looms.map((m) => (
             <div class="checkrow" key={m.id}>
               <b class="grow">{m.name}</b>
-              <button class={'ok' + (marks[m.id] === 'ok' ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: 'ok' })}>✅ {t('jcOk')}</button>
-              <button class={'no' + (marks[m.id] === 'problem' ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: 'problem' })}>⚠️ {t('jcProblem')}</button>
+              {['running', 'stopped'].concat(biram[m.id] ? ['beran'] : [], openBd[m.id] ? ['problem'] : []).map((k) => (
+                <button key={k} class={SHIFT_ST[k][0] + (marks[m.id] === k ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: k })}>
+                  {SHIFT_ST[k][1]} {t(SHIFT_ST[k][2])}
+                </button>
+              ))}
             </div>
           ))}
           {state && state !== 'sending' && <p class="small out">{state}</p>}
@@ -997,6 +1004,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           drive={drive}
           card={ids.cardId}
           looms={myLooms.length ? myLooms : machines}
+          openBd={Object.fromEntries(board.open.filter((b) => b.state === 'open').map((b) => [b.machineId, true]))}
+          biram={board.biram || {}}
           done={check}
           onClose={() => setSheet('')}
           onProblem={(id) => { setStartLoom(id); setSheet('problem'); }}

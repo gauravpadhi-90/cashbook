@@ -276,7 +276,9 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
               <div class="jcrow">
                 <span class="grow">🌙 {w('jcLastShiftEnd')}{h ? <span class="small muted"> · {h.worker} · {clock(h.at)}</span> : null}</span>
                 {h ? (
-                  <span class={'pill ' + (h.state === 'ok' ? 'good' : 'bad')}>{h.state === 'ok' ? '✅ ' + w('jcOk') : '⚠️ ' + w('jcProblem')}</span>
+                  <span class={'pill ' + (h.state === 'ok' || h.state === 'running' ? 'good' : 'bad')}>
+                    {h.state === 'ok' || h.state === 'running' ? '✅ ' + w('jcStWorking') : h.state === 'beran' ? '🧵 ' + w('beamFinished') : h.state === 'problem' ? '🔧 ' + w('jcMachineProblem') : h.state === 'stopped' ? '⛔ ' + w('jcStNotWorking') : '⚠️ ' + w('jcProblem')}
+                  </span>
                 ) : (
                   <span class="pill warn">{w('jcNoHandover')}</span>
                 )}

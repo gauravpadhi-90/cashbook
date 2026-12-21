@@ -974,13 +974,13 @@ test('supervisor reports: meters, looms and beams for the job card, no money, su
   assert.ok(!JSON.stringify(r).includes('5000'));
 });
 
-test('shift checks: each loom OK or problem, kept by day and worker', () => {
+test('shift checks: each loom Working or Not working (Beam beran, Machine problem), kept by day and worker', () => {
   const { w } = factory();
   assert.equal(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: {} }).error, 'no-looms');
-  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: { m3: 'ok', m4: 'bad', '../x': 'ok' } }).saved);
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'start', items: { m3: 'ok', m4: 'bad', m5: 'beran', m6: 'problem', '../x': 'ok' } }).saved);
   const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
   const rec = w.docs['salary/jacquard/shiftChecks/' + today + '_w1_start'];
-  assert.deepEqual(rec.items, { m3: 'ok', m4: 'problem' });
+  assert.deepEqual(rec.items, { m3: 'running', m4: 'stopped', m5: 'beran', m6: 'problem' });
   assert.equal(w.docs[BOARD].checks.w1.date, today);
   assert.ok(w.docs[BOARD].checks.w1.start > 0);
 });
@@ -1034,8 +1034,8 @@ test('a Shift end report is the next worker\'s shift start on that loom', () => 
   assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'ok', m4: 'bad' } }).saved);
   const h = w.docs[BOARD].handover;
   assert.equal(h.m3.worker, 'Ramesh');
-  assert.equal(h.m3.state, 'ok');
-  assert.equal(h.m4.state, 'problem');
+  assert.equal(h.m3.state, 'running');
+  assert.equal(h.m4.state, 'stopped');
 });
 
 test('designs: the office sends one to a loom, its workers copy it and send a photo when loaded', () => {
