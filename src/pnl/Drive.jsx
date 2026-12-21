@@ -69,8 +69,19 @@ export function DriveSheet({ ctx, onClose }) {
       const r = await files.update(saved);
       toast(r.same ? 'The script is already up to date.' : 'Script updated.');
       forgetGoogleStatus();
-      await new Promise((ok) => setTimeout(ok, 2000)); // Google takes a moment to switch versions
-      await test(saved);
+      // Google takes a while to switch to the new version: ask again for up to about 30 seconds,
+      // so the Update button doesn't show again for a script that is already updated.
+      for (let i = 0; i < 6; i++) {
+        await new Promise((ok) => setTimeout(ok, 5000));
+        await test(saved);
+        let v = 0;
+        try {
+          v = (await files.ping(saved)).version || 0;
+        } catch (e) {
+          v = 0;
+        }
+        if (v >= SCRIPT_VERSION) break;
+      }
     } catch (e) {
       setCheck({ ...check, updateError: fileErrorText(e) });
     }
