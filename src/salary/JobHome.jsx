@@ -732,6 +732,7 @@ function RepairJob({ t, b, me, myId, drive, card, busy, act, canPass, watching }
       </div>
       {b.ownerAt > 0 && !b.waitingAt && <div class="small"><span class="pill bad">📞 {t('jcOwnerTold')}</span></div>}
       <MediaBtns t={t} drive={drive} card={card} of="breakdown" item={b} />
+      {b.partPhoto && <MediaBtns t={t} drive={drive} card={card} of="breakdown" item={{ id: b.id, photo: true }} photoWhat="partPhoto" />}
       {b.waitingAt && !watching ? (
         <div class="two">
           <button class="btn" disabled={busy} onClick={() => act(b.id, { action: 'bdResume', id: b.id })}>🔩 {t('jcPartCame')}</button>
@@ -838,6 +839,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
     }
   }
   const toConfirm = board.open.filter((b) => b.state === 'repaired' && myId && b.reporterId === myId);
+  // A breakdown he reported that nobody marked repaired yet: he can say it works now, or that it still doesn't.
+  const myOpen = board.open.filter((b) => b.state === 'open' && myId && b.reporterId === myId);
+  const [told, setTold] = useState({});
   // Saree faults: his own record (older scripts kept them on the board).
   const own = useMyFaults(ids.cardId);
   const mineF = own.mine.concat(board.faults.filter((f) => f.workerId === myId && !own.mine.some((x) => x.id === f.id)));
@@ -851,12 +855,15 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   async function act(key, body) {
     setBusy((b) => ({ ...b, [key]: true }));
     setErr('');
+    let ok = true;
     try {
       await files.jobcard(drive, { card: ids.cardId, ...body });
     } catch (e) {
+      ok = false;
       setErr(errText(t, e));
     }
     setBusy((b) => ({ ...b, [key]: false }));
+    return ok;
   }
 
   // A repaired ticket approved (or sent back) from the machine board: its reporter or a supervisor.
@@ -882,6 +889,16 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           <div class="two">
             <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: true })}>👍 {t('jcYesWorking')}</button>
             <button class="btn bad" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: false })}>👎 {t('jcNotRepaired')}</button>
+          </div>
+        </section>
+      ))}
+      {myOpen.map((b) => (
+        <section class="alertbox" key={b.id}>
+          <h3>🔧 {t('jcMyOpenQ', { loom: b.machineName })}</h3>
+          <p class="small">{b.typeName}{told[b.id] ? ' · ' + t('jcToldAgain') : ''}</p>
+          <div class="two">
+            <button class="btn good" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdWorking', id: b.id })}>👍 {t('jcWorkingNow')}</button>
+            <button class="btn bad" disabled={busy[b.id] || told[b.id]} onClick={() => act(b.id, { action: 'bdNotWorking', id: b.id }).then((ok) => ok && setTold((x) => ({ ...x, [b.id]: true })))}>👎 {t('jcStillNot')}</button>
           </div>
         </section>
       ))}

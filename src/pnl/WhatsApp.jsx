@@ -6,7 +6,7 @@ import { useDriveUrl } from '../app/OneTap.jsx';
 import { sortByName } from '../lib/salary.js';
 
 // P&L › Setup › WhatsApp (the master only). The factory's own number on Meta's WhatsApp Cloud API,
-// run by the Google script (drive-script/Code.gs, version 32). Nothing is sent until: the number is
+// run by the Google script (drive-script/Code.gs, version 34). Nothing is sent until: the number is
 // connected, sending is turned on, and that one feature is ticked "I approve". Each person gets
 // messages only after they send "Hi" to the number; STOP takes them off. Meta's access token goes to
 // the script once and stays there: the app never gets it back.
@@ -283,10 +283,10 @@ function Register({ st, busy, ask, toast }) {
 
 function People({ st, busy, ask, workers }) {
   const [list, setList] = useState(() => (st.people || []).map((p) => ({ ...p })));
-  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '', inPerson: false });
+  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '', inPerson: false, noApp: false });
   const dirty = JSON.stringify(list.map(strip)) !== JSON.stringify((st.people || []).map(strip));
   function strip(p) {
-    return { name: p.name, phone: p.phone, role: p.role, lang: p.lang, workerId: p.workerId || '', inPerson: p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson };
+    return { name: p.name, phone: p.phone, role: p.role, lang: p.lang, workerId: p.workerId || '', inPerson: p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson, noApp: p.role === 'repair' && !!p.noApp };
   }
   async function save() {
     const r = await ask('waPeopleSave', { people: list.map(strip) }, 'people');
@@ -302,6 +302,11 @@ function People({ st, busy, ask, workers }) {
             <b>{p.name}</b> · {roleName(p.role)} · {langName(p.lang)}
             <br />
             <span class="muted">+{p.phone} · {p.consent ? consentWord(p) : 'new'}</span>
+            {p.role === 'repair' && (
+              <label class="small" style="display:block">
+                <input type="checkbox" checked={!!p.noApp} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, noApp: e.target.checked } : x)))} /> No Job card app: breakdowns reach him at once
+              </label>
+            )}
           </span>
           {p.consent !== 'yes' || p.consentHow === 'in person' || p.inPerson ? (
             <label class="small" style="white-space:nowrap">
@@ -335,12 +340,17 @@ function People({ st, busy, ask, workers }) {
       <label class="row small" style="gap:8px;margin:6px 0">
         <input type="checkbox" checked={add.inPerson} onChange={(e) => setAdd({ ...add, inPerson: e.target.checked })} /> They told me yes in person
       </label>
+      {add.role === 'repair' && (
+        <label class="row small" style="gap:8px;margin:6px 0">
+          <input type="checkbox" checked={add.noApp} onChange={(e) => setAdd({ ...add, noApp: e.target.checked })} /> No Job card app: breakdowns reach him on WhatsApp at once
+        </label>
+      )}
       <button
         class="btn alt"
         disabled={!add.name.trim() || add.phone.replace(/\D/g, '').length < 10 || (add.role === 'repair' && !add.workerId)}
         onClick={() => {
           setList(list.concat([{ ...add, name: add.name.trim() }]));
-          setAdd({ name: '', phone: '', role: add.role, lang: add.lang, workerId: '', inPerson: false });
+          setAdd({ name: '', phone: '', role: add.role, lang: add.lang, workerId: '', inPerson: false, noApp: false });
         }}
       >
         Add to the list

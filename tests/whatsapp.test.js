@@ -1,4 +1,4 @@
-// The WhatsApp part of the Google script (drive-script/Code.gs, version 32), run in Node with
+// The WhatsApp part of the Google script (drive-script/Code.gs, version 34), run in Node with
 // stand-ins for Google's services and Meta's WhatsApp Cloud API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -142,9 +142,9 @@ test('WhatsApp: Hi is their yes (with a thank-you), STOP takes them off, a messa
 test('WhatsApp: nothing is sent until sending is on AND that feature is approved', () => {
   const w = world();
   const r = connected(w);
-  w.hook(w.said('919876543210', 'Hi', 'b1'), r.hook);
-  w.hook(w.said('919123456789', 'haan', 'b2'), r.hook);
-  w.hook(w.said('919000000001', 'ok', 'b3'), r.hook);
+  w.hook(w.said('919876543210', 'Hi', 'bdaaaaaaaaaa1'), r.hook);
+  w.hook(w.said('919123456789', 'haan', 'bdaaaaaaaaaa2'), r.hook);
+  w.hook(w.said('919000000001', 'ok', 'bdaaaaaaaaaa3'), r.hook);
   const before = w.meta.length;
   const t0 = Date.now() - 12 * 60 * 1000;
   w.board.open = [{ id: 'bd1', machineId: 'm5', machineName: 'M5', type: 'jac', typeName: 'Jacquard', state: 'open', at: t0, reporter: 'Ramesh', reporterId: 'w-ramesh', urgent: true }];
@@ -235,9 +235,11 @@ test('WhatsApp: templates go to Meta for approval only when the master asks; the
   let t = w.post({ action: 'waTemplates', token: 'MASTER' });
   assert.equal(w.meta.length, n + 1, 'only a read');
   t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
-  assert.equal(t.made.length, 8, '4 templates × English and Hindi');
+  assert.equal(t.made.length, 12, '6 templates × English and Hindi');
   const sent = w.meta.filter((m) => m.method === 'post' && m.url.includes('message_templates'));
   assert.ok(sent.every((m) => m.body.category === 'UTILITY'));
+  const btn = sent.find((m) => m.body.name === 'tashi_breakdown_btn' && m.body.language === 'hi');
+  assert.deepEqual(btn.body.components[1].buttons.map((b) => b.text), ['ठीक हो गया', 'पार्ट चाहिए', 'मेरा नहीं']);
   assert.ok(sent.every((m) => !/\{\{\d\}\}$/.test(m.body.components[0].text.trim()) && !/^\{\{/.test(m.body.components[0].text)), 'no template starts or ends with a blank');
   assert.equal(w.triggers.length, 0);
   w.post({ action: 'waSetup', token: 'MASTER', on: true });
@@ -303,4 +305,96 @@ test('WhatsApp: register the number with a 6-digit PIN and link the account; a y
   // Untick it: back to waiting.
   const back = w.post({ action: 'waPeopleSave', token: 'MASTER', people: after.people.map((p) => ({ ...p, inPerson: false })) });
   assert.equal(back.people.find((p) => p.name === 'Saurab').consent, 'waiting');
+});
+
+// Breakdowns kept here for the masters' taps (version 34).
+function workshop(w) {
+  const docs = {};
+  const rings = [];
+  const files = [];
+  w.ctx.people = () => ({
+    byId: {
+      'w-saurab': { id: 'w-saurab', name: 'Saurab', types: ['jac'], backup: [], supervisor: false },
+      'w-anand': { id: 'w-anand', name: 'Anand', types: [], backup: [], supervisor: true },
+      'w-ramesh': { id: 'w-ramesh', name: 'Ramesh', types: [], backup: [], supervisor: false },
+    },
+    setup: { types: [{ id: 'jac', name: 'Jacquard', people: ['w-saurab'], backup: [] }], supervisors: ['w-anand'] },
+  });
+  w.ctx.ownRead = (path) => (docs[path] ? JSON.parse(JSON.stringify(docs[path])) : null);
+  w.ctx.ownWrite = (path, d) => (docs[path] = JSON.parse(JSON.stringify(d)));
+  w.ctx.writeBoard = (b) => {
+    w.board.open = b.open;
+  };
+  w.ctx.saveTicket = () => {};
+  w.ctx.ring = (ids, kind, id, title, body) => rings.push({ ids, kind, id, title, body });
+  w.ctx.folderFor = () => ({ createFile: (blob) => (files.push(blob), { getId: () => 'drive-' + files.length, setDescription: () => {} }) });
+  w.ctx.Utilities.newBlob = (bytes, mime, name) => ({ bytes, mime, name, getContentType: () => mime });
+  const add = (id, at) => {
+    const d = { machineId: 'm5', machineName: 'M5', type: 'jac', typeName: 'Jacquard', urgent: true, reporterId: 'w-ramesh', reporter: 'Ramesh', state: 'open', at, stage: 'first', history: [] };
+    docs['salary/jacquard/breakdowns/' + id] = d;
+    w.board.open.push({ id, ...d });
+  };
+  const fetch0 = w.ctx.UrlFetchApp.fetch;
+  w.ctx.UrlFetchApp = {
+    ...w.ctx.UrlFetchApp,
+    fetch: (url, opts = {}) => {
+      if (url === 'https://graph.facebook.com/v24.0/MEDIA9') return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ url: 'https://lookaside.fbsbx.com/x', mime_type: 'image/jpeg' }) };
+      if (url === 'https://lookaside.fbsbx.com/x') return { getResponseCode: () => 200, getContent: () => [1, 2, 3] };
+      if (url.endsWith('/media')) return (w.meta.push({ url, method: 'post', body: null }), { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'UP1' }) });
+      return fetch0(url, opts);
+    },
+  };
+  return { docs, rings, files, add };
+}
+
+test('WhatsApp: masters answer a breakdown with buttons; no app means at once; Need a part takes a photo', () => {
+  const w = world();
+  connected(w);
+  const ps = JSON.parse(w.props['wa:people']);
+  ps.forEach((p) => (p.consent = 'yes'));
+  ps[2].noApp = true;
+  w.props['wa:people'] = JSON.stringify(ps);
+  const k = workshop(w);
+  const now = Date.now();
+  k.add('bdaaaaaaaaaa1', now - 60000);
+  // Nothing goes until the feature is ticked.
+  assert.equal(w.ctx.waBreakdowns(now, w.board, w.ctx.people), 0);
+  w.post({ action: 'waSetup', token: 'MASTER', on: true });
+  w.post({ action: 'waApprove', token: 'MASTER', feature: 'repairs', on: true });
+  w.post({ action: 'waApprove', token: 'MASTER', feature: 'part', on: true });
+  const n0 = w.meta.length;
+  assert.equal(w.ctx.waBreakdowns(now, w.board, w.ctx.people), 1, 'no app: the master hears after 1 minute');
+  const out = w.meta.slice(n0).find((m) => m.url.includes('/messages'));
+  assert.equal(out.body.template.name, 'tashi_breakdown_btn');
+  assert.equal(out.body.template.language.code, 'hi', 'Odia gets the Hindi template');
+  assert.deepEqual(out.body.template.components.slice(1).map((c) => c.parameters[0].payload), ['bd:bdaaaaaaaaaa1:done', 'bd:bdaaaaaaaaaa1:part', 'bd:bdaaaaaaaaaa1:pass']);
+  assert.equal(w.ctx.waBreakdowns(now + 1000, w.board, w.ctx.people), 0, 'once only');
+  const tapOf = (payload, id) => ({ entry: [{ changes: [{ value: { messages: [{ id, from: '919000000001', type: 'button', button: { text: 'x', payload } }] } }] }] });
+  // Repaired: one tap.
+  w.hook(tapOf('bd:bdaaaaaaaaaa1:done', 't1'), JSON.parse(w.props['wa:cfg']).hook);
+  assert.equal(w.props['wa:hookError'] || '', '');
+  assert.equal(k.docs['salary/jacquard/breakdowns/bdaaaaaaaaaa1'].state, 'repaired');
+  assert.equal(k.docs['salary/jacquard/breakdowns/bdaaaaaaaaaa1'].repairedBy, 'Saurab');
+  const thanks = w.meta[w.meta.length - 1];
+  assert.equal(thanks.body.type, 'text');
+  assert.ok(thanks.body.text.body.includes('M5'));
+  // Need a part: waits for the photo; the photo makes it wait for the part and goes to the supervisor.
+  k.add('bdaaaaaaaaaa2', now);
+  w.hook(tapOf('bd:bdaaaaaaaaaa2:part', 't2'), JSON.parse(w.props['wa:cfg']).hook);
+  assert.equal(k.docs['salary/jacquard/breakdowns/bdaaaaaaaaaa2'].waitingAt || 0, 0, 'not waiting until the photo comes');
+  const img = { entry: [{ changes: [{ value: { messages: [{ id: 'p1', from: '919000000001', type: 'image', image: { id: 'MEDIA9' } }] } }] }] };
+  w.hook(img, JSON.parse(w.props['wa:cfg']).hook);
+  const d2 = k.docs['salary/jacquard/breakdowns/bdaaaaaaaaaa2'];
+  assert.ok(d2.waitingAt > 0);
+  assert.equal(d2.partPhoto.id, 'drive-1');
+  assert.ok(w.meta.some((m) => m.url.endsWith('/media')), 'the photo went to Meta once');
+  const toSup = w.meta.filter((m) => m.body && m.body.to === '919123456789').pop();
+  assert.equal(toSup.body.template.name, 'tashi_part', 'outside the day: the part message');
+  // Not mine, with no back-up master: the supervisor hears.
+  k.add('bdaaaaaaaaaa3', now);
+  w.hook(tapOf('bd:bdaaaaaaaaaa3:pass', 't3'), JSON.parse(w.props['wa:cfg']).hook);
+  assert.ok(k.docs['salary/jacquard/breakdowns/bdaaaaaaaaaa3'].history.some((h) => h.what.startsWith('not mine')));
+  // A closed one says so.
+  w.hook(tapOf('bd:bdaaaaaaaaaa1:done', 't4'), JSON.parse(w.props['wa:cfg']).hook);
+  assert.ok(w.meta[w.meta.length - 1].body.text.body.includes('M5'));
 });

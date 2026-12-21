@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 33;
+var VERSION = 34;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -78,6 +78,8 @@ var ACTIONS = {
   phoneOff: phoneOff,
   bdReport: bdReport,
   bdRepaired: bdRepaired,
+  bdWorking: bdWorking,
+  bdNotWorking: bdNotWorking,
   bdConfirm: bdConfirm,
   bdStart: bdStart,
   bdPass: bdPass,
@@ -1900,6 +1902,7 @@ function summary(d) {
     stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
     waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
+    partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0,
   };
 }
 
@@ -2046,8 +2049,13 @@ function saveBd(x, b, ps) {
 
 function bdRepaired(req) {
   var ps = people();
-  var w = whoIs(req.card, ps);
-  var x = loadBd(req.id);
+  return bdRepairedBy(whoIs(req.card, ps), req.id, req.note, ps);
+}
+
+// Repaired, by a job card or by a master's tap on WhatsApp (version 34).
+function bdRepairedBy(w, id, note, ps) {
+  var req = { note: note };
+  var x = loadBd(id);
   var d = x.d;
   if (!mayRepair(w, d.type)) throw new Error('not-allowed');
   if (d.state !== 'open') throw new Error('not-open');
@@ -2096,6 +2104,49 @@ function bdConfirm(req) {
   return { state: d.state };
 }
 
+// The worker who reported it (or a supervisor) says the loom works now, though nobody tapped
+// Repaired: the breakdown closes, the ringing stops and the supervisors hear of it (version 34).
+function bdWorking(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (d.state === 'repaired') return bdConfirm({ card: req.card, id: req.id, ok: true });
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  d.state = 'closed';
+  d.closedAt = now;
+  d.waitingAt = 0;
+  d.history = (d.history || []).concat([{ at: now, what: 'working: the worker says so, nobody tapped Repaired', by: w.name }]);
+  saveBd(x, readBoard(), ps);
+  ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
+  ring(supervisors(ps).filter(function (id) { return id !== w.id; }), 'note', d.id, '✅ ' + d.machineName + ' working', w.name + ' says it works now. Nobody tapped Repaired.', 'home');
+  return { state: d.state };
+}
+
+// Still not working: the repair people hear again now, at most once in 30 minutes (version 34).
+function bdNotWorking(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var x = loadBd(req.id);
+  var d = x.d;
+  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (d.state !== 'open') throw new Error('not-open');
+  var now = Date.now();
+  if (d.nudgedAt && now - d.nudgedAt < BD_NUDGE) return { state: d.state, nudgedAt: d.nudgedAt, same: true };
+  d.nudgedAt = now;
+  d.history = (d.history || []).concat([{ at: now, what: 'still not working', by: w.name }]);
+  saveBd(x, readBoard(), ps);
+  if (!d.waitingAt) {
+    var who = d.startedById ? [d.startedById] : repairers(ps, d.type, w.id, d.stage || 'first');
+    ring(who.filter(function (id) { return id !== w.id; }), 'ring', d.id, '⚠️ ' + bdTitle(d), w.name + ' says it is still not working.', 'repairs');
+  }
+  return { state: d.state, nudgedAt: now };
+}
+
+var BD_NUDGE = 30 * 60 * 1000;
+
 // I'm on it: the repair person has started. The ringing stops; he gets the reminders from now on.
 function bdStart(req) {
   var ps = people();
@@ -2125,8 +2176,12 @@ function bdStart(req) {
 // Need master: the first person can't fix it; the back-up's phone rings.
 function bdPass(req) {
   var ps = people();
-  var w = whoIs(req.card, ps);
-  var x = loadBd(req.id);
+  return bdPassBy(whoIs(req.card, ps), req.id, req.note, ps);
+}
+
+function bdPassBy(w, id, note, ps) {
+  var req = { note: note };
+  var x = loadBd(id);
   var d = x.d;
   if (!mayRepair(w, d.type)) throw new Error('not-allowed');
   if (d.state !== 'open') throw new Error('not-open');
@@ -2157,12 +2212,21 @@ function passBd(d, now, why, by, note) {
 // nobody's phone rings for it until Part came (or Repaired).
 function bdWait(req) {
   var ps = people();
-  var w = whoIs(req.card, ps);
-  var x = loadBd(req.id);
+  return bdWaitBy(whoIs(req.card, ps), req.id, req.note, ps, null);
+}
+
+// partPhoto: the photo of the part a master sent on WhatsApp (version 34).
+function bdWaitBy(w, id, note, ps, partPhoto) {
+  var req = { note: note };
+  var x = loadBd(id);
   var d = x.d;
   if (!mayRepair(w, d.type)) throw new Error('not-allowed');
   if (d.state !== 'open') throw new Error('not-open');
-  if (d.waitingAt) return { state: d.state, waitingAt: d.waitingAt };
+  if (partPhoto) d.partPhoto = partPhoto;
+  if (d.waitingAt) {
+    if (partPhoto) saveBd(x, readBoard(), ps);
+    return { state: d.state, waitingAt: d.waitingAt };
+  }
   var now = Date.now();
   d.waitingAt = now;
   d.waitingBy = w.name;
@@ -2500,7 +2564,7 @@ function media(req) {
   if (!d) throw new Error('not-found');
   var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
-  var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : d.photo) || {};
+  var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : req.what === 'partPhoto' && req.of !== 'fault' ? d.partPhoto : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
   var blob = ourFile(ref.id, path).getBlob();
   return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
@@ -3479,6 +3543,26 @@ var WA_FEATURES = [
     },
   },
   {
+    id: 'repairs', name: 'Masters answer on WhatsApp', who: 'Repair masters',
+    what: 'The breakdown message to the masters comes with three buttons. Repaired: one tap, no photo; the worker checks it as today. Need a part: the master must send a photo of the part, which goes to the supervisors, and the breakdown waits for the part. Not mine: it goes to the back-up master and the supervisors. Masters ticked "No Job card app" get it at once, the others after 10 minutes.',
+    template: 'tashi_breakdown_btn', buttons: true, example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    words: {
+      en: 'Loom {{1}}: {{2}} breakdown reported by {{3}} at {{4}}. Tap Repaired when it runs, Need a part if you need one, or Not mine.',
+      hi: 'लूम {{1}}: {{2}} ब्रेकडाउन, {{3}} ने {{4}} बजे बताया। चलने पर "ठीक हो गया" दबाएँ, पार्ट चाहिए तो "पार्ट चाहिए", या "मेरा नहीं"।',
+      or: 'ଲୁମ୍ {{1}}: {{2}} ବ୍ରେକଡାଉନ୍, {{3}} {{4}}ରେ ଜଣାଇଲେ। ଚାଲିଲେ "ଠିକ୍ ହେଲା" ଦବାନ୍ତୁ, ପାର୍ଟ ଦରକାର ହେଲେ "ପାର୍ଟ ଦରକାର", ନହେଲେ "ମୋର ନୁହେଁ"।',
+    },
+  },
+  {
+    id: 'part', name: 'Part photo to supervisors', who: 'Supervisors',
+    what: 'When a master taps Need a part and sends the photo, the supervisors get it on WhatsApp (the photo itself if they wrote to the number in the last day, else this message), and the photo is in the Job card app.',
+    template: 'tashi_part', example: ['M5', 'Jacquard', 'Ramesh'],
+    words: {
+      en: 'Loom {{1}}: {{2}} is waiting for a part, from {{3}}. The photo of the part is in the Job card app.',
+      hi: 'लूम {{1}}: {{2}} पार्ट के इंतज़ार में है, {{3}} ने बताया। पार्ट की फोटो Job card ऐप में है।',
+      or: 'ଲୁମ୍ {{1}}: {{2}} ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, {{3}} ଜଣାଇଲେ। ପାର୍ଟର ଫଟୋ Job card ଆପରେ ଅଛି।',
+    },
+  },
+  {
     id: 'beran', name: 'Beam beran alert', who: 'Office and supervisors',
     what: 'When a worker sends Beam beran, the office and the supervisors get a WhatsApp too, as well as the phone notification.',
     template: 'tashi_beam_beran', example: ['M5', 'Gada beam', 'Ramesh'],
@@ -3526,6 +3610,20 @@ var WA_BYE = {
   hi: 'बंद कर दिया। ताशी क्रिएशन अब यहाँ संदेश नहीं भेजेगा। फिर से शुरू करने के लिए Hi भेजें।',
   or: 'ବନ୍ଦ ହେଲା। ତାଶୀ କ୍ରିଏସନ୍ ଆଉ ଏଠାରେ ମେସେଜ ପଠାଇବ ନାହିଁ। ପୁଣି ଆରମ୍ଭ କରିବାକୁ Hi ପଠାନ୍ତୁ।',
 };
+// The masters' three buttons (version 34): what each says, by language; the tap comes back as bd:<id>:<act>.
+var WA_BD_ACTS = ['done', 'part', 'pass'];
+var WA_BD_BUTTONS = {
+  en: ['Repaired', 'Need a part', 'Not mine'],
+  hi: ['ठीक हो गया', 'पार्ट चाहिए', 'मेरा नहीं'],
+  or: ['ଠିକ୍ ହେଲା', 'ପାର୍ଟ ଦରକାର', 'ମୋର ନୁହେଁ'],
+};
+var WA_BD_SAY = {
+  en: { done: '✅ {{1}} is marked repaired. The worker will check it.', part: 'Send a photo of the part needed for {{1}}.', partOk: 'Thank you. {{1}} now waits for the part, and the supervisor has the photo.', pass: 'Sent to the master and the supervisor.', passSup: 'Sent to the supervisor.', closed: '{{1}} is no longer open.', notYours: 'You can\'t act on this breakdown.', noWorker: 'This number is not linked to a worker in the app.', photoFirst: 'Tap Need a part on the breakdown message first.' },
+  hi: { done: '✅ {{1}} ठीक हुआ मान लिया गया। वर्कर इसे जाँचेगा।', part: '{{1}} के लिए जो पार्ट चाहिए, उसकी फोटो भेजें।', partOk: 'धन्यवाद। {{1}} अब पार्ट के इंतज़ार में है, सुपरवाइज़र को फोटो मिल गई।', pass: 'मास्टर और सुपरवाइज़र को भेज दिया।', passSup: 'सुपरवाइज़र को भेज दिया।', closed: '{{1}} अब खुला नहीं है।', notYours: 'आप इस ब्रेकडाउन पर काम नहीं कर सकते।', noWorker: 'यह नंबर ऐप में किसी वर्कर से जुड़ा नहीं है।', photoFirst: 'पहले ब्रेकडाउन मैसेज पर "पार्ट चाहिए" दबाएँ।' },
+  or: { done: '✅ {{1}} ଠିକ୍ ହେଲା ବୋଲି ଲେଖାଗଲା। କର୍ମଚାରୀ ଏହାକୁ ଯାଞ୍ଚ କରିବେ।', part: '{{1}} ପାଇଁ ଦରକାରୀ ପାର୍ଟର ଫଟୋ ପଠାନ୍ତୁ।', partOk: 'ଧନ୍ୟବାଦ। {{1}} ଏବେ ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, ସୁପରଭାଇଜରଙ୍କୁ ଫଟୋ ମିଳିଗଲା।', pass: 'ମାଷ୍ଟର ଓ ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', passSup: 'ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', closed: '{{1}} ଆଉ ଖୋଲା ନାହିଁ।', notYours: 'ଆପଣ ଏହି ବ୍ରେକଡାଉନରେ କାମ କରିପାରିବେ ନାହିଁ।', noWorker: 'ଏହି ନମ୍ବର ଆପରେ କୌଣସି କର୍ମଚାରୀ ସହ ଯୋଡ଼ା ନାହିଁ।', photoFirst: 'ପ୍ରଥମେ ବ୍ରେକଡାଉନ ମେସେଜରେ "ପାର୍ଟ ଦରକାର" ଦବାନ୍ତୁ।' },
+};
+var WA_PART_WAIT = 2 * 3600 * 1000; // a part photo counts for 2 hours after the tap
+
 var WA_YES = /^(hi|hii|hello|hey|start|yes|ok|okay|haan|ha|han|हाँ|हां|हा|नमस्ते|ହଁ|ନମସ୍କାର)[\s.!]*$/i;
 var WA_STOP = /^(stop|बंद|ବନ୍ଦ|unsubscribe)[\s.!]*$/i;
 
@@ -3659,13 +3757,23 @@ function waDeliver(p, featureId, params, fullText, opts) {
   var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
   var to = waPhone(p.phone);
   var body;
+  var payloads = f.buttons && opts.payloads ? opts.payloads : null;
   if (opts.reply || waOpen(p, now)) {
-    var text = fullText || waFill(f.words[lang] || f.words.en, params);
-    body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: String(text).slice(0, 4000) } };
+    var text = String(fullText || waFill(f.words[lang] || f.words.en, params)).slice(0, 4000);
+    if (payloads) {
+      body = {
+        messaging_product: 'whatsapp', to: to, type: 'interactive',
+        interactive: { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons: payloads.map(function (id, i) { return { type: 'reply', reply: { id: id, title: (WA_BD_BUTTONS[lang] || WA_BD_BUTTONS.en)[i].slice(0, 20) } }; }) } },
+      };
+    } else if (opts.imageId) {
+      body = { messaging_product: 'whatsapp', to: to, type: 'image', image: { id: opts.imageId, caption: text.slice(0, 1024) } };
+    } else body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: text } };
   } else if (f.template) {
+    var comps = [{ type: 'body', parameters: params.map(function (v) { return { type: 'text', text: waClean(v) }; }) }];
+    if (payloads) payloads.forEach(function (id, i) { comps.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: id }] }); });
     body = {
       messaging_product: 'whatsapp', to: to, type: 'template',
-      template: { name: f.template, language: { code: lang === 'en' ? 'en' : 'hi' }, components: [{ type: 'body', parameters: params.map(function (v) { return { type: 'text', text: waClean(v) }; }) }] },
+      template: { name: f.template, language: { code: lang === 'en' ? 'en' : 'hi' }, components: comps },
     };
   } else return { sent: false, why: 'needs-their-message-first' };
   var r = waCall('post', c.phoneId + '/messages', body);
@@ -3676,11 +3784,11 @@ function waDeliver(p, featureId, params, fullText, opts) {
   return { sent: r.code === 200, why: err };
 }
 
-function waSendTo(list, featureId, params, fullText) {
+function waSendTo(list, featureId, params, fullText, opts) {
   var n = 0;
   list.forEach(function (p) {
     try {
-      if (waDeliver(p, featureId, params, typeof fullText === 'function' ? fullText(p) : fullText).sent) n++;
+      if (waDeliver(p, featureId, params, typeof fullText === 'function' ? fullText(p) : fullText, opts).sent) n++;
     } catch (e) {
       // one failed person doesn't stop the rest
     }
@@ -3705,7 +3813,9 @@ function waReady(featureId) {
 
 // Called by the 15-minute timer with the board: breakdowns nobody started.
 function waBreakdowns(now, b, getPeople) {
-  if (!waReady('breakdown')) return 0;
+  var plain = waReady('breakdown');
+  var btns = waReady('repairs');
+  if (!plain && !btns) return 0;
   var ps = null;
   var done = waGet('wa:bd', {});
   var openIds = {};
@@ -3717,13 +3827,26 @@ function waBreakdowns(now, b, getPeople) {
     var mark = done[s.id] || {};
     var when = clockText(s.at);
     var params = [s.machineName || 'Loom', s.typeName || '', s.reporter || '', when];
-    if (age >= WA_BD_FIRST && !mark.first) {
+    if (btns) {
+      // Masters answer with buttons (version 34): those with no Job card app hear at once.
+      mark.to = mark.to || {};
+      var masters = waPeople().filter(function (p) { return p.role === 'repair' && p.workerId && !mark.to[p.id] && (p.noApp || age >= WA_BD_FIRST); });
+      if (masters.length) {
+        ps = ps || getPeople();
+        var mine = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
+        masters.filter(function (p) { return mine.indexOf(p.workerId) >= 0; }).forEach(function (p) {
+          mark.to[p.id] = now;
+          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id) }).sent) n++;
+        });
+      }
+      mark.first = mark.first || (age >= WA_BD_FIRST ? now : 0);
+    } else if (age >= WA_BD_FIRST && !mark.first) {
       ps = ps || getPeople();
       var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
       n += waSendTo(waByWorker(ids).filter(function (p) { return p.role === 'repair'; }), 'breakdown', params);
       mark.first = now;
     }
-    if (age >= WA_BD_SUP && !mark.sup) {
+    if (plain && age >= WA_BD_SUP && !mark.sup) {
       n += waSendTo(waByRole(['supervisor']), 'breakdown', params);
       mark.sup = now;
     }
@@ -3732,6 +3855,111 @@ function waBreakdowns(now, b, getPeople) {
   for (var id in done) if (!openIds[id]) delete done[id];
   waPut('wa:bd', done);
   return n;
+}
+
+function waBdPayloads(id) {
+  return WA_BD_ACTS.map(function (a) { return 'bd:' + id + ':' + a; });
+}
+
+function waBdSay(p, key, loom) {
+  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  return waFill((WA_BD_SAY[lang] || WA_BD_SAY.en)[key], [loom || '']);
+}
+
+// A master tapped a button on a breakdown message: act as his job card would (version 34).
+function waBdTap(p, id, act) {
+  if (!waReady('repairs') || !RID.test(id) || WA_BD_ACTS.indexOf(act) < 0) return '';
+  var ps = people();
+  var w = p.workerId ? ps.byId[p.workerId] : null;
+  if (!w) return waBdSay(p, 'noWorker');
+  var d;
+  try {
+    d = loadBd(id).d;
+  } catch (e) {
+    return waBdSay(p, 'closed', 'This breakdown');
+  }
+  var loom = (d.machineName || 'Loom') + ' ' + (d.typeName || '');
+  if (!mayRepair(w, d.type)) return waBdSay(p, 'notYours');
+  if (d.state !== 'open') return waBdSay(p, 'closed', loom);
+  try {
+    if (act === 'done') {
+      bdRepairedBy(w, id, 'on WhatsApp', ps);
+      return waBdSay(p, 'done', loom);
+    }
+    if (act === 'part') {
+      var pend = waGet('wa:pend', {});
+      pend[p.id] = { bd: id, at: Date.now() };
+      waPut('wa:pend', pend);
+      return waBdSay(p, 'part', loom);
+    }
+    var params = [d.machineName || 'Loom', d.typeName || '', w.name, clockText(d.at)];
+    var sups = waByRole(['supervisor']);
+    if (hasBackup(ps, d.type)) {
+      bdPassBy(w, id, 'Not mine (WhatsApp)', ps);
+      var backs = waByWorker(backupPeople(ps, d.type, w.id)).filter(function (x) { return x.role === 'repair'; });
+      backs.forEach(function (x) { waDeliver(x, 'repairs', params, null, { payloads: waBdPayloads(id) }); });
+      waSendTo(sups, 'breakdown', params, function (x) { return waFill('{{1}} says loom {{2}} ({{3}}) is not his. It went to the back-up master.', [w.name, d.machineName || 'Loom', d.typeName || '']); });
+      return waBdSay(p, 'pass', loom);
+    }
+    var hist = loadBd(id);
+    hist.d.history = (hist.d.history || []).concat([{ at: Date.now(), what: 'not mine (WhatsApp)', by: w.name }]);
+    saveBd(hist, readBoard(), ps);
+    waSendTo(sups, 'breakdown', params, function (x) { return waFill('{{1}} says loom {{2}} ({{3}}) is not his. Please send someone.', [w.name, d.machineName || 'Loom', d.typeName || '']); });
+    return waBdSay(p, 'passSup', loom);
+  } catch (e) {
+    var code = String((e && e.message) || e);
+    return code === 'not-allowed' ? waBdSay(p, 'notYours') : code === 'not-open' ? waBdSay(p, 'closed', loom) : '';
+  }
+}
+
+// The photo of the part after Need a part: kept with the breakdown, the breakdown waits for the
+// part, and the supervisors get the photo (version 34).
+function waPartPhoto(p, mediaId) {
+  if (!waReady('repairs')) return '';
+  var pend = waGet('wa:pend', {});
+  var x = pend[p.id];
+  if (!x || Date.now() - x.at > WA_PART_WAIT) return waBdSay(p, 'photoFirst');
+  var ps = people();
+  var w = p.workerId ? ps.byId[p.workerId] : null;
+  if (!w) return waBdSay(p, 'noWorker');
+  var meta = waCall('get', encodeURIComponent(String(mediaId)));
+  if (meta.code !== 200 || !meta.json.url) return '';
+  var got = UrlFetchApp.fetch(meta.json.url, { headers: { Authorization: 'Bearer ' + waToken() }, muteHttpExceptions: true });
+  if (got.getResponseCode() !== 200) return '';
+  var bytes = got.getContent();
+  if (!bytes.length || bytes.length > MEDIA_BYTES) return '';
+  var mime = cleanMime(meta.json.mime_type || 'image/jpeg');
+  var bd = loadBd(x.bd).d;
+  var path = 'salary/jacquard/breakdowns/' + x.bd;
+  var file = folderFor(['Breakdowns', bd.machineName || 'Loom']).createFile(Utilities.newBlob(bytes, mime, cleanName(istDate(0) + ' ' + (bd.machineName || 'Loom') + ' part.jpg')));
+  file.setDescription('tashi:' + path);
+  var loom = (bd.machineName || 'Loom') + ' ' + (bd.typeName || '');
+  try {
+    bdWaitBy(w, x.bd, 'Part photo on WhatsApp', ps, { id: file.getId(), size: bytes.length, mime: mime });
+  } catch (e) {
+    return String((e && e.message) || e) === 'not-open' ? waBdSay(p, 'closed', loom) : '';
+  }
+  delete pend[p.id];
+  waPut('wa:pend', pend);
+  if (waReady('part')) {
+    var up = waUpload(Utilities.newBlob(bytes, mime, 'part.jpg'));
+    waSendTo(waByRole(['supervisor']), 'part', [bd.machineName || 'Loom', bd.typeName || '', w.name], null, { imageId: up });
+  }
+  return waBdSay(p, 'partOk', loom);
+}
+
+// A file sent to Meta once, so the same photo can go to several people.
+function waUpload(blob) {
+  var c = waCfg();
+  var r = UrlFetchApp.fetch(WA_API + c.phoneId + '/media', {
+    method: 'post', headers: { Authorization: 'Bearer ' + waToken() }, muteHttpExceptions: true,
+    payload: { messaging_product: 'whatsapp', type: blob.getContentType(), file: blob },
+  });
+  try {
+    return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).id || '' : '';
+  } catch (e) {
+    return '';
+  }
 }
 
 function waBeran(rep, id) {
@@ -3884,6 +4112,8 @@ function waIncoming(m) {
   for (var i = 0; i < people.length; i++) if (waPhone(people[i].phone) === from) p = people[i];
   var text = m.type === 'text' && m.text ? String(m.text.body || '') : m.type === 'button' && m.button ? String(m.button.text || '') : m.type === 'interactive' && m.interactive && m.interactive.button_reply ? String(m.interactive.button_reply.title || '') : '';
   text = text.trim();
+  var tap = m.type === 'button' && m.button ? String(m.button.payload || '') : m.type === 'interactive' && m.interactive && m.interactive.button_reply ? String(m.interactive.button_reply.id || '') : '';
+  var bdTap = tap.match(/^bd:([A-Za-z0-9_-]{1,40}):([a-z]+)$/);
   var now = Date.now();
   if (!p) {
     // Unknown numbers get one line a day at most, and nothing about the factory.
@@ -3915,12 +4145,22 @@ function waIncoming(m) {
     p.consentHow = 'said Hi';
     p.consentAt = now;
     reply = WA_WELCOME[lang];
+  } else if (p.consent === 'yes' && bdTap) {
+    waPut('wa:people', people);
+    reply = waBdTap(p, bdTap[1], bdTap[2]);
+    people = waPeople();
+    for (var j = 0; j < people.length; j++) if (people[j].id === p.id) people[j].lastIn = now;
+  } else if (p.consent === 'yes' && m.type === 'image' && m.image && m.image.id) {
+    waPut('wa:people', people);
+    reply = waPartPhoto(p, m.image.id);
+    people = waPeople();
+    for (var k = 0; k < people.length; k++) if (people[k].id === p.id) people[k].lastIn = now;
   } else if (p.consent === 'yes' && text) {
     reply = waAnswer(p, text);
   }
   waPut('wa:people', people);
   waLogAdd({ at: now, feature: 'in', to: p.name || '', kind: m.type, status: 'received' });
-  if (reply) waDeliver(p, 'ask', [], reply, { reply: true, consent: consent });
+  if (reply) waDeliver(p, bdTap || m.type === 'image' ? 'repairs' : 'ask', [], reply, { reply: true, consent: consent });
 }
 
 // A plain message to a number, inside the 24 hours (only used for the one line to unknown numbers).
@@ -3976,7 +4216,7 @@ function waView(c, extra) {
     hook: c.hook,
     verify: c.verify,
     features: WA_FEATURES.map(function (f) { return { id: f.id, name: f.name, who: f.who, what: f.what, template: f.template, example: f.example, words: f.words }; }),
-    people: waPeople().map(function (p) { return { id: p.id, name: p.name, phone: p.phone, lang: p.lang, role: p.role, workerId: p.workerId || '', consent: p.consent || 'waiting', consentHow: p.consentHow || '', consentAt: p.consentAt || 0, lastIn: p.lastIn || 0 }; }),
+    people: waPeople().map(function (p) { return { id: p.id, name: p.name, phone: p.phone, lang: p.lang, role: p.role, workerId: p.workerId || '', consent: p.consent || 'waiting', consentHow: p.consentHow || '', consentAt: p.consentAt || 0, lastIn: p.lastIn || 0, noApp: !!p.noApp }; }),
     registered: c.registered || 0,
     log: waGet('wa:log', []),
     today: waCountToday(),
@@ -4062,6 +4302,7 @@ function waPeopleSave(req) {
       lang: WA_LANGS[x.lang] ? x.lang : 'hi',
       role: x.role,
       workerId: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.workerId || '')) ? String(x.workerId) : '',
+      noApp: x.role === 'repair' && !!x.noApp,
       // A yes given in person (Meta allows it) counts too; a STOP is only undone by their own Hi.
       consent: was.consent === 'stop' ? 'stop' : x.inPerson ? 'yes' : was.consentHow === 'in person' ? 'waiting' : was.consent || 'waiting',
       consentHow: was.consent === 'stop' ? was.consentHow || '' : x.inPerson ? 'in person' : was.consentHow === 'in person' ? '' : was.consentHow || '',
@@ -4090,7 +4331,8 @@ function waTemplates(req) {
       ['en', 'hi'].forEach(function (lang) {
         var r = waCall('post', c.wabaId + '/message_templates', {
           name: f.template, language: lang, category: 'UTILITY',
-          components: [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }],
+          components: [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }].concat(
+            f.buttons ? [{ type: 'BUTTONS', buttons: WA_BD_BUTTONS[lang].map(function (t) { return { type: 'QUICK_REPLY', text: t }; }) }] : []),
         });
         made.push({ name: f.template, lang: lang, ok: r.code === 200, err: r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 160) });
       });
