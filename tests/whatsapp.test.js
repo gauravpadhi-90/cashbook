@@ -279,3 +279,28 @@ test('WhatsApp: the 8 PM summary to the owner (full list inside the 24 hours), m
   const toSup = w.meta.filter((m) => m.body && m.body.to === '919123456789').at(-1);
   assert.doesNotMatch(toSup.body.text.body, /₹|Loss|Profit/, 'no money to the supervisor');
 });
+
+test('WhatsApp: register the number with a 6-digit PIN and link the account; a yes in person counts, a STOP stays', () => {
+  const w = world();
+  const r = connected(w);
+  assert.equal(w.post({ action: 'waRegister', token: 'MASTER', pin: '12345' }).error, 'wa-bad-pin');
+  const g = w.post({ action: 'waRegister', token: 'MASTER', pin: '123456' });
+  assert.equal(g.regError, '');
+  assert.ok(g.registered > 0);
+  const calls = w.meta.slice(-2);
+  assert.match(calls[0].url, /1234567\/register$/);
+  assert.deepEqual(calls[0].body, { messaging_product: 'whatsapp', pin: '123456' });
+  assert.match(calls[1].url, /7654321\/subscribed_apps$/);
+  // Anand sends STOP; a tick "yes in person" doesn't undo it. Saurab's yes in person counts.
+  w.hook(w.said('919123456789', 'STOP', 'g1'), r.hook);
+  const list = g.people.map((p) => ({ ...p, inPerson: p.role !== 'owner' }));
+  const after = w.post({ action: 'waPeopleSave', token: 'MASTER', people: list });
+  const by = Object.fromEntries(after.people.map((p) => [p.name, p]));
+  assert.equal(by.Anand.consent, 'stop');
+  assert.equal(by.Saurab.consent, 'yes');
+  assert.equal(by.Saurab.consentHow, 'in person');
+  assert.equal(by.Gaurav.consent, 'waiting');
+  // Untick it: back to waiting.
+  const back = w.post({ action: 'waPeopleSave', token: 'MASTER', people: after.people.map((p) => ({ ...p, inPerson: false })) });
+  assert.equal(back.people.find((p) => p.name === 'Saurab').consent, 'waiting');
+});

@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 32;
+var VERSION = 33;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -112,6 +112,7 @@ var ACTIONS = {
   waPeopleSave: waPeopleSave,
   waTemplates: waTemplates,
   waTest: waTest,
+  waRegister: waRegister,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
@@ -3905,11 +3906,13 @@ function waIncoming(m) {
   if (WA_STOP.test(text)) {
     consent = true;
     p.consent = 'stop';
+    p.consentHow = 'sent STOP';
     p.consentAt = now;
     reply = WA_BYE[lang];
   } else if (p.consent !== 'yes' && WA_YES.test(text)) {
     consent = true;
     p.consent = 'yes';
+    p.consentHow = 'said Hi';
     p.consentAt = now;
     reply = WA_WELCOME[lang];
   } else if (p.consent === 'yes' && text) {
@@ -3973,7 +3976,8 @@ function waView(c, extra) {
     hook: c.hook,
     verify: c.verify,
     features: WA_FEATURES.map(function (f) { return { id: f.id, name: f.name, who: f.who, what: f.what, template: f.template, example: f.example, words: f.words }; }),
-    people: waPeople().map(function (p) { return { id: p.id, name: p.name, phone: p.phone, lang: p.lang, role: p.role, workerId: p.workerId || '', consent: p.consent || 'waiting', consentAt: p.consentAt || 0, lastIn: p.lastIn || 0 }; }),
+    people: waPeople().map(function (p) { return { id: p.id, name: p.name, phone: p.phone, lang: p.lang, role: p.role, workerId: p.workerId || '', consent: p.consent || 'waiting', consentHow: p.consentHow || '', consentAt: p.consentAt || 0, lastIn: p.lastIn || 0 }; }),
+    registered: c.registered || 0,
     log: waGet('wa:log', []),
     today: waCountToday(),
     cap: WA_CAP,
@@ -4058,8 +4062,10 @@ function waPeopleSave(req) {
       lang: WA_LANGS[x.lang] ? x.lang : 'hi',
       role: x.role,
       workerId: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.workerId || '')) ? String(x.workerId) : '',
-      consent: was.consent || 'waiting',
-      consentAt: was.consentAt || 0,
+      // A yes given in person (Meta allows it) counts too; a STOP is only undone by their own Hi.
+      consent: was.consent === 'stop' ? 'stop' : x.inPerson ? 'yes' : was.consentHow === 'in person' ? 'waiting' : was.consent || 'waiting',
+      consentHow: was.consent === 'stop' ? was.consentHow || '' : x.inPerson ? 'in person' : was.consentHow === 'in person' ? '' : was.consentHow || '',
+      consentAt: x.inPerson && was.consentHow !== 'in person' && was.consent !== 'stop' ? Date.now() : was.consentAt || 0,
       lastIn: was.lastIn || 0,
     };
   });
@@ -4105,4 +4111,24 @@ function waTest(req) {
   if (owner.consent !== 'yes') throw new Error('wa-owner-no-hi');
   var r = waDeliver(owner, f.id, f.example, waOpen(owner) ? '[Test] ' + waFill(f.words[owner.lang] || f.words.en, f.example) : '', { test: true });
   return { sent: r.sent, why: r.why || '', window: waOpen(owner) };
+}
+
+// Once the number is added in Meta's WhatsApp Manager it must be registered for the API with a
+// 6-digit two-step PIN (the master picks it and keeps it safe), and this app subscribed to the
+// WhatsApp account so Meta passes messages to the webhook.
+function waRegister(req) {
+  checkMaster(req.token);
+  var c = waCfg();
+  if (!waToken() || !c.phoneId) throw new Error('wa-not-connected');
+  if (!/^[0-9]{6}$/.test(String(req.pin || ''))) throw new Error('wa-bad-pin');
+  var r = waCall('post', c.phoneId + '/register', { messaging_product: 'whatsapp', pin: String(req.pin) });
+  var reg = r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 200);
+  var sub = '';
+  if (c.wabaId) {
+    var s = waCall('post', c.wabaId + '/subscribed_apps', null);
+    sub = s.code === 200 ? '' : String((s.json.error && s.json.error.message) || s.code).slice(0, 200);
+  } else sub = 'no account ID';
+  if (!reg) c.registered = Date.now();
+  waPut('wa:cfg', c);
+  return waView(c, { regError: reg, subError: sub });
 }

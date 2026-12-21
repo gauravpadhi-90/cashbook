@@ -251,6 +251,7 @@ function Connect({ st, url, busy, ask, toast }) {
       <button class="btn" disabled={!!busy || !phoneId.trim() || (!st.hasToken && !tok.trim())} onClick={save}>
         {busy === 'connect' ? 'Checking with Meta…' : 'Save and check'}
       </button>
+      {st.connected && <Register st={st} busy={busy} ask={ask} toast={toast} />}
       <p class="small muted" style="margin-top:10px">Then in Meta › WhatsApp › Configuration › Webhook, paste these two and subscribe to <b>messages</b>:</p>
       <Copy label="Callback URL" text={(url || 'https://script.google.com/…/exec') + '?wa=' + st.hook} toast={toast} />
       <Copy label="Verify token" text={st.verify} toast={toast} />
@@ -259,21 +260,42 @@ function Connect({ st, url, busy, ask, toast }) {
   );
 }
 
+function Register({ st, busy, ask, toast }) {
+  const [pin, setPin] = useState('');
+  async function go() {
+    const r = await ask('waRegister', { pin }, 'register');
+    if (!r) return;
+    setPin('');
+    if (r.regError) toast('Meta said: ' + r.regError);
+    else toast(r.subError ? 'Registered. Linking messages: ' + r.subError : 'Registered: the number is ready, and messages will come to the app.');
+  }
+  return (
+    <div style="margin-top:10px">
+      <b class="small">{st.registered ? '✅ Number registered for the app' : 'Register the number for the app'}</b>
+      <p class="small muted" style="margin:4px 0">Pick a 6-digit PIN and write it down somewhere safe: Meta asks for it to move or delete the number. {st.registered ? 'Register again only if Meta says the number is not registered.' : ''}</p>
+      <div class="row">
+        <input class="grow" inputMode="numeric" maxLength={6} value={pin} onInput={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6-digit PIN" />
+        <button class="btn small" disabled={!!busy || pin.length !== 6} onClick={go}>{busy === 'register' ? 'Registering…' : 'Register'}</button>
+      </div>
+    </div>
+  );
+}
+
 function People({ st, busy, ask, workers }) {
   const [list, setList] = useState(() => (st.people || []).map((p) => ({ ...p })));
-  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '' });
+  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '', inPerson: false });
   const dirty = JSON.stringify(list.map(strip)) !== JSON.stringify((st.people || []).map(strip));
   function strip(p) {
-    return { name: p.name, phone: p.phone, role: p.role, lang: p.lang, workerId: p.workerId || '' };
+    return { name: p.name, phone: p.phone, role: p.role, lang: p.lang, workerId: p.workerId || '', inPerson: p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson };
   }
   async function save() {
     const r = await ask('waPeopleSave', { people: list.map(strip) }, 'people');
     if (r) setList(r.people.map((p) => ({ ...p })));
   }
-  const consentWord = (p) => (p.consent === 'yes' ? '✅ said Hi' : p.consent === 'stop' ? '⛔ sent STOP' : '⏳ waiting for Hi');
+  const consentWord = (p) => (p.consent === 'stop' ? '⛔ sent STOP' : p.inPerson || (p.inPerson === undefined && p.consentHow === 'in person') ? '✅ said yes in person' : p.consent === 'yes' ? '✅ said Hi' : '⏳ waiting for Hi');
   return (
     <>
-      <p class="small muted">Each person sends “Hi” from their own WhatsApp to the factory number once. That is their yes; until then nothing goes to them. STOP takes them off.</p>
+      <p class="small muted">Each person sends “Hi” from their own WhatsApp to the factory number once. That is their yes; until then nothing goes to them. STOP takes them off. If someone told you yes in person (Meta allows that), tick “yes in person” instead.</p>
       {list.map((p, i) => (
         <div key={p.phone + i} class="row small" style="padding:4px 0;border-bottom:1px solid #eee">
           <span class="grow">
@@ -281,6 +303,11 @@ function People({ st, busy, ask, workers }) {
             <br />
             <span class="muted">+{p.phone} · {p.consent ? consentWord(p) : 'new'}</span>
           </span>
+          {p.consent !== 'yes' || p.consentHow === 'in person' || p.inPerson ? (
+            <label class="small" style="white-space:nowrap">
+              <input type="checkbox" checked={p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson} disabled={p.consent === 'stop'} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, inPerson: e.target.checked } : x)))} /> yes in person
+            </label>
+          ) : null}
           <button class="btn small alt" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</button>
         </div>
       ))}
@@ -305,12 +332,15 @@ function People({ st, busy, ask, workers }) {
           ))}
         </select>
       )}
+      <label class="row small" style="gap:8px;margin:6px 0">
+        <input type="checkbox" checked={add.inPerson} onChange={(e) => setAdd({ ...add, inPerson: e.target.checked })} /> They told me yes in person
+      </label>
       <button
         class="btn alt"
         disabled={!add.name.trim() || add.phone.replace(/\D/g, '').length < 10 || (add.role === 'repair' && !add.workerId)}
         onClick={() => {
           setList(list.concat([{ ...add, name: add.name.trim() }]));
-          setAdd({ name: '', phone: '', role: add.role, lang: add.lang, workerId: '' });
+          setAdd({ name: '', phone: '', role: add.role, lang: add.lang, workerId: '', inPerson: false });
         }}
       >
         Add to the list

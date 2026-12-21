@@ -3,7 +3,7 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 32;
+export const SCRIPT_VERSION = 33;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -83,6 +83,7 @@ export function fileErrorText(e) {
   if (code === 'wa-owner-no-hi') return 'Send "Hi" from your own WhatsApp to the factory number first, so it may write to you.';
   if (code === 'bad-phone') return 'A mobile number is wrong: type 10 digits, or the number with its country code.';
   if (code === 'same-phone-twice') return 'The same mobile number is in the list twice.';
+  if (code === 'wa-bad-pin') return 'The two-step PIN is 6 digits.';
   if (code === 'bad-token') return 'That access token looks wrong. Copy it again from Meta.';
   if (code === 'bad-phone-id' || code === 'bad-account-id') return 'The IDs from Meta are numbers only. Copy them again.';
   if (code === 'offline') return 'No internet. It will be tried again.';
