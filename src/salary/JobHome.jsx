@@ -845,9 +845,11 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       setReport({ error: errText(t, e) });
     }
   }
-  const toConfirm = board.open.filter((b) => b.state === 'repaired' && myId && b.reporterId === myId);
+  // His own breakdowns, and those his partner on the loom reported.
+  const mineToSay = (b) => myId && (b.reporterId === myId || (b.partnerIds || []).includes(myId));
+  const toConfirm = board.open.filter((b) => b.state === 'repaired' && mineToSay(b));
   // A breakdown he reported that nobody marked repaired yet: he can say it works now, or that it still doesn't.
-  const myOpen = board.open.filter((b) => b.state === 'open' && myId && b.reporterId === myId);
+  const myOpen = board.open.filter((b) => b.state === 'open' && mineToSay(b));
   const [told, setTold] = useState({});
   // Saree faults: his own record (older scripts kept them on the board).
   const own = useMyFaults(ids.cardId);
@@ -901,7 +903,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       ))}
       {myOpen.map((b) => (
         <section class="alertbox" key={b.id}>
-          <h3>🔧 {t('jcMyOpenQ', { loom: b.machineName })}</h3>
+          <h3>🔧 {t('jcMyOpenQ', { loom: b.machineName, name: b.reporterId === myId ? t('jcYou').toLowerCase() : b.reporter })}</h3>
           <p class="small">{b.typeName}{told[b.id] ? ' · ' + t('jcToldAgain') : ''}</p>
           <div class="two">
             <button class="btn good" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdWorking', id: b.id })}>👍 {t('jcWorkingNow')}</button>

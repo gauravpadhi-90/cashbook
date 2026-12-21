@@ -1902,7 +1902,7 @@ function summary(d) {
     stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
     waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
-    partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0,
+    partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0, partnerIds: d.partnerIds || [],
   };
 }
 
@@ -2011,6 +2011,8 @@ function bdReport(req) {
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
     history: [{ at: now, what: 'reported', by: w.name }],
     no: nextTicketNo(),
+    // His partner on this loom (the other worker on its last meters day) may also say Working now.
+    partnerIds: loomPartner(mid, w.id),
   };
   ownWrite(path, d);
   d.id = id;
@@ -2022,6 +2024,18 @@ function bdReport(req) {
   // The back-up (main master) hears of it once, without ringing.
   ring(backupPeople(ps, t.id, w.id), 'note', id, '👀 ' + bdTitle(d), bdBody(d), 'repairs');
   return { id: id, rang: rang };
+}
+
+function loomPartner(mid, me) {
+  try {
+    return ((lastLoomWorkers()[mid] || []).filter(function (id) { return id !== me; })).slice(0, 1);
+  } catch (e) {
+    return [];
+  }
+}
+
+function mayConfirm(w, d) {
+  return w.id === d.reporterId || (d.partnerIds || []).indexOf(w.id) >= 0 || w.supervisor;
 }
 
 // A breakdown this card may act on: the repair people of its kind and the supervisors fix it;
@@ -2082,7 +2096,7 @@ function bdConfirm(req) {
   var w = whoIs(req.card, ps);
   var x = loadBd(req.id);
   var d = x.d;
-  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (!mayConfirm(w, d)) throw new Error('not-allowed');
   if (d.state !== 'repaired') throw new Error('not-repaired');
   var now = Date.now();
   if (req.ok) {
@@ -2111,7 +2125,7 @@ function bdWorking(req) {
   var w = whoIs(req.card, ps);
   var x = loadBd(req.id);
   var d = x.d;
-  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (!mayConfirm(w, d)) throw new Error('not-allowed');
   if (d.state === 'repaired') return bdConfirm({ card: req.card, id: req.id, ok: true });
   if (d.state !== 'open') throw new Error('not-open');
   var now = Date.now();
@@ -2131,7 +2145,7 @@ function bdNotWorking(req) {
   var w = whoIs(req.card, ps);
   var x = loadBd(req.id);
   var d = x.d;
-  if (!(w.id === d.reporterId || w.supervisor)) throw new Error('not-allowed');
+  if (!mayConfirm(w, d)) throw new Error('not-allowed');
   if (d.state !== 'open') throw new Error('not-open');
   var now = Date.now();
   if (d.nudgedAt && now - d.nudgedAt < BD_NUDGE) return { state: d.state, nudgedAt: d.nudgedAt, same: true };
