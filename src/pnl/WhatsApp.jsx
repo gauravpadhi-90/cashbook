@@ -6,7 +6,7 @@ import { useDriveUrl } from '../app/OneTap.jsx';
 import { sortByName } from '../lib/salary.js';
 
 // P&L › Setup › WhatsApp (the master only). The factory's own number on Meta's WhatsApp Cloud API,
-// run by the Google script (drive-script/Code.gs, version 34). Nothing is sent until: the number is
+// run by the Google script (drive-script/Code.gs, version 35). Nothing is sent until: the number is
 // connected, sending is turned on, and that one feature is ticked "I approve". Each person gets
 // messages only after they send "Hi" to the number; STOP takes them off. Meta's access token goes to
 // the script once and stays there: the app never gets it back.
@@ -33,6 +33,7 @@ const WHY = {
   'no-yes-from-them': 'They haven’t sent Hi yet',
   'daily-limit': '200 messages today already',
   'needs-their-message-first': 'This one answers only after they write',
+  'waiting-meta': 'Meta hasn’t approved this message yet. Try again once step 3 shows ✅',
 };
 
 export function WhatsAppSheet({ ctx, onClose }) {
@@ -173,6 +174,8 @@ export function WhatsAppSheet({ ctx, onClose }) {
         )}
       </Step>
 
+      <Hello people={people} busy={busy} ask={ask} toast={toast} connected={st.connected} />
+
       <h2>Your checklist: approve each feature</h2>
       <p class="small muted" style="margin-top:-6px">Read the message, send yourself a test, then tick. Untick any time to stop that one.</p>
       {features.map((f) => (
@@ -184,13 +187,46 @@ export function WhatsAppSheet({ ctx, onClose }) {
         {(st.log || []).length === 0 && <p class="small muted">None yet.</p>}
         {(st.log || []).slice(0, 20).map((l, i) => (
           <div key={i} class="row small" style="padding:3px 0">
-            <span class="grow">{l.feature === 'in' ? '⬅️ From ' + l.to : '➡️ ' + ((features.find((f) => f.id === l.feature) || {}).name || l.feature) + ' to ' + l.to}{l.test ? ' (test)' : ''}</span>
+            <span class="grow">{l.feature === 'in' ? '⬅️ From ' + l.to : '➡️ ' + (l.feature === 'hello' ? 'Hello World' : (features.find((f) => f.id === l.feature) || {}).name || l.feature) + ' to ' + l.to}{l.test ? ' (test)' : ''}</span>
             <span class="muted">{l.status}{l.err ? ': ' + l.err : ''} · {when(l.at)}</span>
           </div>
         ))}
         {st.hookError && <p class="small warn">Last problem with a message coming in: {st.hookError}</p>}
       </div>
     </Sheet>
+  );
+}
+
+// Meta's ready-made Hello World message works before our own are approved: a quick check that the
+// number really sends, to anyone on the list who has said Hi.
+function Hello({ people, busy, ask, toast, connected }) {
+  const ok = people.filter((p) => p.consent === 'yes' && p.id);
+  const [to, setTo] = useState('');
+  const pick = to || ((ok.find((p) => p.role === 'owner') || ok[0] || {}).id || '');
+  async function send() {
+    const r = await ask('waHello', { person: pick }, 'hello');
+    if (!r) return;
+    toast(r.sent ? 'Hello World sent to ' + r.to + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
+  }
+  return (
+    <div class="card">
+      <b>Test the number with Hello World</b>
+      <p class="small muted" style="margin:4px 0 6px">Meta’s own test message, already approved. It says “Hello World” and works before your messages are approved.</p>
+      {ok.length === 0 ? (
+        <p class="small muted">Nobody on the list has sent Hi yet.</p>
+      ) : (
+        <>
+          <select value={pick} onChange={(e) => setTo(e.target.value)} disabled={!!busy}>
+            {ok.map((p) => (
+              <option key={p.id} value={p.id}>{p.name} · {p.phone}</option>
+            ))}
+          </select>
+          <button class="btn small alt" style="margin-top:8px" disabled={!!busy || !connected || !pick} onClick={send}>
+            {busy === 'hello' ? 'Sending…' : 'Send Hello World'}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-// The WhatsApp part of the Google script (drive-script/Code.gs, version 34), run in Node with
+// The WhatsApp part of the Google script (drive-script/Code.gs, version 35), run in Node with
 // stand-ins for Google's services and Meta's WhatsApp Cloud API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -397,4 +397,28 @@ test('WhatsApp: masters answer a breakdown with buttons; no app means at once; N
   // A closed one says so.
   w.hook(tapOf('bd:bdaaaaaaaaaa1:done', 't4'), JSON.parse(w.props['wa:cfg']).hook);
   assert.ok(w.meta[w.meta.length - 1].body.text.body.includes('M5'));
+});
+
+test('WhatsApp: Hello World test to a person who said Hi; a test of a message Meta hasn\'t approved says so plainly', () => {
+  const w = world();
+  const r = connected(w);
+  const anand = r.people[1];
+  assert.equal(w.post({ action: 'waHello', token: 'SOMEONE', person: anand.id }).error, 'not-master');
+  assert.equal(w.post({ action: 'waHello', token: 'MASTER', person: anand.id }).why, 'no-yes-from-them');
+  w.hook(w.said('919123456789', 'Hi', 'hlaaaaaaaaaa1'), r.hook);
+  const h = w.post({ action: 'waHello', token: 'MASTER', person: anand.id });
+  assert.equal(h.sent, true);
+  assert.equal(h.to, 'Anand');
+  const m = w.meta.at(-1);
+  assert.equal(m.body.to, '919123456789');
+  assert.deepEqual(m.body.template, { name: 'hello_world', language: { code: 'en_US' } });
+  // Owner said Hi in person (no message in the last 24 hours), our template not approved by Meta yet.
+  w.post({ action: 'waPeopleSave', token: 'MASTER', people: r.people.map((p, i) => (i === 0 ? { ...p, inPerson: true } : p)) });
+  w.props['wa:token'] = TOKEN;
+  w.state.fail = true;
+  const realFetch = w.ctx.UrlFetchApp.fetch;
+  w.ctx.UrlFetchApp.fetch = (url, opts) => (url.includes('/messages') ? { getResponseCode: () => 404, getContentText: () => JSON.stringify({ error: { message: '(#132001) Template name does not exist in the translation' } }) } : realFetch(url, opts));
+  const t = w.post({ action: 'waTest', token: 'MASTER', feature: 'breakdown' });
+  assert.equal(t.why, 'waiting-meta', JSON.stringify(t));
+  assert.equal(w.ctx.waMetaWhy('Some other problem'), 'Some other problem');
 });

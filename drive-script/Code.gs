@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 34;
+var VERSION = 35;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -114,6 +114,7 @@ var ACTIONS = {
   waPeopleSave: waPeopleSave,
   waTemplates: waTemplates,
   waTest: waTest,
+  waHello: waHello,
   waRegister: waRegister,
 };
 
@@ -4369,7 +4370,35 @@ function waTest(req) {
   if (!owner) throw new Error('wa-no-owner');
   if (owner.consent !== 'yes') throw new Error('wa-owner-no-hi');
   var r = waDeliver(owner, f.id, f.example, waOpen(owner) ? '[Test] ' + waFill(f.words[owner.lang] || f.words.en, f.example) : '', { test: true });
-  return { sent: r.sent, why: r.why || '', window: waOpen(owner) };
+  return { sent: r.sent, why: waMetaWhy(r.why), window: waOpen(owner) };
+}
+
+// Meta's own words when our message isn't approved yet, made plain for the app.
+function waMetaWhy(why) {
+  why = String(why || '');
+  return /132001|does not exist in the translation|template name does not exist/i.test(why) ? 'waiting-meta' : why;
+}
+
+// Meta's ready-made "hello_world" message (approved for every account), sent to one person on the list
+// who has said Hi, to check the number sends before our own messages are approved.
+function waHello(req) {
+  checkMaster(req.token);
+  var c = waCfg();
+  if (!waToken() || !c.phoneId) throw new Error('wa-not-connected');
+  var list = waPeople();
+  var p = list.filter(function (x) { return x.id && x.id === String(req.person || ''); })[0] || waByRole(['owner'])[0];
+  if (!p) throw new Error('wa-no-owner');
+  if (p.consent !== 'yes') return { sent: false, why: 'no-yes-from-them', to: p.name || '' };
+  if (waCountToday() >= WA_CAP) return { sent: false, why: 'daily-limit', to: p.name || '' };
+  var r = waCall('post', c.phoneId + '/messages', {
+    messaging_product: 'whatsapp', to: waPhone(p.phone), type: 'template',
+    template: { name: 'hello_world', language: { code: 'en_US' } },
+  });
+  var msg = r.json.messages && r.json.messages[0] ? r.json.messages[0].id : '';
+  var err = r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || 'error ' + r.code).slice(0, 160);
+  waCountAdd();
+  waLogAdd({ at: Date.now(), feature: 'hello', to: p.name || '', kind: 'template', status: r.code === 200 ? 'sent' : 'failed', msg: msg, err: err, test: true });
+  return { sent: r.code === 200, why: err, to: p.name || '' };
 }
 
 // Once the number is added in Meta's WhatsApp Manager it must be registered for the API with a
