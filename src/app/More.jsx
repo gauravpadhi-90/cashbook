@@ -165,7 +165,7 @@ function ChecksCard({ ctx }) {
   return (
     <div class="card">
       <h2>Bill photo</h2>
-      <p class="small muted" style="margin-top:-4px">A cash out over this amount with no bill photo asks once for one. Salary, upad, bank and transfers don't.</p>
+      <p class="small muted" style="margin-top:-4px">A cash out over this amount with no bill photo asks once for one. Salary, advance, bank and transfers don't.</p>
       <div class="row" style="gap:8px;align-items:flex-end">
         <label class="f grow" style="margin:0">Over (₹)
           <input type="number" inputMode="numeric" min="1" value={val} onInput={(e) => setVal(e.target.value)} />

@@ -14,7 +14,7 @@ export function appList(access) {
   return [
     office && { id: 'desk', icon: '🏠', name: 'Needs a look', sub: 'What needs you, from every app', path: 'desk/' },
     (access.sees('cash_') || access.sees('bank_')) && { id: 'cash', icon: '📒', name: 'Cashbook', sub: 'Cash entries, count and bank', path: '' },
-    access.can('sal_pay') && { id: 'salary', icon: '💰', name: 'Salary', sub: 'Sheet, pay, upad, beams, challans', path: 'salary/' },
+    access.can('sal_pay') && { id: 'salary', icon: '💰', name: 'Salary', sub: 'Sheet, pay, advance, beams, challans', path: 'salary/' },
     production && { id: 'production', icon: '🏭', name: 'Production', sub: "Today's checklist, sheet, beams, challans", path: 'production/' },
     access.can('pnl') && { id: 'pnl', icon: '📊', name: 'P&L', sub: 'Profit and loss, loans, setup', path: 'pnl/' },
   ].filter(Boolean);

@@ -184,7 +184,7 @@ export function paySheets(rows, title) {
       rows: [
         [B(title)],
         [],
-        [B('Worker'), B('Type'), B('Meters'), B('Days'), B('Earned'), B('Upad left'), B('Upad cut'), B('Paid'), B('Still to pay'), B('Paid on')],
+        [B('Worker'), B('Type'), B('Meters'), B('Days'), B('Earned'), B('Advance left'), B('Advance cut'), B('Paid'), B('Still to pay'), B('Paid on')],
         ...rows.map((r) => [
           r.name,
           KIND_WORD[r.kind] || r.kind,

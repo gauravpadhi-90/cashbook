@@ -150,7 +150,7 @@ test('an upad given from the cashbook keeps its category and knows its upad', as
   assert.equal(adv.cashEntryId, cash.id);
   // From the Salary app itself: its own category, as before.
   const bid = await s.addAdvance({ worker: { id: 'w1', name: 'Shanker' }, date: '2026-12-20', amount: 200, note: '', mode: 'cash' }, 'Gaurav');
-  assert.equal(book.entries.find((x) => x.advanceId === bid).category, 'Advance (upad)');
+  assert.equal(book.entries.find((x) => x.advanceId === bid).category, 'Advance');
   // Removing it bins the cash entry too.
   await s.removeAdvance(adv, 'Gaurav');
   assert.equal(book.entries.find((x) => x.id === cash.id).deleted, true);

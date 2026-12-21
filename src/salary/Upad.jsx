@@ -21,12 +21,12 @@ export function UpadView({ ctx }) {
   const mayGive = ctx.can('sal_pay', 'add') && (mode !== 'cash' || ctx.can('cash_jacquard', 'add'));
   const mayRemove = (a) => ctx.can('sal_pay', 'delete') && (!a.cashEntryId || ctx.can('cash_jacquard', 'delete'));
   function give() {
-    if (!mayGive) return toast(ctx.can('sal_pay', 'add') ? "Cash upad also goes in the cashbook, and this login can't add there. Choose Bank / UPI." : "This login can't add here.");
+    if (!mayGive) return toast(ctx.can('sal_pay', 'add') ? "Cash advance also goes in the cashbook, and this login can't add there. Choose Bank / UPI." : "This login can't add here.");
     const worker = data.workers[wid];
     if (!worker) return toast('Choose a worker.');
     if (!(paise > 0)) return toast('Enter the amount.');
     if (!date || date > today) return toast('Choose a date that is not in the future.');
-    run(sal.addAdvance({ worker, date, amount: paise / 100, note: note.trim(), mode }, name), toast, 'Upad saved.');
+    run(sal.addAdvance({ worker, date, amount: paise / 100, note: note.trim(), mode }, name), toast, 'Advance saved.');
     setAmount('');
     setNote('');
   }
@@ -35,7 +35,7 @@ export function UpadView({ ctx }) {
     const key = 'rm:' + a.id;
     if (armed !== key) return setArmed(key);
     setArmed('');
-    run(sal.removeAdvance(a, name), toast, 'Upad removed.');
+    run(sal.removeAdvance(a, name), toast, 'Advance removed.');
   }
 
   const balances = sortByName(data.workerList)
@@ -50,7 +50,7 @@ export function UpadView({ ctx }) {
     <div class="page upadpage dwide">
       {ctx.can('sal_pay', 'add') && (
       <div class="card">
-        <h2>Give upad</h2>
+        <h2>Give advance</h2>
         <label class="f">Worker
           <select value={wid} onChange={(e) => setWid(e.target.value)}>
             <option value="" disabled>Choose a worker</option>
@@ -71,22 +71,22 @@ export function UpadView({ ctx }) {
           <button class={mode === 'cash' ? 'on md' : ''} onClick={() => setMode('cash')}>Cash</button>
           <button class={mode === 'bank' ? 'on md' : ''} onClick={() => setMode('bank')}>Bank / UPI</button>
         </div>
-        <p class="small muted" style="margin-top:-4px">{mode === 'cash' ? 'Cash upad also goes into the jacquard cashbook.' : 'Bank upad is not added to the cashbook.'}</p>
-        <button class="btn" onClick={give}>Save upad</button>
+        <p class="small muted" style="margin-top:-4px">{mode === 'cash' ? 'Cash advance also goes into the jacquard cashbook.' : 'Bank advance is not added to the cashbook.'}</p>
+        <button class="btn" onClick={give}>Save advance</button>
       </div>
       )}
 
       <div class="card">
-        <h2>Upad still to cut</h2>
-        {!balances.length && <div class="empty">Nobody owes any upad.</div>}
+        <h2>Advance still to cut</h2>
+        {!balances.length && <div class="empty">Nobody owes any advance.</div>}
         {balances.map(({ w, bal }) => (
           <div class="pl" key={w.id}><span>{w.name}</span><b class={bal > 0 ? 'out' : ''}>{rupees(bal)}</b></div>
         ))}
       </div>
 
       <div class="card">
-        <h2>Recent upad</h2>
-        {!recent.length && <div class="empty">No upad given yet.</div>}
+        <h2>Recent advance</h2>
+        {!recent.length && <div class="empty">No advance given yet.</div>}
         {recent.map((a) => (
           <div class="entry" key={a.id}>
             <div class="grow">

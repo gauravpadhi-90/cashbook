@@ -78,8 +78,8 @@ export function SalaryPage({ ctx }) {
             : r.present + r.half / 2 + ' days' + (r.absent ? ' · ' + r.absent + ' absent' : ''),
     },
     { key: 'earned', label: 'Earned', r: true, sort: (r) => r.earned, cell: (r) => rs(r.earned) },
-    { key: 'upad', label: 'Upad left', r: true, sort: (r) => r.upad, cell: (r) => (r.upad > 0 ? rs(r.upad) : '—') },
-    { key: 'cut', label: 'Upad cut', r: true, sort: (r) => (r.paid ? r.paid.cut : r.cut), cell: (r) => ((r.paid ? r.paid.cut : r.cut) ? rs(r.paid ? r.paid.cut : r.cut) : '—') },
+    { key: 'upad', label: 'Advance left', r: true, sort: (r) => r.upad, cell: (r) => (r.upad > 0 ? rs(r.upad) : '—') },
+    { key: 'cut', label: 'Advance cut', r: true, sort: (r) => (r.paid ? r.paid.cut : r.cut), cell: (r) => ((r.paid ? r.paid.cut : r.cut) ? rs(r.paid ? r.paid.cut : r.cut) : '—') },
     {
       key: 'pay',
       label: 'Paid / to pay',
@@ -113,7 +113,7 @@ export function SalaryPage({ ctx }) {
         <Pick value={kind} options={[['', 'All types'], ...Object.entries(KIND_WORD)]} onChange={setKind} label="Type" />
         <Find value={q} onChange={setQ} placeholder="Worker…" />
         <Entry ctx={ctx} id="pay" label="Pay salary" />
-        <Entry ctx={ctx} id="upad" label="Give upad" />
+        <Entry ctx={ctx} id="upad" label="Give advance" />
       </PageBar>
       <h2 class="printonly">Tashi Creation · {title}</h2>
       <Chips
@@ -121,7 +121,7 @@ export function SalaryPage({ ctx }) {
           { label: 'Earned this half month', value: rs(sum(all, (r) => r.earned)) },
           { label: 'Paid to ' + paidRows.length + (paidRows.length === 1 ? ' worker' : ' workers'), value: rs(sum(paidRows, (r) => r.paid.net)), tone: 'good' },
           { label: 'Still to pay', value: rs(sum(all, (r) => r.toPay)), tone: sum(all, (r) => r.toPay) ? 'warn' : 'good' },
-          { label: 'Upad still to recover', value: rs(upadLeft), tone: upadLeft ? 'warn' : '' },
+          { label: 'Advance still to recover', value: rs(upadLeft), tone: upadLeft ? 'warn' : '' },
           missing ? { label: 'Workers with a rate missing', value: fmtInt(missing), tone: 'bad' } : null,
         ]}
       />
@@ -135,7 +135,7 @@ export function SalaryPage({ ctx }) {
           empty="No workers for these filters."
         />
       </div>
-      <p class="muted noprint">Tap a worker for their pay loom by loom and the upad they took. Pay is worked out the same way as Salary pay on the phone.</p>
+      <p class="muted noprint">Tap a worker for their pay loom by loom and the advance they took. Pay is worked out the same way as Salary pay on the phone.</p>
     </>
   );
 }
@@ -159,7 +159,7 @@ function PayPanel({ row, period, ctx }) {
       )}
       {row.absentCut > 0 && <div class="prow"><span class="grow">Cut for absent days</span><b>-{rs(row.absentCut)}</b></div>}
       <div class="prow"><span class="grow">Earned</span><b>{rs(row.earned)}</b></div>
-      <div class="prow"><span class="grow">Upad cut</span><b>-{rs(row.paid ? row.paid.cut : row.cut)}</b></div>
+      <div class="prow"><span class="grow">Advance cut</span><b>-{rs(row.paid ? row.paid.cut : row.cut)}</b></div>
       <div class="prow"><b class="grow">{row.paid ? 'Paid' : 'To pay'}</b><b>{rs(row.paid ? row.paid.net : row.toPay)}</b></div>
       {row.paid && <p class="muted">Paid by {row.paid.mode === 'cash' ? 'cash' : 'bank'}{row.paid.on ? ' on ' + shortDate(row.paid.on) : ''}.</p>}
       {row.missing > 0 && <p class="tag bad">Some looms have no rate for a design, so part of the meters isn't paid yet.</p>}
@@ -175,7 +175,7 @@ function PayPanel({ row, period, ctx }) {
           ))}
         </>
       )}
-      <h3>Upad in this half month</h3>
+      <h3>Advance in this half month</h3>
       {!upad.length && <p class="muted">None given.</p>}
       {upad.map((a) => (
         <div class="prow" key={a.id}>
@@ -183,7 +183,7 @@ function PayPanel({ row, period, ctx }) {
           <b>{rs(a.amount)}</b>
         </div>
       ))}
-      <div class="prow"><span class="grow">Upad left to recover (all time)</span><b>{rs(Math.max(0, row.upad))}</b></div>
+      <div class="prow"><span class="grow">Advance left to recover (all time)</span><b>{rs(Math.max(0, row.upad))}</b></div>
     </>
   );
 }

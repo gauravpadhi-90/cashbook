@@ -521,7 +521,7 @@ export function makeSalaryStore(backend) {
     // upad (advanceId), so it is changed in the Salary app only. Returns the upad's id.
     addAdvance({ worker, date, amount, note, mode, category }, by) {
       const id = backend.newId();
-      const cat = String(category || '').trim() || 'Advance (upad)';
+      const cat = String(category || '').trim() || 'Advance';
       const record = { workerId: worker.id, name: worker.name, date, amount: Number(amount), note: note || '', mode, by, at: NOW };
       const writes = [];
       if (mode === 'cash') {
@@ -538,7 +538,7 @@ export function makeSalaryStore(backend) {
     removeAdvance(adv, by) {
       const writes = [{ path: S('advances', adv.id), mode: 'update', data: { deleted: true, deletedBy: by, deletedAt: NOW } }];
       if (adv.cashEntryId) {
-        writes.push(...binCashEntry(adv.cashEntryId, { date: adv.date, type: 'out', amount: adv.amount, category: adv.category || 'Advance (upad)', note: adv.name }, by));
+        writes.push(...binCashEntry(adv.cashEntryId, { date: adv.date, type: 'out', amount: adv.amount, category: adv.category || 'Advance', note: adv.name }, by));
       }
       writes.push(log({ action: 'advance-remove', name: adv.name, amount: adv.amount, by }));
       return backend.commit(writes);
@@ -606,13 +606,13 @@ export function describeSalaryLog(it) {
     case 'day-mark':
       return who + ' marked ' + it.date + ': ' + (it.change || '');
     case 'pay':
-      return who + ' paid ' + it.name + ' for ' + periodLabel(it.period) + ': ' + r(it.net) + ' (' + it.mode + (it.advanceCut ? ', upad cut ' + r(it.advanceCut) : '') + ')';
+      return who + ' paid ' + it.name + ' for ' + periodLabel(it.period) + ': ' + r(it.net) + ' (' + it.mode + (it.advanceCut ? ', advance cut ' + r(it.advanceCut) : '') + ')';
     case 'unpay':
       return who + ' undid the pay of ' + it.name + ' for ' + periodLabel(it.period);
     case 'advance':
-      return who + ' gave upad ₹' + it.amount.toLocaleString('en-IN') + ' to ' + it.name + ' (' + it.mode + ')';
+      return who + ' gave advance ₹' + it.amount.toLocaleString('en-IN') + ' to ' + it.name + ' (' + it.mode + ')';
     case 'advance-remove':
-      return who + ' removed upad ₹' + it.amount.toLocaleString('en-IN') + ' of ' + it.name;
+      return who + ' removed advance ₹' + it.amount.toLocaleString('en-IN') + ' of ' + it.name;
     case 'worker-add':
       return who + ' added worker ' + it.name;
     case 'worker-edit':

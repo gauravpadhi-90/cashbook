@@ -140,7 +140,7 @@ export function PayView({ ctx }) {
 
   function download() {
     try {
-      const head = ['Worker', 'Type', 'Meters', 'Meter pay', 'Incentive meters', 'Incentive pay', 'Fixed / daily pay', 'Absent cut', 'Earned', 'Upad cut', 'Net', 'Paid'];
+      const head = ['Worker', 'Type', 'Meters', 'Meter pay', 'Incentive meters', 'Incentive pay', 'Fixed / daily pay', 'Absent cut', 'Earned', 'Advance cut', 'Net', 'Paid'];
       const body = rows.map((r) => {
         const c = r.paid || r.calc;
         const cut = r.paid ? r.paid.advanceCut : cutFor(r);
@@ -316,16 +316,16 @@ export function PayView({ ctx }) {
               )}
               {!paid && r.balance > 0 && (
                 <div class="pl">
-                  <span>Upad due {rupees(r.balance)} · cut{usual > 0 ? ' (usual ' + rupees(usual) + ')' : ''}</span>
-                  <input class="cutin" type="number" inputMode="decimal" min="0" step="1" value={cuts[w.id] === undefined ? r100(cut) : cuts[w.id]} onInput={(e) => setCuts({ ...cuts, [w.id]: e.target.value })} aria-label={'Upad cut for ' + w.name} />
+                  <span>Advance due {rupees(r.balance)} · cut{usual > 0 ? ' (usual ' + rupees(usual) + ')' : ''}</span>
+                  <input class="cutin" type="number" inputMode="decimal" min="0" step="1" value={cuts[w.id] === undefined ? r100(cut) : cuts[w.id]} onInput={(e) => setCuts({ ...cuts, [w.id]: e.target.value })} aria-label={'Advance cut for ' + w.name} />
                 </div>
               )}
-              {paid && paid.advanceCut > 0 && <div class="pl"><span>Upad cut</span><b class="out">−{rupees(paid.advanceCut)}</b></div>}
+              {paid && paid.advanceCut > 0 && <div class="pl"><span>Advance cut</span><b class="out">−{rupees(paid.advanceCut)}</b></div>}
             </div>
 
             {zero && (
               <p class="small out" style="margin:6px 0 0">
-                ₹0 to pay: all he earned goes to his upad. Lower the cut above{usual > 0 ? '' : ', or set his usual cut in More › Workers'} if he needs cash.
+                ₹0 to pay: all he earned goes to his advance. Lower the cut above{usual > 0 ? '' : ', or set his usual cut in More › Workers'} if he needs cash.
               </p>
             )}
 
@@ -398,7 +398,7 @@ function SignList({ period, rows, cutFor }) {
     <div class="signlist">
       <h2>Tashi Creation · Salary {periodLabel(period)}</h2>
       <table>
-        <thead><tr><th>No.</th><th>Worker</th><th>Work</th><th class="num">Earned</th><th class="num">Upad cut</th><th class="num">Net</th><th>Paid</th><th class="sign">Signature</th></tr></thead>
+        <thead><tr><th>No.</th><th>Worker</th><th>Work</th><th class="num">Earned</th><th class="num">Advance cut</th><th class="num">Net</th><th>Paid</th><th class="sign">Signature</th></tr></thead>
         <tbody>
           {lines.map((l) => (
             <tr key={l.r.w.id}>

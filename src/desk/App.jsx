@@ -76,7 +76,7 @@ export const MENU = [
       { id: 'designs', icon: '🎨', label: 'Designs', page: 'production', tab: 'designs', need: (a) => a.can('sal_design') },
       { id: 'challan', icon: '🚚', label: 'Challan entry', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
       { id: 'pay', icon: '💰', label: 'Pay salary', page: 'salary', tab: 'pay', need: (a) => a.can('sal_pay') },
-      { id: 'upad', icon: '💸', label: 'Upad', page: 'salary', tab: 'upad', need: (a) => a.can('sal_pay') },
+      { id: 'upad', icon: '💸', label: 'Advance', page: 'salary', tab: 'upad', need: (a) => a.can('sal_pay') },
       { id: 'book', icon: '✍️', label: 'Cash entry', page: 'cash', tab: 'book', need: seesCash },
       { id: 'close', icon: '🧮', label: 'Cash count', page: 'cash', tab: 'close', need: seesCash },
       { id: 'bank', icon: '📤', label: 'Bank upload', page: 'cash', tab: 'bank', need: seesBank },

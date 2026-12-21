@@ -481,7 +481,7 @@ function CategoriesSheet({ ctx, onClose }) {
   const cats = pd.settings.categories || {};
   return (
     <Sheet title="Cashbook categories" onClose={onClose}>
-      <p class="small muted" style="margin-top:0">The jacquard unit's cash-outs that count as a P&L expense. Wages, Salary and Upad are off because the Salary app counts them; electricity, rent and EMIs are off because the meter reading and the expense list count them. Transfers to Viscose never count.</p>
+      <p class="small muted" style="margin-top:0">The jacquard unit's cash-outs that count as a P&L expense. Wages, Salary and Advance are off because the Salary app counts them; electricity, rent and EMIs are off because the meter reading and the expense list count them. Transfers to Viscose never count.</p>
       <div class="card">
         {list.map((c) => {
           const on = categoryCounts(cats, c);

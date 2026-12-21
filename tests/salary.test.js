@@ -149,7 +149,7 @@ test('salary actions: day sheet updates job cards; pay in cash goes into the cas
   assert.equal(await s.saveDay({ date: today, before: { meters: {} }, after: { meters: {} }, workers: {}, machineNames: {}, workerNames: {}, by: 'x' }), false);
 
   await s.addAdvance({ worker: { id, name: 'Shanker' }, date: today, amount: 500, note: '', mode: 'cash' }, 'Gaurav');
-  assert.equal(book.j.entries.find((e) => e.category === 'Advance (upad)').amount, 500);
+  assert.equal(book.j.entries.find((e) => e.category === 'Advance').amount, 500);
 
   const calc = { meters: 100, incMeters: 0, meterPay: 250000, incPay: 0, base: 0, absentCut: 0, gross: 250000 };
   await s.payWorker({ period: today.slice(0, 7) + '-1', worker: { id, name: 'Shanker', kind: 'meter' }, payInfo: col.workerPay[0], calc, advanceCut: 50000, mode: 'cash', by: 'Gaurav' });

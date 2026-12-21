@@ -14,7 +14,7 @@ import { salaryStore, openPay } from './salaryLink.js';
 
 const MADE_BY = {
   pay: 'a salary paid in the Salary app (Pay)',
-  upad: 'an upad given in the Salary app (Upad)',
+  upad: 'an advance given in the Salary app (Advance)',
   pasrami: 'a beam pasrami payment in the Salary app',
 };
 
@@ -176,8 +176,8 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
   function questions(amt) {
     const qs = [];
     if (editing) return qs;
-    if (salKind === 'pay') qs.push(['pay', 'Saved only here, the Salary app will still show him unpaid. Pay salary in Salary › Pay: it works out his pay, takes out his upad and puts the cash entry here by itself. Save it here anyway?']);
-    if (salKind === 'upad' && !mayUpad) qs.push(['upad', "This login can't give upad in the Salary app, so this won't be taken out of his pay. Ask the owner to give it in Salary › Upad. Save it here anyway?"]);
+    if (salKind === 'pay') qs.push(['pay', 'Saved only here, the Salary app will still show him unpaid. Pay salary in Salary › Pay: it works out his pay, takes out his advance and puts the cash entry here by itself. Save it here anyway?']);
+    if (salKind === 'upad' && !mayUpad) qs.push(['upad', "This login can't give advance in the Salary app, so this won't be taken out of his pay. Ask the owner to give it in Salary › Advance. Save it here anyway?"]);
     if (isCounted(days, when)) qs.push(['counted', dayShort(when) + "'s cash was already counted. This entry will make the count stop matching. Save anyway?"]);
     const twin = recentTwin(entries, { date: when, type, amount: amt, category: kind === 'transfer' ? transferCategory : category.trim(), transfer: kind === 'transfer' }, Date.now());
     if (twin) qs.push(['twin', 'Already saved at ' + timeIST(twin.createdAt) + (twin.by ? ' by ' + twin.by : '') + ': ' + rupees(toPaise(twin.amount)) + ' · ' + (twin.category || '') + '. Save it again?']);
@@ -204,7 +204,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
     }
     if (countedEdit && !reason.trim()) return toast('Write why this counted day is changed.');
     const worker = mayUpad && workers ? workers.find((w) => w.id === workerId) : null;
-    if (mayUpad && !worker) return toast('Choose the worker who took the upad.');
+    if (mayUpad && !worker) return toast('Choose the worker who took the advance.');
 
     // Questions: the first not answered yet is shown; "Yes, save" answers it and goes on.
     const answered = new Set(okd);
@@ -220,7 +220,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
     let okText;
     if (mayUpad) {
       p = salaryStore().then((s) => s.addAdvance({ worker, date: when, amount: amt, note: note.trim(), mode: 'cash', category: category.trim() }, name));
-      okText = another ? '' : 'Saved as ' + worker.name + "'s upad in the Salary app too.";
+      okText = another ? '' : 'Saved as ' + worker.name + "'s advance in the Salary app too.";
     } else if (kind === 'transfer') {
       p = editing
         ? store.updateTransfer(unit, entry, { amount: amt, date: when, note: note.trim() }, name, photo.changed ? photo.data : undefined, reason.trim())
@@ -348,23 +348,23 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
 
       {salKind === 'upad' && mayUpad && (
         <div class="salbox">
-          <label class="f">Worker who took the upad
+          <label class="f">Worker who took the advance
             <select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
               <option value="" disabled>{workers ? 'Choose the worker' : 'Loading workers…'}</option>
               {(workers || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
           </label>
-          <p class="small" style="margin:-6px 0 0">It is saved as his upad in the Salary app too, so it is taken out of his pay.</p>
+          <p class="small" style="margin:-6px 0 0">It is saved as his advance in the Salary app too, so it is taken out of his pay.</p>
         </div>
       )}
       {salKind === 'upad' && !mayUpad && (
         <div class="salbox">
-          <p class="small" style="margin:0">Upad is given in Salary › Upad, so it is taken out of his pay. This login can't do that: ask the owner.</p>
+          <p class="small" style="margin:0">Advance is given in Salary › Advance, so it is taken out of his pay. This login can't do that: ask the owner.</p>
         </div>
       )}
       {salKind === 'pay' && (
         <div class="salbox">
-          <p class="small" style="margin:0 0 8px">Pay salary in Salary › Pay: it works out his pay, takes out his upad and puts the cash entry here by itself. Saved here, the Salary app still shows him unpaid.</p>
+          <p class="small" style="margin:0 0 8px">Pay salary in Salary › Pay: it works out his pay, takes out his advance and puts the cash entry here by itself. Saved here, the Salary app still shows him unpaid.</p>
           {mayPay && <button type="button" class="btn small" onClick={openPay}>Open Pay</button>}
         </div>
       )}
