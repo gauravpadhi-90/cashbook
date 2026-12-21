@@ -283,6 +283,8 @@ function Register({ st, busy, ask, toast }) {
 
 function People({ st, busy, ask, workers }) {
   const [list, setList] = useState(() => (st.people || []).map((p) => ({ ...p })));
+  const [editing, setEditing] = useState(-1); // which person's name, number and language are being changed
+  const setAt = (i, patch) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '', inPerson: false, noApp: false });
   const dirty = JSON.stringify(list.map(strip)) !== JSON.stringify((st.people || []).map(strip));
   function strip(p) {
@@ -290,14 +292,17 @@ function People({ st, busy, ask, workers }) {
   }
   async function save() {
     const r = await ask('waPeopleSave', { people: list.map(strip) }, 'people');
-    if (r) setList(r.people.map((p) => ({ ...p })));
+    if (r) {
+      setEditing(-1);
+      setList(r.people.map((p) => ({ ...p })));
+    }
   }
   const consentWord = (p) => (p.consent === 'stop' ? '⛔ sent STOP' : p.inPerson || (p.inPerson === undefined && p.consentHow === 'in person') ? '✅ said yes in person' : p.consent === 'yes' ? '✅ said Hi' : '⏳ waiting for Hi');
   return (
     <>
       <p class="small muted">Each person sends “Hi” from their own WhatsApp to the factory number once. That is their yes; until then nothing goes to them. STOP takes them off. If someone told you yes in person (Meta allows that), tick “yes in person” instead.</p>
       {list.map((p, i) => (
-        <div key={p.phone + i} class="row small" style="padding:4px 0;border-bottom:1px solid #eee">
+        <div key={p.id || i} class="row small" style="padding:4px 0;border-bottom:1px solid #eee;flex-wrap:wrap">
           <span class="grow">
             <b>{p.name}</b> · {roleName(p.role)} · {langName(p.lang)}
             <br />
@@ -313,7 +318,20 @@ function People({ st, busy, ask, workers }) {
               <input type="checkbox" checked={p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson} disabled={p.consent === 'stop'} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, inPerson: e.target.checked } : x)))} /> yes in person
             </label>
           ) : null}
-          <button class="btn small alt" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</button>
+          <button class="btn small alt" onClick={() => setEditing(editing === i ? -1 : i)}>{editing === i ? 'Done' : 'Edit'}</button>
+          <button class="btn small alt" onClick={() => { setEditing(-1); setList(list.filter((_, j) => j !== i)); }}>Remove</button>
+          {editing === i && (
+            <div style="flex-basis:100%;padding:6px 0">
+              <input value={p.name} onInput={(e) => setAt(i, { name: e.target.value })} placeholder="Name" />
+              <input inputMode="tel" value={p.phone} onInput={(e) => setAt(i, { phone: e.target.value })} placeholder="WhatsApp mobile, 10 digits" />
+              <div class="chips">
+                {LANGS.map(([k, v]) => (
+                  <button key={k} class={p.lang === k ? 'on' : ''} onClick={() => setAt(i, { lang: k })}>{v}</button>
+                ))}
+              </div>
+              <p class="small muted" style="margin:4px 0 0">A new number has to send Hi once again. A new name or language keeps their Hi. Then tap Save the list.</p>
+            </div>
+          )}
         </div>
       ))}
       <h3 style="margin-bottom:4px">Add a person</h3>
