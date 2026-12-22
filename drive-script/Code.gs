@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 38;
+var VERSION = 39;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -91,6 +91,7 @@ var ACTIONS = {
   faultReply: faultReply,
   supReports: supReports,
   shiftCheck: shiftCheck,
+  boardFix: boardFix,
   media: media,
   designAssign: designAssign,
   designs: designs,
@@ -121,7 +122,7 @@ var ACTIONS = {
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -252,6 +253,7 @@ function ping(req) {
     timer.lastRun = Number(props.getProperty('ringTick')) || 0;
     timer.biramError = props.getProperty('biramError') || '';
     timer.repairError = props.getProperty('repairError') || '';
+    timer.oldCopyAt = Number(props.getProperty('oldCopyAt')) || 0;
   } catch (e) {
     timer.error = String((e && e.message) || e).slice(0, 200);
   }
@@ -1796,10 +1798,14 @@ function faultsPath(card) {
   return 'salary/jacquard/cards/' + sha256hex('cashbook-faults:' + card);
 }
 
+// Version 39: a copy of the last Shift ends and checks, so a board written by an old copy of this
+// script (no version on it: it drops them) is put right from here (the owner's yes, 22 Dec 2026).
+var BOARD_KEEP = 'salary/jacquard/repairs/boardKeep';
+
 function readBoard() {
   var b = ownRead(boardPath()) || {};
   var pf = ownRead(FAULTS_PRIV);
-  return {
+  var out = {
     open: b.open || [],
     faults: pf ? pf.faults || [] : b.faults || [],
     checks: b.checks || {},
@@ -1809,6 +1815,27 @@ function readBoard() {
     faultSig: pf ? pf.sig || '' : '',
     faultPeople: pf ? pf.people || [] : [],
   };
+  if (b.board && !b.ver) {
+    out.oldCopy = true;
+    var keep = ownRead(BOARD_KEEP) || {};
+    var hk = keep.handover || {};
+    for (var mid in hk) if (!out.handover[mid] || (hk[mid].at || 0) > (out.handover[mid].at || 0)) out.handover[mid] = hk[mid];
+    var ck = keep.checks || {};
+    for (var wid in ck) {
+      var c = out.checks[wid];
+      if (!c || (ck[wid].date || '') > (c.date || '')) out.checks[wid] = ck[wid];
+      else if (ck[wid].date === c.date) out.checks[wid] = { date: c.date, name: c.name || ck[wid].name, start: Math.max(c.start || 0, ck[wid].start || 0) || undefined, end: Math.max(c.end || 0, ck[wid].end || 0) || undefined };
+      if (out.checks[wid] && out.checks[wid].start === undefined) delete out.checks[wid].start;
+      if (out.checks[wid] && out.checks[wid].end === undefined) delete out.checks[wid].end;
+    }
+    out.biramAt = 0; // the purple looms are worked out again
+    try {
+      PropertiesService.getScriptProperties().setProperty('oldCopyAt', String(b.at || Date.now()));
+    } catch (e) {
+      /* only for Check it works */
+    }
+  }
+  return out;
 }
 
 function writeBoard(b, ps) {
@@ -1824,6 +1851,7 @@ function writeBoard(b, ps) {
     biramAt: b.biramAt || 0,
     handover: b.handover || {},
   });
+  ownWrite(BOARD_KEEP, { at: Date.now(), handover: b.handover || {}, checks: b.checks || {} });
   var sig = JSON.stringify(b.faults);
   if (sig === b.faultSig) return;
   var who = {};
@@ -2590,6 +2618,27 @@ function shiftCheck(req) {
   return { saved: true };
 }
 
+// A job card that sees the board without a version (written by an old copy of this script) asks
+// for it to be put right at once, at most once a minute.
+function boardFix(req) {
+  var ps = people();
+  whoIs(req.card, ps);
+  var b = readBoard();
+  if (!b.oldCopy) return { same: true };
+  var props = PropertiesService.getScriptProperties();
+  var last = Number(props.getProperty('boardFixAt')) || 0;
+  var now = Date.now();
+  if (now - last < 60000) return { later: true };
+  props.setProperty('boardFixAt', String(now));
+  try {
+    rebuildRepairs(b);
+  } catch (e) {
+    props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
+  }
+  writeBoard(b, ps);
+  return { fixed: true };
+}
+
 var SHIFT_WHY = { same: 'Same problem', master: "Master didn't come", part: 'Part not here', new: 'New problem' };
 
 // Each Shift end answer goes into the history of every problem still open on that loom, with its
@@ -2980,7 +3029,8 @@ function ringDue() {
   }
   // The beam check reads many records, so it runs before the lock; its result is saved with it.
   var biram = null;
-  if (!(readBoard().biramAt > now - HOUR)) {
+  var cur = readBoard();
+  if (!(cur.biramAt > now - HOUR)) {
     try {
       biram = {};
       rebuildBiram(biram, now);
@@ -3007,7 +3057,7 @@ function ringDueNow(now, biram, props) {
   } catch (e) {
     props.setProperty('repairError', String((e && e.message) || e).slice(0, 200));
   }
-  var biramChanged = !!biram || JSON.stringify(b.open) !== was;
+  var biramChanged = !!biram || JSON.stringify(b.open) !== was || !!b.oldCopy;
   try {
     waBreakdowns(now, b, people);
     props.deleteProperty('waError');

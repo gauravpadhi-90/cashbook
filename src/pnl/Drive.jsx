@@ -175,9 +175,18 @@ function TimerLine({ timer }) {
   const mins = timer.lastRun ? Math.round((Date.now() - timer.lastRun) / 60000) : -1;
   if (timer.made || mins < 0) return <div class="warn" style="margin:10px 0 0">The repairs timer was off. It is on now: tap Check it works again in 20 minutes.</div>;
   if (mins > 30) return <div class="warn" style="margin:10px 0 0">The repairs timer last ran {mins} minutes ago. It should run every 15 minutes.</div>;
+  // Version 39: the script notices a machine board written by an old copy of it and puts it right.
+  const old = timer.oldCopyAt > Date.now() - 7 * 24 * 3600000;
   return (
+    <>
+    {old && (
+      <div class="warn" style="margin:10px 0 0">
+        ⚠️ An old copy of this Google script wrote the machine board on {new Date(timer.oldCopyAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. This script put it right. To stop it for good: on a computer, open script.google.com › My Projects, open the older copy, tap Triggers (the clock) and delete its triggers.
+      </div>
+    )}
     <p class="small" style="margin:6px 0 0">
       ✓ Repairs timer ran {mins < 1 ? 'just now' : mins + ' min ago'}.{timer.biramError ? ' Purple board problem: ' + timer.biramError : ''}{timer.repairError ? ' Tickets problem: ' + timer.repairError : ''}
     </p>
+    </>
   );
 }

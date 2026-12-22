@@ -1021,6 +1021,20 @@ test('Shift end: why a problem is still open goes into its ticket history, with 
   assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].history.length, d.history.length);
 });
 
+test('a machine board written by an old copy of the script is put right, with the last Shift ends kept', () => {
+  const { w } = factory();
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'ok' } }).saved);
+  const good = w.docs[BOARD];
+  assert.equal(good.handover.m3.worker, 'Ramesh');
+  // The old copy writes the board its way: no version, no Shift ends, no purple looms.
+  w.docs[BOARD] = { board: true, at: Date.now(), open: good.open, faults: [], checks: {}, types: good.types };
+  assert.ok(w.post({ action: 'boardFix', card: cardOf('4444') }).fixed);
+  assert.ok(w.docs[BOARD].ver >= 39);
+  assert.equal(w.docs[BOARD].handover.m3.worker, 'Ramesh');
+  assert.ok(w.docs[BOARD].checks.w1.end > 0);
+  assert.ok(w.post({ action: 'boardFix', card: cardOf('4444') }).same);
+});
+
 test('a breakdown photo or voice opens in the office apps by the safety rules', () => {
   const { w } = factory();
   const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', audio: Buffer.from('v').toString('base64') });

@@ -70,7 +70,8 @@ export function useBoard() {
   }, []);
   const b = useWatch(id ? S('cards', id) : null);
   const d = b.data || {};
-  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {}, handover: d.handover || {} };
+  // old: written by an old copy of the Google script (no version on it), which leaves things out.
+  return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {}, handover: d.handover || {}, old: !!(d.board && !d.ver), at: d.at || 0 };
 }
 
 // This card's own saree faults (sent to him, or sent by him as supervisor).
@@ -822,6 +823,10 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
   const drive = looms.drive;
   const board = useBoard();
   const me = useMe(drive, ids.cardId);
+  // The board was written the old way: ask the script to put it right now (version 39).
+  useEffect(() => {
+    if (board.ready && board.old && drive && ids.cardId) files.jobcard(drive, { action: 'boardFix', card: ids.cardId }).catch(() => {});
+  }, [board.ready, board.old, board.at, drive, ids.cardId]);
   useRingPhone(drive, ids.cardId, me);
   const [sheet, setSheet] = useState(''); // problem | shift | fault
   const [startLoom, setStartLoom] = useState('');
