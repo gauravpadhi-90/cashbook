@@ -41,7 +41,7 @@ function MediaLinks({ url, of, item }) {
     try {
       const kind = of + (what === 'audio' ? 'Audio' : '');
       const ref = what === 'audio' ? item.audio : item.photo;
-      const f = await files.open(url, { kind, path: ['salary', 'jacquard', of === 'breakdown' ? 'breakdowns' : 'faults', item.id], id: ref.id });
+      const f = await files.open(url, { kind, path: ['salary', 'jacquard', of === 'breakdown' ? 'breakdowns' : 'faults', item.id], id: ref.id, size: ref.size });
       window.open(URL.createObjectURL(f.blob), '_blank');
     } catch (e) {
       setErr('⚠️');

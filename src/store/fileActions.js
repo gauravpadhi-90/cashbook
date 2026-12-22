@@ -7,11 +7,13 @@ import { pinAnswer } from '../lib/salary.js';
 
 export function makeFileStore(backend) {
   const trial = backend.mode === 'local';
-  const call = (url, body) => {
+  const call = (url, body, progress) => {
     if (trial) return trialScript(body);
     if (!url) return Promise.reject(codeError('no-drive'));
-    return callScript(url, body);
+    return callScript(url, body, fetch, progress);
   };
+  // What a file is, for the download bar (22 Dec 2026).
+  const iconOf = (kind, what) => (/audio|voice/i.test(String(kind || '') + String(what || '')) ? '🎙️' : /bank|designFile|file/.test(String(kind || '') + String(what || '')) ? '📄' : '📷');
   const token = () => backend.idToken();
 
   return {
@@ -31,8 +33,9 @@ export function makeFileStore(backend) {
       const r = await call(url, { action: 'put', token: await token(), kind, path: path.join('/'), folders, name, mime, data });
       return { id: r.id, size: r.size };
     },
-    async open(url, { kind, path, id }) {
-      const r = await call(url, { action: 'get', token: await token(), kind, path: path.join('/'), id });
+    // size: the file's bytes when the record has them, so the download bar shows how much is left.
+    async open(url, { kind, path, id, size }) {
+      const r = await call(url, { action: 'get', token: await token(), kind, path: path.join('/'), id }, { icon: iconOf(kind), size });
       return { name: r.name, blob: base64ToBlob(r.data, r.mime) };
     },
     async bin(url, { kind, path, id }) {
@@ -115,7 +118,8 @@ export function makeFileStore(backend) {
       return callScript(url, { action: 'notify', report });
     },
     // The job card's repairs, saree faults and shift checks (the script checks the card itself).
-    jobcard(url, body) {
+    // size: for a photo or voice note, its bytes when known (the download bar).
+    jobcard(url, body, size) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
       const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto', 'cardOpen'];
@@ -128,7 +132,8 @@ export function makeFileStore(backend) {
         return backend.recent(['salary', 'jacquard', 'workerPay'], 0, 1000).then((list) => pinAnswer(list, body)).then((r) => (r ? { ok: true, ...r } : Promise.reject(codeError('wrong-pin'))));
       }
       if (!url) return Promise.reject(codeError(trial ? 'trial' : 'no-drive'));
-      return callScript(url, body);
+      const media = ['media', 'staffTaskVoice', 'designGet', 'designJobPhoto'].includes(body.action);
+      return callScript(url, body, fetch, media ? { icon: iconOf(body.action, body.what), size } : null);
     },
     // The photo of a Beam passed report, from the job card without a login.
     async cardPhoto(url, report, blob) {

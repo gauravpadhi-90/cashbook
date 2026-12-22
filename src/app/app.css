@@ -397,3 +397,11 @@ div.f input[type='date'] { display: block; width: 100%; padding: 12px; border: 1
 .applist .app-ic { font-size: 26px; width: 34px; text-align: center; }
 .applist .approw b { display: block; font-size: 17px; }
 .applist .approw small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+/* The download bar (photos, voice notes, files from Google Drive), 22 Dec 2026. */
+.dlbar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(8px + env(safe-area-inset-top)); z-index: 60; background: #222; color: #fff; border-radius: 12px; padding: 8px 12px; min-width: 220px; max-width: 90vw; font-size: 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.dlbar .dltrack { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; }
+.dlbar .dlfill { display: block; height: 6px; width: 0; background: #4ade80; transition: width .2s; }
+.dlbar .dlfill.dlwait { width: 35%; animation: dlmove 1.2s linear infinite; }
+@keyframes dlmove { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .dlbar .dlfill.dlwait { animation: none; width: 100%; opacity: .5; } }

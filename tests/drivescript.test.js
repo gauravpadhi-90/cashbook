@@ -498,6 +498,12 @@ test('the app side: calling the script and its error words', async () => {
   await assert.rejects(callScript('u', {}, async () => ({ json: async () => ({ ok: false, error: 'not-allowed' }) })), { code: 'not-allowed' });
   await assert.rejects(callScript('u', {}, async () => ({ status: 200, json: async () => { throw new Error('html'); } })), { code: 'script-not-web-app' });
   await assert.rejects(callScript('u', {}, async () => { throw new TypeError('Failed to fetch'); }), { code: 'offline' });
+  // A photo coming back is read bit by bit for the download bar (no screen here: nothing drawn).
+  const text = JSON.stringify({ ok: true, data: 'QUJD'.repeat(50) });
+  const bytes = new TextEncoder().encode(text);
+  const parts = [bytes.slice(0, 40), bytes.slice(40)];
+  const streamed = await callScript('u', { action: 'media' }, async () => ({ body: { getReader: () => ({ read: async () => (parts.length ? { done: false, value: parts.shift() } : { done: true }) }) } }), { icon: '📷', size: 150 });
+  assert.equal(streamed.data.length, 200);
   assert.match(fileErrorText({ code: 'push-failed 403: PERMISSION_DENIED' }), /Owner of the Firebase project/);
   assert.match(fileErrorText({ code: 'no-drive' }), /Google Drive is not set up/);
 });

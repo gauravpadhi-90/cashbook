@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 40;
+var VERSION = 41;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1935,6 +1935,8 @@ function summary(d) {
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
     waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
     partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0, partnerIds: d.partnerIds || [],
+    // Version 41: the files' sizes, for the download bar.
+    sizes: { photo: (d.photo && d.photo.size) || 0, audio: (d.audio && d.audio.size) || 0, partPhoto: (d.partPhoto && d.partPhoto.size) || 0 },
     loomIds: loomWorkersOf(d.machineId),
   };
 }

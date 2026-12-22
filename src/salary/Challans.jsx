@@ -266,7 +266,7 @@ function ChallanDetail({ ctx, id, waiting, onEdit, onInvoice, onClose }) {
   async function openPhoto() {
     setOpening(true);
     try {
-      const f = await files.open(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(c.id), id: photo.id });
+      const f = await files.open(ctx.drive, { kind: 'challan', path: CHALLAN_PATH(c.id), id: photo.id, size: photo.size });
       setView(URL.createObjectURL(f.blob));
     } catch (e) {
       toast(fileErrorText(e));

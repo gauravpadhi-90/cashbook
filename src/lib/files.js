@@ -3,7 +3,9 @@
 // carries this login's Firebase token; the script asks Firebase with it whether the login may see
 // or change the record the file belongs to.
 
-export const SCRIPT_VERSION = 40;
+import { dlStart, fileBytes } from './dlProgress.js';
+
+export const SCRIPT_VERSION = 41;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -15,19 +17,45 @@ export function validScriptUrl(url) {
 }
 
 // A plain-text body keeps the request "simple", so the browser sends it without asking first.
-export async function callScript(url, body, fetchFn = fetch) {
-  let res;
+// progress: { icon, size } for a photo, voice note or file coming back: a bar shows how much has come.
+export async function callScript(url, body, fetchFn = fetch, progress = null) {
+  const bar = progress ? dlStart(progress.icon, progress.size) : null;
   try {
-    res = await fetchFn(url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
-  } catch (e) {
-    throw codeError('offline');
+    let res;
+    try {
+      res = await fetchFn(url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
+    } catch (e) {
+      throw codeError('offline');
+    }
+    let j = null;
+    try {
+      j = bar && res.body && res.body.getReader ? JSON.parse(await readWithProgress(res, bar)) : await res.json();
+    } catch (e) {
+      throw codeError(res.status === 404 ? 'script-missing' : 'script-not-web-app');
+    }
+    return answer(j);
+  } finally {
+    if (bar) bar.end();
   }
-  let j = null;
-  try {
-    j = await res.json();
-  } catch (e) {
-    throw codeError(res.status === 404 ? 'script-missing' : 'script-not-web-app');
+}
+
+// Reads the answer bit by bit, telling the bar how much of the file has come.
+async function readWithProgress(res, bar) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let text = '';
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    text += dec.decode(value, { stream: true });
+    bar.update(fileBytes(got));
   }
+  return text + dec.decode();
+}
+
+function answer(j) {
   if (!j || !j.ok) {
     const e = codeError((j && j.error) || 'script-error');
     e.version = (j && j.version) || 0; // an old script still says which version it is

@@ -71,7 +71,7 @@ export async function waitingBankIds() {
 
 // The kept file, as a file the phone can open or share.
 export async function getBankFile(url, group, upload) {
-  const f = await files.open(url, { kind: 'bank', path: UPLOAD_PATH(group, upload.id), id: upload.drive.id });
+  const f = await files.open(url, { kind: 'bank', path: UPLOAD_PATH(group, upload.id), id: upload.drive.id, size: upload.drive.size });
   return { name: upload.file || f.name, mime: f.blob.type, bytes: new Uint8Array(await f.blob.arrayBuffer()) };
 }
 

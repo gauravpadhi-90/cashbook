@@ -104,7 +104,7 @@ function LayoutKey({ tr = fill }) {
 // ---- Opening a version's file from Google Drive ----
 
 async function openVersion(ctx, v) {
-  const f = await files.open(ctx.drive, { kind: 'designFile', path: P('designFiles', v.id), id: v.file.id });
+  const f = await files.open(ctx.drive, { kind: 'designFile', path: P('designFiles', v.id), id: v.file.id, size: v.file.size });
   return new Uint8Array(await f.blob.arrayBuffer());
 }
 
@@ -428,7 +428,7 @@ function VersionRow({ ctx, design, v, latest, onSend }) {
   const showPreview = () => doIt('preview', async () => setPreview(readDesign(await openVersion(ctx, v), v.name)));
   const play = () =>
     doIt('audio', async () => {
-      const f = await files.open(ctx.drive, { kind: 'designAudio', path: P('designFiles', v.id), id: v.audio.id });
+      const f = await files.open(ctx.drive, { kind: 'designAudio', path: P('designFiles', v.id), id: v.audio.id, size: v.audio.size });
       let mime = v.audio.mime || f.blob.type || 'audio/webm';
       if (!/^audio\//.test(mime)) mime = 'audio/webm';
       setAudio(URL.createObjectURL(base64Blob(f.blob, mime)));
@@ -615,7 +615,7 @@ function DesignDetail({ ctx, id, looms, onEdit, onClose }) {
   async function openPhoto() {
     setOpening(true);
     try {
-      const f = await files.open(ctx.drive, { kind: 'designPhoto', path: P('designLib', d.id), id: d.photo.id });
+      const f = await files.open(ctx.drive, { kind: 'designPhoto', path: P('designLib', d.id), id: d.photo.id, size: d.photo.size });
       setPhoto(URL.createObjectURL(f.blob));
     } catch (e) {
       ctx.toast(fileErrorText(e));
@@ -766,7 +766,7 @@ function LoomBoard({ ctx, looms, onOpen }) {
 
   async function openLoaded(j) {
     try {
-      const f = await files.open(ctx.drive, { kind: 'designJob', path: P('designJobs', j.id), id: j.photo.id });
+      const f = await files.open(ctx.drive, { kind: 'designJob', path: P('designJobs', j.id), id: j.photo.id, size: j.photo.size });
       setView(URL.createObjectURL(f.blob));
     } catch (e) {
       ctx.toast(fileErrorText(e));

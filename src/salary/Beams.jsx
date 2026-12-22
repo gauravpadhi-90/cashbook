@@ -742,7 +742,7 @@ function BeamDetail({ ctx, beamId, waiting, onClose, onPass, onFinish }) {
   async function openPhoto() {
     setOpening(true);
     try {
-      const f = await files.open(ctx.drive, { kind: 'beam', path: BEAM_PATH(beam.id), id: photo.id });
+      const f = await files.open(ctx.drive, { kind: 'beam', path: BEAM_PATH(beam.id), id: photo.id, size: photo.size });
       setView(URL.createObjectURL(f.blob));
     } catch (e) {
       toast(fileErrorText(e));

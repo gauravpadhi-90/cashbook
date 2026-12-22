@@ -385,7 +385,7 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
     setShown((s) => ({ ...s, [what]: 'loading' }));
     setWhy('');
     try {
-      const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what });
+      const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what }, item.sizes && item.sizes[what]);
       // Drive may call a voice note video/webm or give no type: a voice note is audio.
       let mime = String(r.mime || '');
       if (what === 'audio' && !/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';
