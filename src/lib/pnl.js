@@ -83,41 +83,84 @@ const daysInYear = (date) => {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
 };
 
-// Electricity units for each day from the DGVCL reading typed each morning (days[date].reading).
-// A day uses the next morning's reading minus its own. When readings are missing in between, the
-// units between two readings are spread evenly over those days. Days after the last reading get
-// an estimate (the average of up to 7 days before it) until the next reading comes.
+// Electricity units for each day from the DGVCL readings (days[date].reading), by the hour (the
+// owner's ask, 22 Dec 2026: the reading is typed at a different time each day). Each reading keeps
+// the time it was taken (days[date].checks.readingAt; older readings count as 9 AM). The units
+// between two readings are shared out by the hours of each day, a day running from 9 AM to 9 AM
+// the next morning, so readings typed at 9 AM give the same units as before. Days after the last
+// reading get an estimate (the hourly use of up to 7 days before it) until the next reading comes.
 // { date: { units, how: 'reading' | 'spread' | 'estimate' | 'down' | 'none', next? } }
+const HOUR_MS = 3600000;
+const DAY_FROM = 9; // a day's electricity counts from 9 AM
+const windowStart = (date) => Date.parse(date + 'T0' + DAY_FROM + ':00:00+05:30');
+const windowOf = (ms) => new Date(ms + 330 * 60000 - DAY_FROM * HOUR_MS).toISOString().slice(0, 10);
+
+// When a reading was taken: the time saved with it, or 9 AM of its date (older readings, or a time
+// that isn't on that date).
+export function readingTime(day, date) {
+  const at = Number(day && day.checks && day.checks.readingAt);
+  const from = Date.parse(date + 'T00:00:00+05:30');
+  return at >= from && at < from + 24 * HOUR_MS ? at : windowStart(date);
+}
+
 export function powerUnits(days, from, to) {
   const reads = Object.keys(days || {})
     .filter((d) => typeof (days[d] || {}).reading === 'number' && isFinite(days[d].reading))
-    .sort()
-    .map((d) => ({ date: d, r: days[d].reading }));
-  const per = {};
+    .map((d) => ({ date: d, r: days[d].reading, t: readingTime(days[d], d) }))
+    .sort((x, y) => x.t - y.t);
+  const per = {}; // window date -> { units, hrs, how, next }
+  const rank = { reading: 1, spread: 2, down: 3 };
   for (let i = 0; i + 1 < reads.length; i++) {
     const a = reads[i];
     const b = reads[i + 1];
-    const n = daysBetween(a.date, b.date);
+    const hours = (b.t - a.t) / HOUR_MS;
+    if (!(hours > 0)) continue;
     const diff = b.r - a.r;
-    for (let k = 0; k < n; k++) {
-      per[addDays(a.date, k)] = diff < 0 ? { units: 0, how: 'down', next: b.date } : { units: r2(diff / n), how: n === 1 ? 'reading' : 'spread', next: b.date };
+    const rate = diff < 0 ? 0 : diff / hours;
+    const how = diff < 0 ? 'down' : hours > 36 ? 'spread' : 'reading';
+    for (let st = a.t; st < b.t; ) {
+      const d = windowOf(st);
+      const end = Math.min(windowStart(addDays(d, 1)), b.t);
+      const h = (end - st) / HOUR_MS;
+      const p = (per[d] = per[d] || { units: 0, hrs: 0, how: 'reading', next: b.date });
+      p.units += rate * h;
+      p.hrs += h;
+      if (rank[how] > rank[p.how]) p.how = how;
+      p.next = b.date;
+      st = end;
     }
   }
-  const last = reads.length ? reads[reads.length - 1].date : null;
-  let avg = null;
-  if (last) {
-    const known = [];
-    for (let k = 1; k <= 7; k++) {
-      const p = per[addDays(last, -k)];
-      if (p && p.how !== 'down') known.push(p.units);
+  const lastRead = reads.length ? reads[reads.length - 1] : null;
+  const last = lastRead ? lastRead.date : null;
+  const lastWin = lastRead ? windowOf(lastRead.t) : null;
+  // The hourly use of the 7 days before the last reading (days the meter went down left out).
+  let avgDay = null;
+  if (lastRead) {
+    let u = 0;
+    let h = 0;
+    for (let k = 0; k <= 7; k++) {
+      const p = per[addDays(lastWin, -k)];
+      if (p && p.how !== 'down') {
+        u += p.units;
+        h += p.hrs;
+      }
     }
-    if (known.length) avg = r2(known.reduce((a, b) => a + b, 0) / known.length);
+    if (h > 0) avgDay = (u / h) * 24;
   }
   const out = {};
   for (const d of datesIn(from, to)) {
-    if (per[d]) out[d] = per[d];
-    else if (last && d >= last) out[d] = avg !== null ? { units: avg, how: 'estimate', last } : { units: 0, how: 'none', last };
-    else out[d] = { units: 0, how: 'none' };
+    const p = per[d];
+    if (p && p.hrs >= 23.99) out[d] = p.how === 'down' ? { units: 0, how: 'down', next: p.next } : { units: r2(p.units), how: p.how, next: p.next };
+    else if (last && d >= lastWin) {
+      // After the last reading: what the meter showed so far that day, the rest an estimate.
+      const got = p ? p.units : 0;
+      const hrs = p ? p.hrs : 0;
+      if (avgDay !== null) out[d] = { units: r2(got + (avgDay * (24 - hrs)) / 24), how: 'estimate', last };
+      else out[d] = hrs > 0 ? { units: r2(got), how: 'estimate', last } : { units: 0, how: 'none', last };
+    } else if (p && p.hrs > 0) {
+      // Before the first reading of the day's hours: the hours the readings cover, made up to a day.
+      out[d] = p.how === 'down' ? { units: 0, how: 'down', next: p.next } : { units: r2((p.units * 24) / p.hrs), how: 'spread', next: p.next };
+    } else out[d] = { units: 0, how: 'none' };
   }
   return out;
 }

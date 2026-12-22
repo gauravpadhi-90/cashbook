@@ -1,5 +1,6 @@
 // Salary maths for the jacquard unit. Money is kept in paise while calculating.
 // Pay periods are half months: "YYYY-MM-1" is the 1st to the 15th, "YYYY-MM-2" the 16th to the month's end.
+import { powerUnits } from './pnl.js';
 import { addDays, lastDayOfMonth, monthDays, shortDate } from './dates.js';
 import { toPaise } from './ledger.js';
 
@@ -425,15 +426,22 @@ export function dayChanges(before, after, names) {
   return out;
 }
 
-// The meter used each day on the reading page: the next morning's reading minus this one's.
-// { date: units } for days that have both readings (a lower next reading gives a negative number).
+// The meter used each day on the reading page: the units of that day (9 AM to 9 AM), shared out
+// by the hour between the readings around it (22 Dec 2026). { date: units } for days the readings
+// cover; a lower next reading gives a negative number.
 export function readingUse(days, monthKeyStr) {
   const out = {};
-  for (const date of monthDays(monthKeyStr)) {
-    const a = days[date] && days[date].reading;
-    const next = days[addDays(date, 1)];
-    const b = next && next.reading;
-    if (typeof a === 'number' && typeof b === 'number') out[date] = r2(b - a);
+  const ds = monthDays(monthKeyStr);
+  const pu = powerUnits(days, ds[0], ds[ds.length - 1]);
+  for (const date of ds) {
+    const p = pu[date];
+    if (p && p.how === 'reading') out[date] = p.units;
+    else if (p && p.how === 'down') {
+      const a = days[date] && days[date].reading;
+      const next = days[addDays(date, 1)];
+      const b = next && next.reading;
+      if (typeof a === 'number' && typeof b === 'number') out[date] = r2(b - a);
+    }
   }
   return out;
 }

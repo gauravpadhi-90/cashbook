@@ -34,6 +34,9 @@ const boxOf = (col, onMachine) => {
   return { kind: col.kind, machineId: onMachine, workerId: col.workerId };
 };
 const READING = { key: 'r', kind: 'pwr', label: 'DGVCL reading' };
+// "16:45" on a date (IST) and back.
+const clockMs = (date, clock) => (/^\d{2}:\d{2}$/.test(clock || '') ? Date.parse(date + 'T' + clock + ':00+05:30') : 0);
+const msClock = (ms) => new Date(ms + 330 * 60000).toISOString().slice(11, 16);
 const m2 = (v) => (v ? String(r2(v)) : '');
 
 function load(key, fallback) {
@@ -131,6 +134,8 @@ export function SheetView({ ctx, mode }) {
   const menus = { openId, setOpenId };
   const [sel, setSel] = useState(null); // { date, key }
   const [buf, setBuf] = useState('');
+  // The time the DGVCL meter was read (22 Dec 2026): kept with the reading, so the units go by the hour.
+  const [readClock, setReadClock] = useState('');
   const [fresh, setFresh] = useState(true); // nothing typed yet: the next number replaces the box
   const [sheet, setSheet] = useState(null);
   const [extra, setExtra] = useState({}); // columns added on this phone that have no entries yet
@@ -156,6 +161,7 @@ export function SheetView({ ctx, mode }) {
     return (day.attendance || {})[col.workerId];
   };
   // The latest reading before a date (to catch a typo: a reading lower than the one before it).
+  const savedReadAt = (date) => Number(days[date] && days[date].checks && days[date].checks.readingAt) || 0;
   const readingBefore = (date) => {
     let found = null;
     for (const [d, day] of Object.entries(days)) {
@@ -204,7 +210,7 @@ export function SheetView({ ctx, mode }) {
 
   // ---- saving one box ----
   // The box shows the new value at once; Firebase saves it in the background.
-  function saveBox(date, col, value, onMachine) {
+  function saveBox(date, col, value, onMachine, at) {
     const before = days[date] || null; // includes boxes still uploading
     if (col.kind === 'inc' && value != null) {
       const other = before && before.incentive && before.incentive[col.workerId];
@@ -215,6 +221,7 @@ export function SheetView({ ctx, mode }) {
     }
     const box = boxOf(col, onMachine);
     if (col.kind === 'inc') box.reason = col.reason;
+    if (col.kind === 'pwr' && at) box.at = at;
     // Filling an empty box needs Add, changing a filled one Edit, emptying it Delete.
     const kind = changeKind(boxValue(before, box), value);
     if (kind && !ctx.can('sal_sheet', kind)) {
@@ -253,7 +260,12 @@ export function SheetView({ ctx, mode }) {
         toast(tr('Check the reading: {value}', { value: buf }));
         return false;
       }
-      if (meterText(rawOf(sel.date, null, selCol)) !== meterText(r.value)) saveBox(sel.date, selCol, r.value, null);
+      const at = clockMs(sel.date, readClock);
+      if (meterText(rawOf(sel.date, null, selCol)) !== meterText(r.value)) saveBox(sel.date, selCol, r.value, null, at);
+      else if (r.value != null && at && at !== savedReadAt(sel.date)) {
+        // Only the time changed.
+        sal.saveDayMark({ date: sel.date, patch: { checks: { readingAt: at } }, change: 'DGVCL reading time ' + readClock, by: name }).catch((e) => toast(errorText(e)));
+      }
       return true;
     }
     const p = parseMeters(buf);
@@ -273,6 +285,7 @@ export function SheetView({ ctx, mode }) {
     if (!col) return;
     setSel({ date, key });
     setBuf(col.kind === 'att' ? '' : meterText(rawOf(date, pg.startsWith('m:') ? pg.slice(2) : null, col)));
+    if (col.kind === 'pwr') setReadClock(msClock(savedReadAt(date) || (date === today ? Date.now() : Date.parse(date + 'T09:00:00+05:30'))));
     setFresh(true);
   }
   const close = () => setSel(null);
@@ -759,7 +772,7 @@ export function SheetView({ ctx, mode }) {
           {tr(page === 'staff'
             ? 'Tap a box, then P, H or A. Totals show days present (a half day counts ½) and days absent.'
             : page === 'power'
-              ? 'Type the DGVCL meter reading every morning at the same time, under that day’s date. Used is the next morning’s reading minus this one. The P&L app works out the electricity from it.'
+              ? 'Type the DGVCL meter reading under that day’s date, with the time it was read (🕒). Used is that day’s units from 9 AM to 9 AM, shared out by the hour between the readings. The P&L app works out the electricity from it.'
               : 'Tap a box to type meters. When a taka was cut in the shift, type it like the book: 18+6. Tap a design box to change the design from that date. Tap a name for its totals.')}
         </p>
       </>
@@ -896,7 +909,8 @@ export function SheetView({ ctx, mode }) {
         <div class="numpad" ref={padRef}>
           <div class="padinfo">
             <div class="padwho">
-              <b>{tr('DGVCL reading')}</b> · {tr('{date} morning', { date: shortDate(sel.date) })}
+              <b>{tr('DGVCL reading')}</b> · {shortDate(sel.date)}{' '}
+              <label class="padtime">🕒 <input type="time" value={readClock} aria-label={tr('Time of the reading')} onInput={(e) => setReadClock(e.target.value)} /></label>
               <br />
               <span class={'sync ' + syncCls}>{syncText}</span>
             </div>
@@ -1013,7 +1027,7 @@ export function SheetView({ ctx, mode }) {
             <MenuItem onSelect={() => goMonth(thisMonth)}>📅 {tr('Go to today')}</MenuItem>
             <MenuItem onSelect={download}>⬇️ {tr('Download Excel ({month})', { month: monthLabel(month) })}</MenuItem>
             <MenuSep />
-            <div class="menu-note">{tr(meterOnly ? 'Type the reading every morning at the same time.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.')}</div>
+            <div class="menu-note">{tr(meterOnly ? 'Type the reading at any time and set the time it was read: the units are shared out by the hour.' : 'Type 18+6 when a taka was cut in the shift: it counts 24 m.')}</div>
           </Menu>
         </div>
         {inDesk && (

@@ -19,10 +19,14 @@ export function cellChange(before, box, value) {
   const after = JSON.parse(JSON.stringify({ meters: b.meters || {}, incentive: b.incentive || {}, attendance: b.attendance || {} }));
   if (typeof b.reading === 'number') after.reading = b.reading;
   // { kind: 'pwr' }: the DGVCL meter reading typed that morning (for the P&L app's electricity).
+  // box.at: when it was read (22 Dec 2026), kept as checks.readingAt so the units go by the hour.
   if (box.kind === 'pwr') {
     if (value == null) delete after.reading;
     else after.reading = value;
-    return { after, patch: { reading: value == null ? DEL : value } };
+    const patch = { reading: value == null ? DEL : value };
+    if (value == null) patch.checks = { readingAt: DEL };
+    else if (box.at > 0) patch.checks = { readingAt: box.at };
+    return { after, patch };
   }
   const w = box.workerId;
   if (box.kind === 'm') {

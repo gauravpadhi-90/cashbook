@@ -600,3 +600,7 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .num .sortbtn { text-align: right; }
 .sortarrow { font-size: 11px; color: var(--primary); }
 .sortbtn:focus-visible { outline: 2px solid var(--primary); }
+
+/* The time the DGVCL meter was read (22 Dec 2026). */
+.padtime { display: inline-flex; align-items: center; gap: 4px; }
+.padtime input { font: inherit; font-size: 15px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; min-height: 32px; }

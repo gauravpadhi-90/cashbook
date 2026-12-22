@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  amountOn, withChange, dayMeters, firstDataDate, categoryCounts, powerUnits, pnlFor, pnlDay, machinesFor,
+  amountOn, withChange, dayMeters, firstDataDate, categoryCounts, powerUnits, readingTime, pnlFor, pnlDay, machinesFor,
   headingOrder, expenseList, FROM_START, POWER_RATE, profitRanking,
 } from '../src/lib/pnl.js';
 import { readingUse, dayChanges } from '../src/lib/salary.js';
@@ -52,6 +52,25 @@ test('electricity units from the morning readings: next − this, gaps spread, t
   assert.equal(one['2026-12-01'].how, 'none'); // waits for the next reading
   assert.deepEqual(powerUnits({}, '2026-12-01', '2026-12-01')['2026-12-01'], { units: 0, how: 'none' });
   assert.deepEqual(readingUse(days, '2026-12'), { '2026-12-02': 9.4 });
+});
+
+test('electricity by the hour: readings at different times are shared out by the hours of each day (9 AM to 9 AM)', () => {
+  const at = (d, hm) => Date.parse(d + 'T' + hm + ':00+05:30');
+  // Read at 9 AM, then 9 PM (12 hours, 60 units), then 9 AM (12 hours, 60 units): 5 an hour.
+  const days = {
+    '2026-12-01': { reading: 1000, checks: { readingAt: at('2026-12-01', '09:00') } },
+    '2026-12-02': { reading: 1060, checks: { readingAt: at('2026-12-01', '21:00') } }, // a time not on its date: 9 AM
+    '2026-12-03': { reading: 1200, checks: { readingAt: at('2026-12-03', '21:00') } },
+  };
+  const p = powerUnits(days, '2026-12-01', '2026-12-03');
+  // 1 Dec 9 AM to 2 Dec 9 AM: 60 units. 2 Dec 9 AM to 3 Dec 9 PM is 36 hours, 140 units: 93.33 for the 2nd.
+  assert.equal(p['2026-12-01'].units, 60);
+  assert.equal(p['2026-12-02'].units, 93.33);
+  assert.equal(p['2026-12-02'].how, 'reading');
+  // The 3rd: 12 hours read (46.67), the other 12 an estimate at the week's hourly use.
+  assert.equal(p['2026-12-03'].how, 'estimate');
+  assert.ok(p['2026-12-03'].units > 46.67);
+  assert.equal(readingTime(days['2026-12-02'], '2026-12-02'), at('2026-12-02', '09:00'));
 });
 
 // A small month: two looms running, one idle, one switched off (the sold Rapier).
