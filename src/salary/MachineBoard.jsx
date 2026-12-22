@@ -4,6 +4,7 @@
 // Used in the job card (Office, the repair people and supervisors) and the office web app.
 import { useEffect, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
+import { base64ToBlob } from '../lib/files.js';
 import { useDriveUrl } from '../app/OneTap.jsx';
 import { machinesListId, ticketsId } from '../lib/salary.js';
 import { machineStatus, boardRows, pendingFor, rowsFor } from '../lib/machineBoard.js';
@@ -57,6 +58,7 @@ const STEP = {
   repaired: 'jhRepaired',
   confirmed: 'jhConfirmed',
   'not repaired': 'jhNotRepaired',
+  'shift end': 'jhShiftEnd',
 };
 
 // Who approved the repair (the last "working" answer), or ''.
@@ -66,24 +68,45 @@ export function approvedBy(t) {
   return '';
 }
 
-function History({ w, t }) {
-  const [open, setOpen] = useState(false);
+// A ticket's history, shown when its line is opened. A Shift end answer shows in the worker's words
+// (Same problem, Master didn't come...) with its voice note.
+function History({ w, t, drive, card, office }) {
   if (!t || !(t.history || []).length) return null;
   return (
     <div class="thist">
-      <button class="linkbtn small" onClick={() => setOpen(!open)}>📜 {w(open ? 'jcHideHistory' : 'jcHistory')}</button>
-      {open && (
-        <ol class="small">
-          {t.history.map((h, i) => (
-            <li key={i}>
-              <span class="muted">{clock(h.at)}</span> · <b>{STEP[h.what] ? w(STEP[h.what]) : h.what}</b>
-              {h.by && h.by !== 'timer' ? ' · ' + h.by : ''}
-              {h.note ? ': ' + h.note : ''}
-            </li>
-          ))}
-        </ol>
-      )}
+      <b class="small">📜 {w('jcHistory')}</b>
+      <ol class="small">
+        {t.history.map((h, i) => (
+          <li key={i}>
+            <span class="muted">{clock(h.at)}</span> · <b>{STEP[h.what] ? w(STEP[h.what]) : h.what}</b>
+            {h.by && h.by !== 'timer' ? ' · ' + h.by : ''}
+            {h.kind ? ': ' + w('jcWhy_' + h.kind) : h.note ? ': ' + h.note : ''}
+            {typeof h.voice === 'number' && (card || office) ? <ShiftVoice w={w} drive={drive} card={card} office={office} id={t.id} n={h.voice} /> : typeof h.voice === 'number' ? ' 🎙️' : null}
+          </li>
+        ))}
+      </ol>
     </div>
+  );
+}
+
+// The voice note a worker spoke at Shift end, fetched through the script when tapped.
+function ShiftVoice({ w, drive, card, office, id, n }) {
+  const [v, setV] = useState('');
+  async function open() {
+    setV('loading');
+    try {
+      const body = { action: 'media', of: 'breakdown', id, what: 'shiftVoice', n };
+      const r = await files.jobcard(drive, office ? { ...body, office } : { ...body, card });
+      let mime = String(r.mime || '');
+      if (!/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';
+      setV(URL.createObjectURL(base64ToBlob(r.data, mime)));
+    } catch (e) {
+      setV('error');
+    }
+  }
+  if (v && v !== 'loading' && v !== 'error') return <audio src={v} controls autoplay />;
+  return (
+    <button class="chipbtn" disabled={v === 'loading'} onClick={open}>{v === 'loading' ? '…' : (v === 'error' ? '⚠️ ' : '') + '▶ ' + w('jcPlay')}</button>
   );
 }
 
@@ -154,7 +177,10 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
   const board = useBoard();
   const now = useNow();
   const [pick, setPick] = useState(null);
+  const [exp, setExp] = useState(null); // the ticket line opened, or null (the default one)
+  const [showClosed, setShowClosed] = useState(false);
   const tickets = useTickets(!!pick);
+  const choose = (m) => { setPick(m); setExp(null); setShowClosed(false); };
   if (!list.ready || !board.ready) return <section class="jcsec mboard"><h3>🏭 {w('jcBoard')}</h3><p class="muted small">…</p></section>;
   const rows = rowsFor(boardRows(list.groups, list.all, w('jcOtherLooms')), names);
   const count = { running: 0, waiting: 0, stopped: 0, biram: 0, grey: 0 };
@@ -196,7 +222,7 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
                     const s = st[m.id];
                     const [cls, icon, word] = LOOK[s.state];
                     return (
-                      <button key={m.id} class={'mbm ' + cls} onClick={() => setPick(m)} aria-label={m.name + ': ' + w(word)}>
+                      <button key={m.id} class={'mbm ' + cls} onClick={() => choose(m)} aria-label={m.name + ': ' + w(word)}>
                         <b>{m.name}</b>
                         <span>{icon}{s.repaired ? ' ✔' : ''}</span>
                       </button>
@@ -219,52 +245,72 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
           )}
           {picked.state === 'grey' && <p>⚪ {w('jcNoPasramiLong')}</p>}
           {!picked.list.length && !picked.beam && picked.state !== 'grey' && <p>✅ {w('jcNoRepair')}</p>}
-          {picked.list.map((b) => (
-            <div class={'repair' + (b.state === 'open' && b.urgent ? ' urgent' : '')} key={b.id}>
-              <div class="row">
-                <b class="grow">{b.state === 'open' ? (b.urgent ? '🚨 ' : '🕒 ') : '✔ '}{b.no ? '#' + b.no + ' · ' : ''}{b.typeName}</b>
-                <span class={'pill ' + (b.state === 'repaired' ? 'good' : b.urgent ? 'bad' : 'warn')}>
-                  {b.state === 'repaired' ? w('jcCheckConfirm') : b.urgent ? w('jcStopped') : w('jcCanWait')}
-                </span>
-              </div>
-              <div class="small"><b>{w('jcPendingFor', { t: pendingFor(b.at, now) })}</b> · {w('jcSince', { t: clock(b.at) })}</div>
-              <div class="small">{w('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
-              {b.state === 'open' && b.startedAt > 0 && <div class="small">🔧 {w('jcOnItSince', { name: b.startedBy || '?', time: pendingFor(b.startedAt, now) })}</div>}
-              {b.state === 'open' && b.stage === 'master' && b.passWhy && b.passWhy !== 'took' && <div class="small">🧑‍🔧 {w(b.passWhy === 'late' ? 'jcPassedLate' : 'jcPassedAsked')}</div>}
-              {b.state === 'repaired' && <div class="small">🔧 {w('jcRepairedByAt', { name: b.repairedBy || '?', t: clock(b.repairedAt) })}</div>}
-              {b.state === 'repaired' && mayConfirm(b) && (
-                <div class="two">
-                  <button class="btn" onClick={() => onConfirm(b, true)}>👍 {w('jcStWorking')}</button>
-                  <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcStNotWorking')}</button>
-                </div>
-              )}
-              {card || office ? (
-                <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={b} />
-              ) : desk ? (
-                <DeskMedia w={w} item={b} />
-              ) : (b.photo || b.audio) ? (
-                <div class="small muted">{b.photo ? '📷 ' : ''}{b.audio ? '🎙️ ' : ''}{w('jcMediaInRepairs')}</div>
-              ) : null}
-              <History w={w} t={ticketOf(b.id)} />
-            </div>
-          ))}
-          {tickets.ready && tickets.list.length > 0 && (
-            <div class="tclosed">
-              <h4>🎫 {w('jcClosedTickets')}</h4>
-              {!closed.length && <p class="small muted">{w('jcNoClosed')}</p>}
-              {closed.map((x) => {
-                const by = approvedBy(x);
-                return (
-                  <div class="repair done" key={x.id}>
-                    <div class="row">
-                      <b class="grow">✔ {x.no ? '#' + x.no + ' · ' : ''}{x.typeName}</b>
-                      <span class="small muted">{clock(x.closedAt || x.at)}</span>
+          {(() => {
+            // One short line per problem; the opened one shows its details, photo, voice and history.
+            // Opened at first: the one he has to check, else the only one.
+            const def = (picked.list.find((b) => b.state === 'repaired' && mayConfirm(b)) || (picked.list.length === 1 ? picked.list[0] : {})).id;
+            const openId = exp === null ? def : exp;
+            return picked.list.map((b) => {
+              const on = openId === b.id;
+              return (
+                <div class={'repair tline' + (b.state === 'open' && b.urgent ? ' urgent' : '')} key={b.id}>
+                  <button class="tlinebtn" aria-expanded={on} onClick={() => setExp(on ? '' : b.id)}>
+                    <b class="grow">{b.state === 'open' ? (b.urgent ? '🚨 ' : '🕒 ') : '✔ '}{b.typeName} · {pendingFor(b.at, now)}</b>
+                    <span class={'pill ' + (b.state === 'repaired' ? 'good' : b.urgent ? 'bad' : 'warn')}>
+                      {b.state === 'repaired' ? w('jcCheckConfirm') : b.urgent ? w('jcStopped') : w('jcCanWait')}
+                    </span>
+                    <span aria-hidden="true">{on ? '▴' : '▾'}</span>
+                  </button>
+                  {on && (
+                    <div class="tbody">
+                      <div class="small">{b.no ? '#' + b.no + ' · ' : ''}{w('jcSince', { t: clock(b.at) })} · {w('jcSentBy', { name: b.reporter })}{b.note ? ': ' + b.note : ''}</div>
+                      {b.state === 'open' && b.startedAt > 0 && <div class="small">🔧 {w('jcOnItSince', { name: b.startedBy || '?', time: pendingFor(b.startedAt, now) })}</div>}
+                      {b.state === 'open' && b.stage === 'master' && b.passWhy && b.passWhy !== 'took' && <div class="small">🧑‍🔧 {w(b.passWhy === 'late' ? 'jcPassedLate' : 'jcPassedAsked')}</div>}
+                      {b.state === 'repaired' && <div class="small">🔧 {w('jcRepairedByAt', { name: b.repairedBy || '?', t: clock(b.repairedAt) })}</div>}
+                      {card || office ? (
+                        <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={b} />
+                      ) : desk ? (
+                        <DeskMedia w={w} item={b} />
+                      ) : (b.photo || b.audio) ? (
+                        <div class="small muted">{b.photo ? '📷 ' : ''}{b.audio ? '🎙️ ' : ''}{w('jcMediaInRepairs')}</div>
+                      ) : null}
+                      <History w={w} t={ticketOf(b.id)} drive={list.drive} card={card} office={office} />
+                      {b.state === 'repaired' && mayConfirm(b) && (
+                        <div class="two">
+                          <button class="btn" onClick={() => onConfirm(b, true)}>👍 {w('jcStWorking')}</button>
+                          <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcStNotWorking')}</button>
+                        </div>
+                      )}
                     </div>
-                    <div class="small">{w('jcSentBy', { name: x.reporter })}{x.note ? ': ' + x.note : ''}</div>
-                    {x.repairedBy && <div class="small">🔧 {w('jhRepaired')} · {x.repairedBy}</div>}
-                    <div class="small">{by ? '✅ ' + w('jcApprovedBy', { name: by }) : '⚠️ ' + w('jcNotApproved')}</div>
-                    {card || office ? <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={x} /> : desk ? <DeskMedia w={w} item={x} /> : null}
-                    <History w={w} t={x} />
+                  )}
+                </div>
+              );
+            });
+          })()}
+          {tickets.ready && closed.length > 0 && (
+            <div class="tclosed">
+              <button class="tlinebtn closedbtn" aria-expanded={showClosed} onClick={() => setShowClosed(!showClosed)}>
+                <b class="grow">🎫 {w('jcClosedN', { n: closed.length })}</b>
+                <span aria-hidden="true">{showClosed ? '▴' : '▾'}</span>
+              </button>
+              {showClosed && closed.map((x) => {
+                const by = approvedBy(x);
+                const on = exp === x.id;
+                return (
+                  <div class="repair done tline" key={x.id}>
+                    <button class="tlinebtn" aria-expanded={on} onClick={() => setExp(on ? '' : x.id)}>
+                      <b class="grow">✔ {x.typeName} · {clock(x.closedAt || x.at)}</b>
+                      <span aria-hidden="true">{on ? '▴' : '▾'}</span>
+                    </button>
+                    {on && (
+                      <div class="tbody">
+                        <div class="small">{x.no ? '#' + x.no + ' · ' : ''}{w('jcSentBy', { name: x.reporter })}{x.note ? ': ' + x.note : ''}</div>
+                        {x.repairedBy && <div class="small">🔧 {w('jhRepaired')} · {x.repairedBy}</div>}
+                        <div class="small">{by ? '✅ ' + w('jcApprovedBy', { name: by }) : '⚠️ ' + w('jcNotApproved')}</div>
+                        {card || office ? <MediaBtns t={w} drive={list.drive} card={card} office={office} of="breakdown" item={x} /> : desk ? <DeskMedia w={w} item={x} /> : null}
+                        <History w={w} t={x} drive={list.drive} card={card} office={office} />
+                      </div>
+                    )}
                   </div>
                 );
               })}

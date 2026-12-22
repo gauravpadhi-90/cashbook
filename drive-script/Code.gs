@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 37;
+var VERSION = 38;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1937,7 +1937,11 @@ function ticketOf(d) {
   var t = summary(d);
   t.closedAt = d.closedAt || 0;
   t.history = (d.history || []).slice(-30).map(function (h) {
-    return { at: h.at || 0, what: String(h.what || ''), by: String(h.by || ''), note: String(h.note || '').slice(0, 120) };
+    var e = { at: h.at || 0, what: String(h.what || ''), by: String(h.by || ''), note: String(h.note || '').slice(0, 120) };
+    // Version 38: a Shift end answer (why it is still not solved) and its voice note's number.
+    if (SHIFT_WHY[h.kind]) e.kind = h.kind;
+    if (typeof h.voice === 'number') e.voice = h.voice;
+    return e;
   });
   return t;
 }
@@ -2561,8 +2565,17 @@ function shiftCheck(req) {
   if (!n) throw new Error('no-looms');
   var date = istDate(0);
   var now = Date.now();
-  ownWrite('salary/jacquard/shiftChecks/' + date + '_' + w.id + '_' + shift, { date: date, workerId: w.id, worker: w.name, shift: shift, at: now, items: items });
+  // Version 38: for a loom that is not OK or has a problem open, why it is still not solved today.
+  var why = {};
+  for (var q in req.why || {}) {
+    if (!(q in items) || !req.why[q] || !SHIFT_WHY[req.why[q].kind]) continue;
+    why[q] = req.why[q];
+  }
+  var whyKinds = {};
+  for (var q2 in why) whyKinds[q2] = why[q2].kind;
+  ownWrite('salary/jacquard/shiftChecks/' + date + '_' + w.id + '_' + shift, { date: date, workerId: w.id, worker: w.name, shift: shift, at: now, items: items, why: whyKinds });
   var b = readBoard();
+  shiftWhyToTickets(b, w, why, now);
   var c = b.checks[w.id] && b.checks[w.id].date === date ? b.checks[w.id] : { date: date, name: w.name };
   c[shift] = now;
   b.checks[w.id] = c;
@@ -2575,6 +2588,50 @@ function shiftCheck(req) {
   for (var id in b.checks) if (b.checks[id].date < addDay(date, -1)) delete b.checks[id];
   writeBoard(b, ps);
   return { saved: true };
+}
+
+var SHIFT_WHY = { same: 'Same problem', master: "Master didn't come", part: 'Part not here', new: 'New problem' };
+
+// Each Shift end answer goes into the history of every problem still open on that loom, with its
+// voice note (kept once per loom) if he spoke one.
+function shiftWhyToTickets(b, w, why, now) {
+  var touched = [];
+  for (var mid in why) {
+    var open = b.open.filter(function (s) { return s.machineId === mid && s.state === 'open'; });
+    for (var i = 0; i < open.length; i++) {
+      var x;
+      try { x = loadBd(open[i].id); } catch (e) { continue; }
+      var d = x.d;
+      if (d.state !== 'open') continue;
+      var h = { at: now, what: 'shift end', by: w.name, kind: why[mid].kind, note: SHIFT_WHY[why[mid].kind] };
+      if (why[mid].audio && (d.voices || []).length < 60) {
+        var ref = null;
+        try {
+          ref = keepMedia(x.path, ['Breakdowns', d.machineName || 'Loom'], istDate(0) + ' ' + cleanName(d.machineName || 'Loom') + ' shift end ' + cleanName(w.name) + ' voice', why[mid].audio, why[mid].audioMime || 'audio/webm');
+        } catch (e) {
+          ref = null;
+        }
+        if (ref) {
+          d.voices = (d.voices || []).concat([ref]);
+          h.voice = d.voices.length - 1;
+        }
+      }
+      d.history = (d.history || []).concat([h]);
+      var id = d.id;
+      delete d.id;
+      ownWrite(x.path, d);
+      d.id = id;
+      b.open = b.open.filter(function (s) { return s.id !== id; });
+      b.open.push(summary(d));
+      touched.push(d);
+    }
+  }
+  if (!touched.length) return;
+  b.open.sort(function (p, q) { return p.at - q.at; });
+  var cur = ownRead(ticketsPath());
+  var ids = touched.map(function (d) { return d.id; });
+  var list = ((cur && cur.list) || []).filter(function (t) { return ids.indexOf(t.id) < 0; });
+  writeTickets(list.concat(touched.map(ticketOf)));
 }
 
 // The photo or voice message of a breakdown or a fault, for whoever it concerns.
@@ -2595,9 +2652,10 @@ function media(req) {
   var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
   var d = ownRead(path);
   if (!d) throw new Error('not-found');
-  var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : d.reporterId === w.id || mayRepair(w, d.type));
+  // Version 38: the workers on the loom (both partners) open a breakdown's photo and voice too.
+  var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : mayConfirm(w, d) || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
-  var ref = (req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : req.what === 'partPhoto' && req.of !== 'fault' ? d.partPhoto : d.photo) || {};
+  var ref = (req.what === 'shiftVoice' && req.of !== 'fault' ? (d.voices || [])[Number(req.n)] : req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : req.what === 'partPhoto' && req.of !== 'fault' ? d.partPhoto : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
   var blob = ourFile(ref.id, path).getBlob();
   return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };

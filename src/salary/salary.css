@@ -570,3 +570,13 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .hub .hubrow b { display: block; font-size: 17px; }
 .hub .hubrow small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .hub .hubbadge { min-width: 18px; height: 20px; padding: 0 7px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; margin-right: 4px; }
+/* Problem lines on a loom's sheet: one short line each, opened to show the details (22 Dec 2026). */
+.repair.tline { padding: 0; margin: 0 0 8px; overflow: hidden; }
+.tlinebtn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tlinebtn b { font-size: 15px; }
+.tline .tbody { padding: 0 10px 10px; border-top: 1px solid var(--line); }
+.tline .tbody > .small { margin-top: 4px; }
+.closedbtn { border-radius: 14px; background: var(--line); margin: 10px 0 8px; }
+.whybox { border: 2px solid var(--bad); border-radius: 12px; padding: 8px; margin: 6px 0 10px; }
+.whybox .stepq { margin: 6px 0; }
+.whybox .stack { margin-top: 8px; }

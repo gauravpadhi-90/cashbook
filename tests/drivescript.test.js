@@ -996,6 +996,31 @@ test('shift checks: each loom Working or Not working (Beam beran, Machine proble
   assert.ok(w.docs[BOARD].checks.w1.start > 0);
 });
 
+test('Shift end: why a problem is still open goes into its ticket history, with a voice note the loom workers can play', () => {
+  const { w } = factory();
+  const day = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  w.docs['salary/jacquard/days/' + day] = { meters: { m3: { w1: 20, w4: 25 } } };
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: false, photo: Buffer.from('jpeg').toString('base64') });
+  // The partner on the loom (not the reporter) opens the photo now.
+  assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('4444'), id: r.id, what: 'photo' }).data, 'base64').toString(), 'jpeg');
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('4444'), shift: 'end', items: { m3: 'stopped', m4: 'ok' }, why: { m3: { kind: 'master', audio: Buffer.from('why').toString('base64') }, m4: { kind: 'same' }, m9: { kind: 'same' } } }).saved);
+  const d = w.docs['salary/jacquard/breakdowns/' + r.id];
+  const h = d.history[d.history.length - 1];
+  assert.equal(h.what, 'shift end');
+  assert.equal(h.kind, 'master');
+  assert.equal(h.by, 'Electric Suresh');
+  assert.equal(h.voice, 0);
+  const rec = w.docs['salary/jacquard/shiftChecks/' + day + '_w4_end'];
+  assert.deepEqual(rec.why, { m3: 'master', m4: 'same' });
+  const tk = w.docs['salary/jacquard/cards/' + sha('cashbook-tickets')].list.find((x) => x.id === r.id);
+  assert.equal(tk.history[tk.history.length - 1].kind, 'master');
+  assert.equal(tk.history[tk.history.length - 1].voice, 0);
+  assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('1111'), id: r.id, what: 'shiftVoice', n: 0 }).data, 'base64').toString(), 'why');
+  // A bad kind is left out.
+  w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'stopped' }, why: { m3: { kind: 'x' } } });
+  assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].history.length, d.history.length);
+});
+
 test('a breakdown photo or voice opens in the office apps by the safety rules', () => {
   const { w } = factory();
   const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', audio: Buffer.from('v').toString('base64') });

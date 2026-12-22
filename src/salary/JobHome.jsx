@@ -512,14 +512,21 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, op
   // Only Shift end: it is also the next worker's shift start.
   const shift = 'end';
   const [marks, setMarks] = useState({});
+  // A loom marked Not OK or Machine problem, or with a problem still open: why it is still not
+  // solved today, one tap (the owner's ask, 22 Dec 2026), and a voice note if he wants.
+  const [why, setWhy] = useState({});
+  const [voices, setVoices] = useState({});
   const [state, setState] = useState('');
-  const all = looms.every((m) => marks[m.id]);
-  // Not working with no breakdown open yet: he can report it now.
-  const problems = looms.filter((m) => marks[m.id] === 'stopped' && !openBd[m.id]);
+  const needWhy = (m) => !!marks[m.id] && (marks[m.id] === 'stopped' || marks[m.id] === 'problem' || !!openBd[m.id]);
+  const all = looms.every((m) => marks[m.id] && (!needWhy(m) || why[m.id]));
+  // Not working with no breakdown open yet, or a new problem: he can report it now.
+  const problems = looms.filter((m) => (marks[m.id] === 'stopped' && !openBd[m.id]) || (needWhy(m) && why[m.id] === 'new'));
   async function save() {
     setState('sending');
     try {
-      await files.jobcard(drive, { action: 'shiftCheck', card, shift, items: marks });
+      const w = {};
+      for (const m of looms) if (needWhy(m) && why[m.id]) w[m.id] = { kind: why[m.id], ...(await mediaFields(null, voices[m.id])) };
+      await files.jobcard(drive, { action: 'shiftCheck', card, shift, items: marks, why: w });
       setState('sent');
     } catch (e) {
       setState(errText(t, e));
@@ -543,13 +550,30 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, op
           <p class="small muted">{t('jcEndIsStart')}</p>
           <p class="stepq">{t('jcCheckLooms')}</p>
           {looms.map((m) => (
-            <div class="checkrow" key={m.id}>
-              <b class="grow">{m.name}</b>
-              {['running', 'stopped'].concat(biram[m.id] ? ['beran'] : [], openBd[m.id] ? ['problem'] : []).map((k) => (
-                <button key={k} class={SHIFT_ST[k][0] + (marks[m.id] === k ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: k })}>
-                  {SHIFT_ST[k][1]} {t(SHIFT_ST[k][2])}
-                </button>
-              ))}
+            <div key={m.id}>
+              <div class="checkrow">
+                <b class="grow">{m.name}</b>
+                {['running', 'stopped'].concat(biram[m.id] ? ['beran'] : [], openBd[m.id] ? ['problem'] : []).map((k) => (
+                  <button key={k} class={SHIFT_ST[k][0] + (marks[m.id] === k ? ' on' : '')} onClick={() => setMarks({ ...marks, [m.id]: k })}>
+                    {SHIFT_ST[k][1]} {t(SHIFT_ST[k][2])}
+                  </button>
+                ))}
+              </div>
+              {needWhy(m) && (
+                <div class="whybox">
+                  {openBd[m.id] && openBd[m.id].typeName && <div class="small muted">{t('jcOpenSince', { t: clock(openBd[m.id].at), what: openBd[m.id].typeName })}</div>}
+                  <p class="stepq">❓ {t('jcWhyToday')}</p>
+                  <div class="kindgrid">
+                    {['same', 'master', 'part', 'new'].map((k) => (
+                      <button key={k} class={why[m.id] === k ? 'on' : ''} onClick={() => setWhy({ ...why, [m.id]: k })}>{t('jcWhy_' + k)}</button>
+                    ))}
+                  </div>
+                  <div class="stack">
+                    <span class="small muted">🎤 {t('jcVoiceIfYouWant')}</span>
+                    <VoiceRec t={t} voice={voices[m.id] || null} onVoice={(v) => setVoices((x) => ({ ...x, [m.id]: v }))} />
+                  </div>
+                </div>
+              )}
             </div>
           ))}
           {state && state !== 'sending' && <p class="small out">{state}</p>}
@@ -895,6 +919,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <section class="alertbox good" key={b.id}>
           <h3>✅ {t('jcRepairedQ', { loom: b.machineName, name: b.repairedBy })}</h3>
           <p class="small">{b.typeName}</p>
+          <MediaBtns t={t} drive={drive} card={ids.cardId} of="breakdown" item={b} />
           <div class="two">
             <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: true })}>👍 {t('jcStWorking')}</button>
             <button class="btn bad" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: false })}>👎 {t('jcStNotWorking')}</button>
@@ -905,6 +930,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <section class="alertbox" key={b.id}>
           <h3>🔧 {t('jcMyOpenQ', { loom: b.machineName, name: b.reporterId === myId ? t('jcYou').toLowerCase() : b.reporter })}</h3>
           <p class="small">{b.typeName}{told[b.id] ? ' · ' + t('jcToldAgain') : ''}</p>
+          <MediaBtns t={t} drive={drive} card={ids.cardId} of="breakdown" item={b} />
           <div class="two">
             <button class="btn good" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdWorking', id: b.id })}>👍 {t('jcWorkingNow')}</button>
             <button class="btn bad" disabled={busy[b.id] || told[b.id]} onClick={() => act(b.id, { action: 'bdNotWorking', id: b.id }).then((ok) => ok && setTold((x) => ({ ...x, [b.id]: true })))}>👎 {t('jcStillNot')}</button>
@@ -1006,7 +1032,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           drive={drive}
           card={ids.cardId}
           looms={myLooms.length ? myLooms : machines}
-          openBd={Object.fromEntries(board.open.filter((b) => b.state === 'open').map((b) => [b.machineId, true]))}
+          openBd={Object.fromEntries(board.open.filter((b) => b.state === 'open').map((b) => [b.machineId, b]))}
           biram={board.biram || {}}
           done={check}
           onClose={() => setSheet('')}
