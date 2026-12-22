@@ -504,6 +504,11 @@ test('the app side: calling the script and its error words', async () => {
   const parts = [bytes.slice(0, 40), bytes.slice(40)];
   const streamed = await callScript('u', { action: 'media' }, async () => ({ body: { getReader: () => ({ read: async () => (parts.length ? { done: false, value: parts.shift() } : { done: true }) }) } }), { icon: '📷', size: 150 });
   assert.equal(streamed.data.length, 200);
+  // A photo going up (a big body): the same answer, and an error still comes back as an error.
+  const big = { action: 'bdReport', photo: 'A'.repeat(40000) };
+  assert.equal((await callScript('u', big, async (url, opts) => ({ json: async () => ({ ok: true, id: 'x', n: opts.body.length }) }))).id, 'x');
+  await assert.rejects(callScript('u', big, async () => ({ json: async () => ({ ok: false, error: 'bad-size' }) })), { code: 'bad-size' });
+  await assert.rejects(callScript('u', big, async () => { throw new TypeError('Failed to fetch'); }), { code: 'offline' });
   assert.match(fileErrorText({ code: 'push-failed 403: PERMISSION_DENIED' }), /Owner of the Firebase project/);
   assert.match(fileErrorText({ code: 'no-drive' }), /Google Drive is not set up/);
 });

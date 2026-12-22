@@ -19,6 +19,9 @@ export function validScriptUrl(url) {
 // A plain-text body keeps the request "simple", so the browser sends it without asking first.
 // progress: { icon, size } for a photo, voice note or file coming back: a bar shows how much has come.
 export async function callScript(url, body, fetchFn = fetch, progress = null) {
+  // A photo, voice note or file going up: an upload bar with its size, then Sent or Not sent.
+  const text = JSON.stringify(body);
+  if (text.length > UP_FROM) return upload(url, text, body, fetchFn);
   const bar = progress ? dlStart(progress.icon, progress.size) : null;
   try {
     let res;
@@ -36,6 +39,36 @@ export async function callScript(url, body, fetchFn = fetch, progress = null) {
     return answer(j);
   } finally {
     if (bar) bar.end();
+  }
+}
+
+const UP_FROM = 30000; // letters: a body this big carries a photo, voice note or file
+
+const upIcon = (b) => (b.audio && !b.photo ? '🎙️' : /bank|designFile|file/.test(String(b.kind || '')) ? '📄' : '📷');
+
+// The browser can't tell how much of a request has gone up without asking Google first (which
+// the script doesn't answer), so the bar shows the size and moves until the script answers.
+async function upload(url, text, body, fetchFn) {
+  const bar = dlStart(upIcon(body), Math.round(text.length * 0.75), true);
+  let ok = false;
+  try {
+    let res;
+    try {
+      res = await fetchFn(url, { method: 'POST', body: text, redirect: 'follow' });
+    } catch (e) {
+      throw codeError('offline');
+    }
+    let j = null;
+    try {
+      j = await res.json();
+    } catch (e) {
+      throw codeError(res.status === 404 ? 'script-missing' : 'script-not-web-app');
+    }
+    const out = answer(j);
+    ok = true;
+    return out;
+  } finally {
+    bar.end(ok);
   }
 }
 
