@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 39;
+var VERSION = 40;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -106,6 +106,8 @@ var ACTIONS = {
   staffList: staffList,
   staffSync: staffSync,
   staffChase: staffChase,
+  supTasks: supTasks,
+  supTaskDone: supTaskDone,
   staffTaskDone: staffTaskDone,
   staffTaskVoice: staffTaskVoice,
   sharedNotify: sharedNotify,
@@ -122,7 +124,7 @@ var ACTIONS = {
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1, supTaskDone: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -3551,6 +3553,57 @@ function staffTask(id) {
   if (!t) throw new Error('no-task');
   t.id = id;
   return t;
+}
+
+// Version 40: the supervisors' My Tasks also show in the Production app's Today, for a login that
+// may see the day sheets (the owner's ask, 22 Dec 2026). Done there is done on the job card too.
+function supLogin(token) {
+  readDoc('salary/jacquard/days/' + istDate(0), token); // not allowed: throws
+}
+
+function supTasks(req) {
+  supLogin(req.token);
+  var ps = people();
+  var sups = supervisors(ps);
+  var now = Date.now();
+  var out = [];
+  listDocs(TASK_LIST).forEach(function (t) {
+    var wid = staffWorker(t);
+    if (!wid || sups.indexOf(wid) < 0 || t.repeat || t.deletedAt || t.status === 'dropped') return;
+    var open = t.status !== 'done';
+    if (!open && !(Number(t.doneAt) > now - STAFF_DONE_FOR)) return;
+    var st = t.staff || {};
+    out.push({
+      id: t.id, worker: ps.byId[wid].name, en: st.en || staffText(t), hi: st.hi || '', or: st.or || '',
+      due: String(t.due || ''), at: Number(t.createdAt) || 0, state: open ? 'open' : 'done', doneAt: open ? 0 : Number(t.doneAt) || 0,
+    });
+  });
+  out.sort(function (a, b) { return a.state === b.state ? a.at - b.at : a.state === 'open' ? -1 : 1; });
+  return { tasks: out.slice(0, 40), supervisors: sups.length };
+}
+
+function supTaskDone(req) {
+  supLogin(req.token);
+  var ps = people();
+  var t = staffTask(req.id);
+  var wid = staffWorker(t);
+  if (!wid || supervisors(ps).indexOf(wid) < 0) throw new Error('not-yours');
+  if (t.status === 'done') return { done: true };
+  var now = Date.now();
+  var st = t.staff || {};
+  var next = {};
+  for (var k in st) next[k] = st[k];
+  next.doneAt = now;
+  next.doneBy = wid;
+  next.doneIn = 'production';
+  var timer = t.timer || {};
+  ownPatch(TASK_LIST + '/' + t.id, { status: 'done', doneAt: now, doneMins: Math.round(Number(timer.mins) || 0), timer: { start: 0, mins: 0 }, staff: next });
+  try {
+    syncStaff(now);
+  } catch (e) {
+    // his job card catches up at the next 15-minute run
+  }
+  return { done: true };
 }
 
 // The master's Chase: the worker's phone sounds again.

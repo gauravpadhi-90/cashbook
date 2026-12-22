@@ -51,6 +51,7 @@ function world(source) {
     if (path.startsWith('salary/jacquard/beamReports/')) return true; // get by id: anyone
     if (path.startsWith('salary/jacquard/beams/') || path === 'salary/jacquard/beamReports') return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('salary/jacquard/challans/')) return ['sup@example.com', 'see@example.com'].includes(email);
+    if (path.startsWith('salary/jacquard/days/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('bank/personal/')) return false;
     if (/^salary\/jacquard\/design(Lib|Files|Jobs)\//.test(path)) return ['sup@example.com', 'see@example.com'].includes(email);
     return false;
@@ -1033,6 +1034,19 @@ test('a machine board written by an old copy of the script is put right, with th
   assert.equal(w.docs[BOARD].handover.m3.worker, 'Ramesh');
   assert.ok(w.docs[BOARD].checks.w1.end > 0);
   assert.ok(w.post({ action: 'boardFix', card: cardOf('4444') }).same);
+});
+
+test("the supervisors' My Tasks show in the Production app's Today, and Done there closes them", () => {
+  const { w } = factory();
+  w.docs['mytasks/me/tasks/taskSSSS11112222'] = { title: 'Check weft stock', note: '', owner: 'w:w3', status: 'open', repeat: null, deletedAt: 0, createdAt: 5, media: [] };
+  w.docs['mytasks/me/tasks/taskWWWW11112222'] = { title: 'Clean loom 3', note: '', owner: 'w:w1', status: 'open', repeat: null, deletedAt: 0, createdAt: 6, media: [] };
+  const r = w.post({ action: 'supTasks', token: SEE });
+  assert.deepEqual(r.tasks.map((x) => [x.id, x.worker, x.state]), [['taskSSSS11112222', 'Sup Anil', 'open']]);
+  assert.equal(w.post({ action: 'supTasks', token: NOBODY }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'supTaskDone', token: SEE, id: 'taskWWWW11112222' }).error, 'not-yours');
+  assert.ok(w.post({ action: 'supTaskDone', token: SEE, id: 'taskSSSS11112222' }).done);
+  assert.equal(w.docs['mytasks/me/tasks/taskSSSS11112222'].status, 'done');
+  assert.equal(w.post({ action: 'supTasks', token: SEE }).tasks[0].state, 'done');
 });
 
 test('a breakdown photo or voice opens in the office apps by the safety rules', () => {

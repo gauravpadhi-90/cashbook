@@ -42,6 +42,13 @@ export function makeFileStore(backend) {
     async register(url, fcm, name) {
       return call(url, { action: 'register', token: await token(), fcm, name });
     },
+    // The supervisors' My Tasks for the Production app's Today (a login that may see the day sheets).
+    async supTasks(url) {
+      return call(url, { action: 'supTasks', token: await token() });
+    },
+    async supTaskDone(url, id) {
+      return call(url, { action: 'supTaskDone', token: await token(), id });
+    },
     async testPush(url) {
       return call(url, { action: 'testPush', token: await token() });
     },

@@ -17,6 +17,8 @@ function sheetDates(dates) {
 
 export function SheetEntries({ today, desk }) {
   const [st, setSt] = useState({ ready: false, r: null, error: false });
+  // On the phone it is one line; the table opens on a tap (22 Dec 2026: the table took half the screen).
+  const [open, setOpen] = useState(!!desk);
   useEffect(() => {
     let live = true;
     const since = Date.parse(addDays(today, -DAYS_BACK) + 'T00:00:00+05:30');
@@ -35,11 +37,19 @@ export function SheetEntries({ today, desk }) {
     return (d === today ? 'today' : d === addDays(today, -1) ? 'yesterday' : dayShort(d)) + ', ' + timeIST(ms);
   };
   const rows = days.slice(0, SHOW_DAYS);
+  if (!open) {
+    return (
+      <button class="card sheetline" onClick={() => setOpen(true)} aria-expanded="false">
+        <span class="grow">📒 {last ? <>Sheet entries: last by <b>{last.by}</b>, {when(last.at)}</> : 'No meters typed in the sheet in the last ' + DAYS_BACK + ' days.'}</span>
+        {rows.length > 0 && <span class="small sheetmore">{SHOW_DAYS} days ▾</span>}
+      </button>
+    );
+  }
   return (
     <div class={desk ? 'panel cr-sheet sheetent' : 'card sheetent'}>
       <div class="row" style="align-items:baseline;gap:8px">
         <h3 class="h3 grow" style="margin:0">📒 Sheet entries</h3>
-        <span class="small muted">last {DAYS_BACK} days</span>
+        {desk ? <span class="small muted">last {DAYS_BACK} days</span> : <button class="linkbtn small" onClick={() => setOpen(false)}>Hide ▴</button>}
       </div>
       <p class="small" style="margin:4px 0 8px">
         {last ? <>Last entry: <b>{last.by}</b>, {when(last.at)}</> : 'No meters typed in the sheet in the last ' + DAYS_BACK + ' days.'}
