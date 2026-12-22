@@ -234,8 +234,8 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
               {b.state === 'repaired' && <div class="small">🔧 {w('jcRepairedByAt', { name: b.repairedBy || '?', t: clock(b.repairedAt) })}</div>}
               {b.state === 'repaired' && mayConfirm(b) && (
                 <div class="two">
-                  <button class="btn" onClick={() => onConfirm(b, true)}>👍 {w('jcYesWorking')}</button>
-                  <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcNotRepaired')}</button>
+                  <button class="btn" onClick={() => onConfirm(b, true)}>👍 {w('jcStWorking')}</button>
+                  <button class="btn bad" onClick={() => onConfirm(b, false)}>👎 {w('jcStNotWorking')}</button>
                 </div>
               )}
               {card || office ? (

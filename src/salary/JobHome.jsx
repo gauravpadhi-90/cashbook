@@ -896,8 +896,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           <h3>✅ {t('jcRepairedQ', { loom: b.machineName, name: b.repairedBy })}</h3>
           <p class="small">{b.typeName}</p>
           <div class="two">
-            <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: true })}>👍 {t('jcYesWorking')}</button>
-            <button class="btn bad" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: false })}>👎 {t('jcNotRepaired')}</button>
+            <button class="btn" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: true })}>👍 {t('jcStWorking')}</button>
+            <button class="btn bad" disabled={busy[b.id]} onClick={() => act(b.id, { action: 'bdConfirm', id: b.id, ok: false })}>👎 {t('jcStNotWorking')}</button>
           </div>
         </section>
       ))}
