@@ -322,6 +322,11 @@ export function MonthView({ ctx }) {
                 {r0.waiting.to !== r0.waiting.from ? ' to ' + shortDate(r0.waiting.to) : ''}, {rs(r0.waiting.cost)}, wait for their meters (they come 3 days later).
               </div>
             )}
+            {(r0.gaps || []).length > 0 && (
+              <div class="small warnbox" style="margin-top:6px">
+                ⚠️ No meters and no stop reason: {r0.gaps.map((g) => g.name + ' on ' + g.dates.slice(0, 5).map(shortDate).join(', ') + (g.dates.length > 5 ? ' and ' + (g.dates.length - 5) + ' more' : '')).join('; ')}. Their earning is left out until the meters or a stop reason are typed in the sheet.
+              </div>
+            )}
             {hasLoans && (
               <div class="three">
                 {[

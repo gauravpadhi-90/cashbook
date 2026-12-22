@@ -292,28 +292,34 @@ test('the P&L with GST: the earning grows by the GST %, the costs stay', async (
   assert.equal(r.totals.earning, 100000);
 });
 
-test('the P&L runs to the last day with every loom typed; the costs after it wait for their meters', () => {
-  // Today is 5 Dec, so 3, 4 and 5 Dec are not due yet; 2 Dec is the newest complete day (nothing
-  // ran before it, so nothing was expected on 1 Dec either).
+test('the P&L runs to the newest day with meters typed; the costs after it wait; looms missing are named', () => {
+  // Today is 5 Dec. 3 Dec has meters for M1 only, so the P&L counts up to 3 Dec and names M2
+  // (it ran on 2 Dec, but has no meters and no stop reason on 3 Dec).
   const r = pnlFor(input, '2026-12-01', '2026-12-31');
-  assert.equal(r.to, '2026-12-02');
-  assert.equal(r.days.length, 2);
+  assert.equal(r.to, '2026-12-03');
+  assert.equal(r.days.length, 3);
+  assert.deepEqual(r.gaps.map((g) => [g.name, g.dates]), [['M2', ['2026-12-03']]]);
   const every = pnlFor(input, '2026-12-01', '2026-12-31', { all: true });
-  const after = every.days.filter((d) => d.date > '2026-12-02');
-  assert.deepEqual(r.waiting, { from: '2026-12-03', to: '2026-12-05', cost: after.reduce((a, d) => a + d.cost, 0) });
+  const after = every.days.filter((d) => d.date > '2026-12-03');
+  assert.deepEqual(r.waiting, { from: '2026-12-04', to: '2026-12-05', cost: after.reduce((a, d) => a + d.cost, 0) });
   assert.equal(r.totals.cost + r.waiting.cost, every.totals.cost);
-  // A single day's page still shows a day not due yet.
+  // A stop reason for M2 on 3 Dec takes it off the list.
+  const stopped = { ...input, days: { ...input.days, '2026-12-03': { ...input.days['2026-12-03'], stops: { m2: 'beam' } } } };
+  assert.equal(pnlFor(stopped, '2026-12-01', '2026-12-31').gaps.length, 0);
+  // A single day's page still shows a day with nothing typed.
   assert.equal(pnlDay(input, '2026-12-04').date, '2026-12-04');
   // A month long past is not cut.
   assert.equal(pnlFor({ ...input, today: '2027-03-01' }, '2026-12-01', '2026-12-31').to, '2026-12-31');
 });
 
 test('which loom and which design makes money, and the meters a day to break even', () => {
+  // Without the 3 Dec meters, the P&L runs to 2 Dec.
+  const inp = { ...input, days: { ...input.days, '2026-12-03': { ...input.days['2026-12-03'], meters: {} } } };
   // 1–2 Dec (the last complete day): M1 wove 44 m of Butta, M2 10 m of Pallu.
-  const r = profitRanking(input, '2026-12-01', '2026-12-31');
+  const r = profitRanking(inp, '2026-12-01', '2026-12-31');
   assert.equal(r.to, '2026-12-02');
   assert.deepEqual(r.rows.map((x) => [x.name, x.meters, x.earning, x.wages]), [['M2', 10, 61000, 36000], ['M1', 44, 176000, 83600]]);
-  const all = pnlFor(input, '2026-12-01', '2026-12-31');
+  const all = pnlFor(inp, '2026-12-01', '2026-12-31');
   assert.equal(r.totals.wages, 119600); // the P&L's meter wages, incentive included
   assert.equal(r.totals.other, all.totals.cost - 119600);
   assert.equal(r.totals.profit, all.totals.result);
@@ -323,14 +329,14 @@ test('which loom and which design makes money, and the meters a day to break eve
   assert.equal(r.breakEven.days, 2);
   assert.equal(r.breakEven.perDay, 27);
   assert.equal(r.breakEven.need, null); // each meter loses money even before the fixed costs
-  const d = profitRanking(input, '2026-12-01', '2026-12-31', 'design');
+  const d = profitRanking(inp, '2026-12-01', '2026-12-31', 'design');
   assert.deepEqual(d.rows.map((x) => x.name), ['Pallu', 'Butta']);
   // Better prices: each meter leaves money after wages and electricity, so there is a break-even.
-  const rich = profitRanking({ ...input, prices: { d1: [{ from: FROM_START, amount: 400 }], d2: [{ from: FROM_START, amount: 600 }] } }, '2026-12-01', '2026-12-31');
+  const rich = profitRanking({ ...inp, prices: { d1: [{ from: FROM_START, amount: 400 }], d2: [{ from: FROM_START, amount: 600 }] } }, '2026-12-01', '2026-12-31');
   const fixed = all.totals.cost - 119600 - all.totals.groups.Electricity;
   const margin = (2360000 - 119600 - all.totals.groups.Electricity) / 54;
   assert.equal(rich.breakEven.margin, Math.round(margin));
   assert.equal(rich.breakEven.fixedPerDay, Math.round(fixed / 2));
   assert.equal(rich.breakEven.need, Math.round(fixed / 2 / margin));
-  assert.equal(profitRanking(input, '2026-12-20', '2026-12-31').rows.length, 0); // nothing due yet
+  assert.equal(profitRanking(inp, '2026-12-20', '2026-12-31').rows.length, 0); // nothing due yet
 });

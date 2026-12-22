@@ -99,6 +99,32 @@ export function lastCompleteDay(days, machines, today) {
   return '';
 }
 
+// The newest date, up to today, with any meters typed (looking back up to 62 days), or ''. The P&L
+// counts up to it (the owner chose on 22 Dec 2026 not to wait for every loom).
+export function lastTypedDay(days, today) {
+  let d = today;
+  for (let i = 0; i < 62; i++, d = addDays(d, -1)) {
+    const day = (days || {})[d];
+    if (day && Object.keys(day.meters || {}).some((mid) => loomMeters(day, mid) > 0)) return d;
+  }
+  return '';
+}
+
+// Looms that ran in the 14 days before but have no meters and no stop reason, on each date from
+// `from` to `to`: [{ id, name, dates: [...] }], by loom.
+export function loomGaps(days, machines, from, to) {
+  const by = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const day = (days || {})[d] || {};
+    const stops = day.stops || {};
+    for (const m of expectedLooms(days, machines, d)) {
+      if (loomMeters(day, m.id) > 0 || stops[m.id]) continue;
+      (by[m.id] = by[m.id] || { id: m.id, name: m.name, dates: [] }).dates.push(d);
+    }
+  }
+  return Object.values(by).sort((a, b) => String(a.name).localeCompare(String(b.name), 'en', { numeric: true }));
+}
+
 // The due days of the last `back` days whose meters are late, oldest first:
 // [{ date, missing: [looms], none: true when nothing at all is typed that day }].
 export function lateDays(days, machines, today, back = 14) {

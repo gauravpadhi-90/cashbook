@@ -10,7 +10,7 @@ import { toPaise } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
 import { emiSeen } from './passbook.js';
 import { passingOn, pasramiPaysOn, fmtInt, beamName } from './beams.js';
-import { lastCompleteDay } from './today.js';
+import { lastTypedDay, loomGaps } from './today.js';
 
 // The P&L three ways: without any loan amount, with the loans' interest, or with interest and
 // principal (the whole EMIs and repayments).
@@ -416,15 +416,15 @@ function oneDay(input, prep, date, pw) {
 
 // The P&L of every day from `from` to `to` (only days from the start date up to today), with a
 // running total, and the totals of the period by heading.
-// The P&L runs to the last day whose meters are all typed (src/lib/today.js: a day's sheet is due 3
-// days later). The costs of the days after it wait for their meters (`waiting`), instead of showing
-// as a loss. all: true takes every day up to today (a single day's page).
+// The P&L runs to the newest day with meters typed (the owner's choice, 22 Dec 2026). The costs of
+// the days after it wait for their meters (`waiting`), instead of showing as a loss; looms with no
+// meters and no stop reason on a counted day are named in `gaps`. all: true takes every day up to today (a single day's page).
 export function pnlFor(input, from, to, { all = false } = {}) {
   const start = input.startDate || from;
   const f = from < start ? start : from;
   const t0 = input.today && to > input.today ? input.today : to;
   // Only recent periods can reach past the last complete day (older months are long typed).
-  const typed = !all && input.today && t0 > addDays(input.today, -70) ? lastCompleteDay(input.days, input.machines, input.today) : '';
+  const typed = !all && input.today && t0 > addDays(input.today, -70) ? lastTypedDay(input.days, input.today) : '';
   const t = typed && t0 > typed ? typed : t0;
   const totals = { meters: 0, earning: 0, cost: 0, result: 0, groups: {}, results: { none: 0, interest: 0, all: 0 }, loan: { interest: 0, principal: 0 } };
   const prep = f <= t0 ? prepare(input) : null;
@@ -437,7 +437,8 @@ export function pnlFor(input, from, to, { all = false } = {}) {
     for (const date of datesIn(wf, t0)) cost += oneDay(input, prep, date, pwW).cost;
     waiting = { from: wf, to: t0, cost };
   }
-  if (f > t) return { from: f, to: t, days: [], totals, order: [], waiting };
+  const gaps = typed && f <= t ? loomGaps(input.days, input.machines, f, t) : [];
+  if (f > t) return { from: f, to: t, days: [], totals, order: [], waiting, gaps };
   const pw = powerUnits(input.days, f, t);
   let running = 0;
   const order = [];
@@ -466,7 +467,7 @@ export function pnlFor(input, from, to, { all = false } = {}) {
     return { Electricity: 100, 'Cash expenses': 101, 'Paid by bank': 102, 'Loan interest': 103, 'Loan principal': 104 }[label] || 50;
   };
   order.sort((a, b) => rank(a) - rank(b));
-  return { from: f, to: t, days, totals, order, waiting };
+  return { from: f, to: t, days, totals, order, waiting, gaps };
 }
 
 export function pnlDay(input, date) {
