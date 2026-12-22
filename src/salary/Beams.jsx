@@ -275,7 +275,7 @@ export function PassingForm({ ctx, machineId, report, onClose, inline }) {
     setBusy(true);
     try {
       const ticked = list.filter((i) => i.on);
-      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report });
+      const { ids, done } = beamStore.savePassing({ machine, date, passer: data.workers[passerId] || null, items: ticked, email: ctx.access.email, by: name, report, beranReports: data.beamReports });
       for (const { slot, id } of ids) {
         const it = items[slot];
         if (it.blob) await queuePhoto({ beamId: id, machineName: machine.name, date, slot, beamNo: it.beamNo, blob: it.blob });

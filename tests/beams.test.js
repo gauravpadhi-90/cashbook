@@ -377,3 +377,22 @@ test('beam beran from the job card: one report per beam until the office answers
   assert.notEqual(id2, id1);
   await assert.rejects(b.sendReport({ card, worker: 'Ramesh Shah', machine: M7, slots: [1], allSlots: [1, 2], today }), { code: 'already-sent' });
 });
+
+test('a Beam pessing closes the open beran request for that beam (and leaves the other beam alone)', async () => {
+  const backend = checked(createLocalBackend());
+  const b = makeBeamStore(backend);
+  const card = 'c'.repeat(64);
+  const M8 = { id: 'm8', name: 'M8', active: true, beams: ['kz', 'bd'] };
+  const r1 = await b.sendReport({ card, worker: 'Ramesh Shah', machine: M8, slots: [1], allSlots: [1, 2], today: '2026-12-22' });
+  const r2 = await b.sendReport({ card, worker: 'Ramesh Shah', machine: M8, slots: [2], allSlots: [1, 2], today: '2026-12-22' });
+  const read = async (id) => ({ id, ...(await backend.read(['salary', 'jacquard', 'beamReports', id])) });
+  const reports = [await read(r1), await read(r2)];
+  const { done } = b.savePassing({
+    machine: M8, date: '2026-12-22', passer: null, items: [{ slot: 1, quality: KZ, colour: '', beamNo: '9', meters: 1000 }],
+    email: 'sup@example.com', by: 'Supervisor', beranReports: reports,
+  });
+  await done;
+  const a = await read(r1);
+  assert.deepEqual([a.state, a.checkedBy, a.beamIds], ['yes', 'Supervisor', []]);
+  assert.equal((await read(r2)).state, 'new');
+});

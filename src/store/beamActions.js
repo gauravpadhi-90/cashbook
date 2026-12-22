@@ -6,6 +6,15 @@ import { NOW, DEL } from './now.js';
 import { patternEnds, slotsText, beamName, beranReportId, overlappingSlotSets } from '../lib/beams.js';
 import { todayIST, addDays } from '../lib/dates.js';
 
+// The open Beam beran requests for a loom that share a beam with the ones getting pessing.
+export function oldBeranReports(reports, machineId, slots) {
+  const want = new Set((slots || []).map(Number));
+  const now = Date.now();
+  return (reports || []).filter(
+    (r) => r && r.state === 'new' && r.kind !== 'pass' && r.machineId === machineId && !(Number(r.at) > now) && (r.slots || []).some((x) => want.has(Number(x))),
+  );
+}
+
 export function makeBeamStore(backend) {
   const S = (...r) => ['salary', 'jacquard', ...r];
   const log = (data) => ({ path: S('log', backend.newId()), mode: 'set', data: { ...data, at: NOW } });
@@ -50,7 +59,10 @@ export function makeBeamStore(backend) {
     // Returns the new ids at once (photos wait under them) and done, when Firebase has it.
     // report: a worker's Beam passed report this passing answers. Its photo becomes each beam's
     // photo, and the report is marked checked (Yes) in the same save.
-    savePassing({ machine, date, passer, items, email, by, report, how, remark }) {
+    // beranReports: the open Beam beran requests (from the job card) still waiting for this loom;
+    // those sent before now for a beam that gets pessing here are closed with it (the owner's choice,
+    // 22 Dec 2026), so the office isn't asked about the old beam after the new one is on.
+    savePassing({ machine, date, passer, items, email, by, report, how, remark, beranReports }) {
       const pasrami = how === 'pasrami';
       const ids = [];
       const writes = [];
@@ -86,6 +98,12 @@ export function makeBeamStore(backend) {
       }
       if (report) {
         writes.push({ path: S('beamReports', report.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: ids.map((x) => x.id) } });
+      }
+      if (!pasrami) {
+        for (const r of oldBeranReports(beranReports, machine.id, items.map((i) => i.slot))) {
+          if (report && r.id === report.id) continue;
+          writes.push({ path: S('beamReports', r.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: [] } });
+        }
       }
       writes.push(log({ action: pasrami ? 'beam-pasrami' : 'beam-pass', name: machine.name, beams: slotsText(items.map((i) => i.slot)), date, by }));
       return { ids, done: backend.commit(writes) };
