@@ -784,6 +784,17 @@ test('breakdowns: who may report, who rings, repaired, confirmed or sent back', 
   assert.equal(w.post({ action: 'bdConfirm', card: cardOf('1111'), id: r.id, ok: true }).state, 'closed');
   assert.equal(w.docs[BOARD].open.length, 0);
   assert.equal(w.docs['salary/jacquard/breakdowns/' + r.id].history.length, 5);
+
+  // The master reports a loom himself and repairs it: the worker running that loom now (meters on it
+  // on its last typed day) is told, sees it on his board and confirms it.
+  const day = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  w.docs['salary/jacquard/days/' + day] = { meters: { m3: { w4: 25 } } };
+  const own = w.post({ action: 'bdReport', card: cardOf('2222'), machineId: 'm3', type: 'loom', urgent: false });
+  assert.deepEqual(w.docs[BOARD].open.find((x) => x.id === own.id).loomIds, ['w4']);
+  w.sent.length = 0;
+  assert.equal(w.post({ action: 'bdRepaired', card: cardOf('2222'), id: own.id }).state, 'repaired');
+  assert.ok(tokensTo(w).includes('e4'));
+  assert.equal(w.post({ action: 'bdConfirm', card: cardOf('4444'), id: own.id, ok: true }).state, 'closed');
 });
 
 test('breakdowns: the 15-minute timer rings again what is due, on the clock hour (3 hours for can-wait)', () => {

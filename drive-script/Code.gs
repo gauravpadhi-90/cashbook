@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 36;
+var VERSION = 37;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -140,6 +140,7 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  LOOM_NOW = null;
   if (e && e.parameter && e.parameter.wa) return waHook(e);
   var req;
   try {
@@ -1904,7 +1905,20 @@ function summary(d) {
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
     waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
     partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0, partnerIds: d.partnerIds || [],
+    loomIds: loomWorkersOf(d.machineId),
   };
+}
+
+// The workers on a loom now (meters on its last typed day, within 10 days), read once a run: both
+// partners see its breakdowns and confirm its repair (the owner's choice, 21-22 Dec 2026).
+var LOOM_NOW = null;
+function loomWorkersOf(mid) {
+  try {
+    if (!LOOM_NOW) LOOM_NOW = lastLoomWorkers();
+    return (LOOM_NOW[mid] || []).slice(0, 4);
+  } catch (e) {
+    return [];
+  }
 }
 
 // ---- Tickets: every machine problem has a number and keeps its history ----
@@ -2036,7 +2050,7 @@ function loomPartner(mid, me) {
 }
 
 function mayConfirm(w, d) {
-  return w.id === d.reporterId || (d.partnerIds || []).indexOf(w.id) >= 0 || w.supervisor;
+  return w.id === d.reporterId || (d.partnerIds || []).indexOf(w.id) >= 0 || loomWorkersOf(d.machineId).indexOf(w.id) >= 0 || w.supervisor;
 }
 
 // A breakdown this card may act on: the repair people of its kind and the supervisors fix it;
@@ -2088,7 +2102,8 @@ function bdRepairedBy(w, id, note, ps) {
   d.history = (d.history || []).concat([{ at: now, what: 'repaired', by: w.name, note: cleanName(req.note || '') }]);
   saveBd(x, readBoard(), ps);
   ring(repairers(ps, d.type, '', 'all'), 'stop', d.id);
-  ring([d.reporterId], 'note', d.id, '✅ ' + d.machineName + ' repaired', w.name + ' says it is repaired. Check it and confirm.', 'home');
+  var tell = [d.reporterId].concat(d.partnerIds || [], loomWorkersOf(d.machineId)).filter(function (id, i, a) { return id && id !== w.id && a.indexOf(id) === i; });
+  ring(tell, 'note', d.id, '✅ ' + d.machineName + ' repaired', w.name + ' says it is repaired. Check it and confirm.', 'home');
   return { state: d.state };
 }
 
@@ -2881,6 +2896,7 @@ function designChecked(req) {
 // Every 15 minutes: rings again what is still open (each clock hour, or 3 hours when it can wait) and a
 // saree fault nobody answered (each 15 minutes, for 2 hours).
 function ringDue() {
+  LOOM_NOW = null;
   var now = Date.now();
   var props = PropertiesService.getScriptProperties();
   props.setProperty('ringTick', String(now));

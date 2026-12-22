@@ -166,7 +166,7 @@ export function MachineBoard({ t, card, office, desk, names, onProblem, warn, me
   const picked = pick && st[pick.id];
   const ticketOf = (id) => tickets.list.find((x) => x.id === id);
   const closed = pick ? tickets.list.filter((x) => x.machineId === pick.id && x.state === 'closed').sort((a, b) => (b.closedAt || b.at) - (a.closedAt || a.at)) : [];
-  const mayConfirm = (b) => onConfirm && me && (me.supervisor || b.reporterId === me.id);
+  const mayConfirm = (b) => onConfirm && me && (me.supervisor || b.reporterId === me.id || (b.partnerIds || []).includes(me.id) || (b.loomIds || []).includes(me.id));
   return (
     <section class="jcsec mboard">
       <h3>🏭 {w('jcBoard')}</h3>

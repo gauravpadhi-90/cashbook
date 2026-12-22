@@ -845,8 +845,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       setReport({ error: errText(t, e) });
     }
   }
-  // His own breakdowns, and those his partner on the loom reported.
-  const mineToSay = (b) => myId && (b.reporterId === myId || (b.partnerIds || []).includes(myId));
+  // His own breakdowns, and those on a loom he runs now (his partner's, or the master's own).
+  const mineToSay = (b) => myId && (b.reporterId === myId || (b.partnerIds || []).includes(myId) || (b.loomIds || []).includes(myId));
   const toConfirm = board.open.filter((b) => b.state === 'repaired' && mineToSay(b));
   // A breakdown he reported that nobody marked repaired yet: he can say it works now, or that it still doesn't.
   const myOpen = board.open.filter((b) => b.state === 'open' && mineToSay(b));
