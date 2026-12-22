@@ -593,3 +593,10 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .today .suptask small { display: block; color: var(--muted); font-size: 12px; }
 .today .suptask.done b { color: var(--good); font-weight: 600; }
 .today .suptask .btn.small { padding: 10px 12px; font-size: 14px; white-space: nowrap; }
+
+/* Tap a heading to sort (Beams tables, 22 Dec 2026). */
+.sortth { padding: 0 !important; }
+.sortbtn { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 6px; min-height: 36px; cursor: pointer; font-weight: 700; white-space: nowrap; }
+.num .sortbtn { text-align: right; }
+.sortarrow { font-size: 11px; color: var(--primary); }
+.sortbtn:focus-visible { outline: 2px solid var(--primary); }

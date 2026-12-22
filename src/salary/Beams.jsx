@@ -17,6 +17,7 @@ import { NOT_ALLOWED } from '../lib/access.js';
 import { Sheet, Menu, MenuItem, MenuSep, PhotoViewer, run, errorText } from '../app/ui.jsx';
 import { inDesk } from '../app/desk.js';
 import { useNarrow } from '../app/narrow.js';
+import { sortRows, nextSort } from '../lib/tableSort.js';
 
 // The Beams tab (Production and Salary apps): each machine's beams and where they stand, Beam
 // finished reports to check, passings with their beam card photos, and each month's list.
@@ -948,6 +949,45 @@ function BeamChip({ b, st, f, t }) {
   return <span class="chip ok">{t('Running')}</span>;
 }
 
+// A heading that sorts its table when tapped: ▲ low to high, ▼ high to low.
+function SortTh({ k, label, sort, onSort, num, cls }) {
+  const on = sort.key === k;
+  return (
+    <th class={(num ? 'num ' : '') + (cls || '') + ' sortth'} aria-sort={on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
+      <button class="sortbtn" onClick={() => onSort(k)}>{label}<span class="sortarrow" aria-hidden="true">{on ? (sort.dir > 0 ? ' ▲' : ' ▼') : ' ↕'}</span></button>
+    </th>
+  );
+}
+
+// The value a column sorts by. Status: beran first, then the fewest days left.
+function beamVal(r, key) {
+  if (key === 'machine') return r.m.name;
+  if (key === 'beam') return r.s.name;
+  if (!r.b) return null;
+  if (key === 'quality') return r.b.qualityName || (r.s.quality && r.s.quality.name) || null;
+  if (key === 'beamNo') return r.b.beamNo || null;
+  if (key === 'meters') return r.b.meters > 0 ? r.b.meters : null;
+  if (key === 'woven') return r.st.meters;
+  if (key === 'left') return r.f && r.f.left !== null ? r.f.left : null;
+  if (key === 'date') return r.b.date || null;
+  if (key === 'type') return isPasrami(r.b) ? 'Pasrami' : 'Pessing';
+  if (key === 'status') return r.st.state === 'finished' ? -1 : r.f ? (r.f.level === 'due' ? 0 : r.f.daysLeft || 999) : null;
+  return null;
+}
+
+function passVal(b, key) {
+  if (key === 'date') return b.date || null;
+  if (key === 'machine') return b.machineName || null;
+  if (key === 'beam') return beamName(b.slot);
+  if (key === 'beamNo') return b.beamNo || null;
+  if (key === 'quality') return b.qualityName || null;
+  if (key === 'colour') return b.colour || null;
+  if (key === 'meters') return b.meters > 0 ? b.meters : null;
+  if (key === 'passer') return b.passerName || null;
+  if (key === 'beran') return (b.finished && b.finished.date) || null;
+  return null;
+}
+
 export function BeamsView({ ctx }) {
   const { data, today, toast, t } = ctx;
   const canAdd = ctx.can('sal_beam', 'add');
@@ -960,6 +1000,11 @@ export function BeamsView({ ctx }) {
   const [pasPay, setPasPay] = useState(false);
   const [openId, setOpenId] = useState('');
   const [fresh, setFresh] = useState(0);
+  // Tap a heading to sort (22 Dec 2026). By machine the beams of a loom stay together.
+  const [sortB, setSortB] = useState({ key: 'machine', dir: 1 });
+  const [sortP, setSortP] = useState({ key: '', dir: 1 });
+  const onSortB = (k) => setSortB((c) => nextSort(c, k));
+  const onSortP = (k) => setSortP((c) => nextSort(c, k));
   const menus = { openId, setOpenId };
   const waiting = useWaiting();
   // On a phone the tables keep the columns that matter (loom, beam, meters left, beran); a tap opens the rest.
@@ -972,7 +1017,29 @@ export function BeamsView({ ctx }) {
   const withBeams = machines.filter(hasBeams);
   const without = machines.filter((m) => !hasBeams(m));
   const reports = openReports(data.beamReports);
-  const list = useMemo(() => monthPassings(data.beams, month), [data.beams, month]);
+  const list0 = useMemo(() => monthPassings(data.beams, month), [data.beams, month]);
+  const list = sortP.key ? sortRows(list0, sortP.key, sortP.dir, passVal) : list0;
+  // Every beam slot of every loom with beams, as table rows.
+  const beamRowsNow = useMemo(
+    () =>
+      withBeams.flatMap((m) => {
+        const cur = currentBeams(data.beams, m.id);
+        const slots = machineBeams(m, data.beamQualities);
+        const anyRunning = Object.values(cur).some((b) => !(b.finished && b.finished.date));
+        return slots.map((s, i) => {
+          const b = cur[s.slot];
+          const st = beamStatus(b, data.days, today);
+          const f = b && st.state === 'running' ? beamLeft({ beam: b, days: data.days, today }) : null;
+          return { key: m.id + ':' + s.slot, m, s, i, span: slots.length, anyRunning, b, st, f };
+        });
+      }),
+    [data.beams, data.days, data.beamQualities, data.machineList, today],
+  );
+  const grouped = sortB.key === 'machine';
+  // By machine: whole looms in order (high to low turns the looms round, beams stay in slot order).
+  const shownRows = grouped
+    ? sortRows(withBeams, 'machine', sortB.dir, (m) => m.name).flatMap((m) => beamRowsNow.filter((r) => r.m.id === m.id))
+    : sortRows(beamRowsNow, sortB.key, sortB.dir, beamVal);
   // Beam pasrami payments: the Salary app with the pay tick (not the Production link).
   const seesPasPay = !ctx.production && ctx.can('sal_pay');
   const pasUnpaid = seesPasPay ? unpaidPasrami(data.beams, data.pasramiPays) : [];
@@ -1047,29 +1114,26 @@ export function BeamsView({ ctx }) {
         <div class="card tablecard">
           <table class="ctable btable bnarrow">
             <thead>
-              <tr><th>{t('Loom')}</th><th>{t('Beam')}</th><th class="num">{t('Left')}</th><th>{t('Beran')}</th></tr>
+              <tr>
+                <SortTh k="machine" label={t('Loom')} sort={sortB} onSort={onSortB} />
+                <SortTh k="beam" label={t('Beam')} sort={sortB} onSort={onSortB} />
+                <SortTh k="left" label={t('Left')} sort={sortB} onSort={onSortB} num />
+                <SortTh k="status" label={t('Beran')} sort={sortB} onSort={onSortB} />
+              </tr>
             </thead>
             <tbody>
-              {withBeams.flatMap((m) => {
-                const cur = currentBeams(data.beams, m.id);
-                const slots = machineBeams(m, data.beamQualities);
-                const span = slots.length;
-                return slots.map((s, i) => {
-                  const b = cur[s.slot];
-                  const st = beamStatus(b, data.days, today);
-                  const f = b && st.state === 'running' ? beamLeft({ beam: b, days: data.days, today }) : null;
-                  const mark = b ? (waiting.includes(b.id) ? ' ⏳' : '') : '';
-                  // A tap opens the beam; a slot with no beam yet opens a new pessing on that loom.
-                  const open = () => (b ? setDetail(b.id) : canAdd && setForm({ machineId: m.id }));
-                  return (
-                    <tr key={m.id + ':' + s.slot} class={(i < span - 1 ? 'cont' : '') + (b ? '' : ' nob')} tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
-                      {i === 0 && <td class="no" rowSpan={span}>{m.name}</td>}
-                      <td>{s.name.replace(' beam', '')}{mark}</td>
-                      <td class="num">{f && f.left !== null ? fmtInt(f.left) : '–'}</td>
-                      <td class="st"><BeamChip b={b} st={st} f={f} t={t} /></td>
-                    </tr>
-                  );
-                });
+              {shownRows.map(({ key, m, s, i, span, b, st, f }) => {
+                const mark = b ? (waiting.includes(b.id) ? ' ⏳' : '') : '';
+                // A tap opens the beam; a slot with no beam yet opens a new pessing on that loom.
+                const open = () => (b ? setDetail(b.id) : canAdd && setForm({ machineId: m.id }));
+                return (
+                  <tr key={key} class={(grouped && i < span - 1 ? 'cont' : '') + (b ? '' : ' nob')} tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
+                    {(!grouped || i === 0) && <td class="no" rowSpan={grouped ? span : 1}>{m.name}</td>}
+                    <td>{s.name.replace(' beam', '')}{mark}</td>
+                    <td class="num">{f && f.left !== null ? fmtInt(f.left) : '–'}</td>
+                    <td class="st"><BeamChip b={b} st={st} f={f} t={t} /></td>
+                  </tr>
+                );
               })}
             </tbody>
           </table>
@@ -1080,44 +1144,48 @@ export function BeamsView({ ctx }) {
         <div class="card tablecard tscroll">
           <table class="ctable btable">
             <thead>
-              <tr><th>{t('Machine')}</th><th>{t('Beam')}</th><th>{t('Quality')}</th><th>{t('Beam no.')}</th><th class="num">{t('Meters')}</th><th class="num">{t('Woven')}</th><th class="num">{t('Left')}</th><th>{t('Date')}</th><th>{t('Type')}</th><th>{t('Status')}</th>{(canAdd || canEdit) && <th aria-label="Actions"></th>}</tr>
+              <tr>
+                <SortTh k="machine" label={t('Machine')} sort={sortB} onSort={onSortB} />
+                <SortTh k="beam" label={t('Beam')} sort={sortB} onSort={onSortB} />
+                <SortTh k="quality" label={t('Quality')} sort={sortB} onSort={onSortB} />
+                <SortTh k="beamNo" label={t('Beam no.')} sort={sortB} onSort={onSortB} />
+                <SortTh k="meters" label={t('Meters')} sort={sortB} onSort={onSortB} num />
+                <SortTh k="woven" label={t('Woven')} sort={sortB} onSort={onSortB} num />
+                <SortTh k="left" label={t('Left')} sort={sortB} onSort={onSortB} num />
+                <SortTh k="date" label={t('Date')} sort={sortB} onSort={onSortB} />
+                <SortTh k="type" label={t('Type')} sort={sortB} onSort={onSortB} />
+                <SortTh k="status" label={t('Status')} sort={sortB} onSort={onSortB} />
+                {(canAdd || canEdit) && <th aria-label="Actions"></th>}
+              </tr>
             </thead>
             <tbody>
-              {withBeams.flatMap((m) => {
-                const cur = currentBeams(data.beams, m.id);
-                const slots = machineBeams(m, data.beamQualities);
-                const anyRunning = Object.values(cur).some((b) => !(b.finished && b.finished.date));
-                const span = slots.length;
-                return slots.map((s, i) => {
-                  const b = cur[s.slot];
-                  const st = beamStatus(b, data.days, today);
-                  const f = b && st.state === 'running' ? beamLeft({ beam: b, days: data.days, today }) : null;
-                  const mark = b ? (waiting.includes(b.id) ? ' ⏳' : b.photo && b.photo.state === 'kept' ? ' 📷' : '') : '';
-                  const open = () => b && setDetail(b.id);
-                  return (
-                    <tr key={m.id + ':' + s.slot} class={(i < span - 1 ? 'cont' : '') + (b ? '' : ' nob')} tabIndex={b ? 0 : -1} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
-                      {i === 0 && <td class="no" rowSpan={span}>{m.name}</td>}
-                      <td>{s.name.replace(' beam', '')}</td>
-                      <td>{b ? b.qualityName || (s.quality && s.quality.name) || '–' : s.quality ? s.quality.name : '–'}</td>
-                      <td>{b && b.beamNo ? b.beamNo : '–'}</td>
-                      <td class="num">{b && b.meters > 0 ? fmtInt(b.meters) : '–'}</td>
-                      <td class="num">{b ? fmtInt(st.meters) : '–'}</td>
-                      <td class="num">{f && f.left !== null ? fmtInt(f.left) : '–'}</td>
-                      <td class="dt">{b ? shortDate(b.date) : '–'}</td>
-                      <td>{b ? (isPasrami(b) ? 'Pasrami' : t('Pessing')) : '–'}</td>
-                      <td class="st">
-                        <BeamChip b={b} st={st} f={f} t={t} />
-                        {mark}
+              {shownRows.map(({ key, m, s, i, span, anyRunning, b, st, f }) => {
+                const mark = b ? (waiting.includes(b.id) ? ' ⏳' : b.photo && b.photo.state === 'kept' ? ' 📷' : '') : '';
+                const open = () => b && setDetail(b.id);
+                const first = !grouped || i === 0;
+                return (
+                  <tr key={key} class={(grouped && i < span - 1 ? 'cont' : '') + (b ? '' : ' nob')} tabIndex={b ? 0 : -1} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
+                    {first && <td class="no" rowSpan={grouped ? span : 1}>{m.name}</td>}
+                    <td>{s.name.replace(' beam', '')}</td>
+                    <td>{b ? b.qualityName || (s.quality && s.quality.name) || '–' : s.quality ? s.quality.name : '–'}</td>
+                    <td>{b && b.beamNo ? b.beamNo : '–'}</td>
+                    <td class="num">{b && b.meters > 0 ? fmtInt(b.meters) : '–'}</td>
+                    <td class="num">{b ? fmtInt(st.meters) : '–'}</td>
+                    <td class="num">{f && f.left !== null ? fmtInt(f.left) : '–'}</td>
+                    <td class="dt">{b ? shortDate(b.date) : '–'}</td>
+                    <td>{b ? (isPasrami(b) ? 'Pasrami' : t('Pessing')) : '–'}</td>
+                    <td class="st">
+                      <BeamChip b={b} st={st} f={f} t={t} />
+                      {mark}
+                    </td>
+                    {(canAdd || canEdit) && first && (
+                      <td class="act" rowSpan={grouped ? span : 1} onClick={(e) => e.stopPropagation()}>
+                        {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ {t('Pessing')}</button>}
+                        {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>{t('Mark beran')}</button>}
                       </td>
-                      {(canAdd || canEdit) && i === 0 && (
-                        <td class="act" rowSpan={span} onClick={(e) => e.stopPropagation()}>
-                          {canAdd && <button class="btn small alt" onClick={() => setForm({ machineId: m.id })}>＋ {t('Pessing')}</button>}
-                          {canEdit && anyRunning && <button class="linkbtn" onClick={() => setFinish(m)}>{t('Mark beran')}</button>}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                });
+                    )}
+                  </tr>
+                );
               })}
             </tbody>
           </table>
@@ -1136,9 +1204,26 @@ export function BeamsView({ ctx }) {
           <table class={'ctable btable' + (narrow ? ' bnarrow' : '')}>
             <thead>
               {narrow ? (
-                <tr><th>{t('Date')}</th><th>{t('Loom')}</th><th>{t('Beam')}</th><th class="num">{t('Meters')}</th><th class="ph" aria-label="Photo">📷</th></tr>
+                <tr>
+                  <SortTh k="date" label={t('Date')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="machine" label={t('Loom')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="beam" label={t('Beam')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="meters" label={t('Meters')} sort={sortP} onSort={onSortP} num />
+                  <th class="ph" aria-label="Photo">📷</th>
+                </tr>
               ) : (
-                <tr><th>{t('Date')}</th><th>{t('Machine')}</th><th>{t('Beam')}</th><th>{t('Beam no.')}</th><th>{t('Quality')}</th><th>{t('Colour')}</th><th class="num">{t('Meters')}</th><th>{t('Passer')}</th><th>{t('Beran')}</th><th class="ph" aria-label="Photo">📷</th></tr>
+                <tr>
+                  <SortTh k="date" label={t('Date')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="machine" label={t('Machine')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="beam" label={t('Beam')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="beamNo" label={t('Beam no.')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="quality" label={t('Quality')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="colour" label={t('Colour')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="meters" label={t('Meters')} sort={sortP} onSort={onSortP} num />
+                  <SortTh k="passer" label={t('Passer')} sort={sortP} onSort={onSortP} />
+                  <SortTh k="beran" label={t('Beran')} sort={sortP} onSort={onSortP} />
+                  <th class="ph" aria-label="Photo">📷</th>
+                </tr>
               )}
             </thead>
             <tbody>
