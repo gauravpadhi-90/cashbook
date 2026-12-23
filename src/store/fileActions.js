@@ -19,7 +19,7 @@ export function makeFileStore(backend) {
     return callScript(url, body, fetch, progress);
   };
   // What a file is, for the download bar (22 Dec 2026).
-  const iconOf = (kind, what) => (/audio|voice/i.test(String(kind || '') + String(what || '')) ? '🎙️' : /bank|designFile|file/.test(String(kind || '') + String(what || '')) ? '📄' : '📷');
+  const iconOf = (kind, what) => (/video/i.test(String(kind || '') + String(what || '')) ? '🎥' : /audio|voice/i.test(String(kind || '') + String(what || '')) ? '🎙️' : /bank|designFile|file/.test(String(kind || '') + String(what || '')) ? '📄' : '📷');
   const token = () => backend.idToken();
 
   return {
@@ -159,7 +159,7 @@ export function makeFileStore(backend) {
       const media = ['media', 'staffTaskVoice', 'staffTaskMedia', 'designGet', 'designJobPhoto'].includes(body.action);
       const get = () => callScript(url, body, fetch, media ? { icon: iconOf(body.action, body.what), size } : null);
       // A photo or voice note opened once is kept on the phone for 7 days (not design files or videos).
-      const keep = media && !(body.action === 'designGet' && body.what !== 'audio');
+      const keep = media && body.what !== 'video' && !(body.action === 'designGet' && body.what !== 'audio');
       if (!keep) return get();
       return kept(mediaKey(body), get, hold);
     },

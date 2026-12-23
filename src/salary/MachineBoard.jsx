@@ -120,23 +120,23 @@ function DeskMedia({ w, item }) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
     try {
       // The board keeps only whether there is a photo or voice; the record has the file's id.
-      let ref = what === 'audio' ? item.audio : item.photo;
+      let ref = item[what];
       if (!(ref && ref.id)) {
         const d = await backend.read(['salary', 'jacquard', 'breakdowns', item.id]);
-        ref = d && (what === 'audio' ? d.audio : d.photo);
+        ref = d && d[what];
       }
       if (!(ref && ref.id)) throw new Error('no-file');
-      const f = await files.open(url, { kind: what === 'audio' ? 'breakdownAudio' : 'breakdown', path: ['salary', 'jacquard', 'breakdowns', item.id], id: ref.id, size: ref.size, hold: item.state !== 'closed' });
+      const f = await files.open(url, { kind: what === 'audio' ? 'breakdownAudio' : what === 'video' ? 'breakdownVideo' : 'breakdown', path: ['salary', 'jacquard', 'breakdowns', item.id], id: ref.id, size: ref.size, hold: item.state !== 'closed' });
       setShown((s) => ({ ...s, [what]: URL.createObjectURL(f.blob) }));
     } catch (e) {
       setShown((s) => ({ ...s, [what]: 'error' }));
     }
   }
   const has = (what) => {
-    const ref = what === 'audio' ? item.audio : item.photo;
+    const ref = item[what];
     return !!(ref && (ref === true || ref.id));
   };
-  if (!has('photo') && !has('audio')) return null;
+  if (!has('photo') && !has('audio') && !has('video')) return null;
   const done = (v) => v && v !== 'loading' && v !== 'error';
   const btn = (what, label) =>
     done(shown[what]) ? null : (
@@ -149,7 +149,9 @@ function DeskMedia({ w, item }) {
       <div class="chips">
         {has('photo') && btn('photo', '📷')}
         {has('audio') && btn('audio', '▶ ' + w('jcPlay'))}
+        {has('video') && btn('video', '🎥 ' + w('jcWatch'))}
       </div>
+      {done(shown.video) && <video class="cartphoto" src={shown.video} controls playsInline autoplay />}
       {done(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
       {done(shown.audio) && <Voice t={w} src={shown.audio} autoplay />}
     </div>

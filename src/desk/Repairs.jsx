@@ -39,8 +39,8 @@ function MediaLinks({ url, of, item }) {
     setBusy(what);
     setErr('');
     try {
-      const kind = of + (what === 'audio' ? 'Audio' : '');
-      const ref = what === 'audio' ? item.audio : item.photo;
+      const kind = of + (what === 'audio' ? 'Audio' : what === 'video' ? 'Video' : '');
+      const ref = item[what];
       const f = await files.open(url, { kind, path: ['salary', 'jacquard', of === 'breakdown' ? 'breakdowns' : 'faults', item.id], id: ref.id, size: ref.size });
       window.open(URL.createObjectURL(f.blob), '_blank');
     } catch (e) {
@@ -51,7 +51,8 @@ function MediaLinks({ url, of, item }) {
   return (
     <span class="nowrap" onClick={(e) => e.stopPropagation()}>
       {item.photo && item.photo.id && <button class="btn small alt" disabled={busy} onClick={() => open('photo')}>{busy === 'photo' ? '…' : '📷'}</button>}{' '}
-      {item.audio && item.audio.id && <button class="btn small alt" disabled={busy} onClick={() => open('audio')}>{busy === 'audio' ? '…' : '▶ Voice'}</button>}
+      {item.audio && item.audio.id && <button class="btn small alt" disabled={busy} onClick={() => open('audio')}>{busy === 'audio' ? '…' : '▶ Voice'}</button>}{' '}
+      {item.video && item.video.id && <button class="btn small alt" disabled={busy} onClick={() => open('video')}>{busy === 'video' ? '…' : '🎥 Video'}</button>}
       {err}
     </span>
   );

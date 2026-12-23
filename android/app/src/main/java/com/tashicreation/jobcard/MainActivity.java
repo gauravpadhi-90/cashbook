@@ -101,7 +101,11 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> back, FileChooserParams p) {
                 if (filesBack != null) filesBack.onReceiveValue(null);
                 filesBack = back;
-                pickPhoto(p != null && p.isCaptureEnabled());
+                boolean video = false;
+                if (p != null && p.getAcceptTypes() != null)
+                    for (String t : p.getAcceptTypes()) if (t != null && t.startsWith("video")) video = true;
+                if (video) pickVideo(p.isCaptureEnabled());
+                else pickPhoto(p != null && p.isCaptureEnabled());
                 return true;
             }
 
@@ -283,6 +287,42 @@ public class MainActivity extends Activity {
         Intent gallery = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         Intent chooser = Intent.createChooser(gallery, "Photo");
         if (photoUri != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
+        try {
+            startActivityForResult(chooser, FILES);
+        } catch (Exception e) {
+            filesBack.onReceiveValue(null);
+            filesBack = null;
+        }
+    }
+
+    // A short breakdown video (23 Dec 2026): the camera records at most 20 seconds at low quality, so
+    // it stays small on the factory signal; or a video already on the phone.
+    private void pickVideo(boolean camera0) {
+        Intent camera = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+        camera.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 20);
+        camera.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0);
+        camera.putExtra(MediaStore.EXTRA_SIZE_LIMIT, 12L * 1024 * 1024);
+        try {
+            File dir = new File(getCacheDir(), "photos");
+            dir.mkdirs();
+            File f = File.createTempFile("video", ".mp4", dir);
+            photoUri = FileProvider.getUriForFile(this, "com.tashicreation.jobcard.files", f);
+            camera.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
+            camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception e) {
+            photoUri = null;
+        }
+        if (camera0) {
+            try {
+                startActivityForResult(camera, FILES);
+                return;
+            } catch (Exception e) {
+                // no camera app: fall back to the chooser
+            }
+        }
+        Intent gallery = new Intent(Intent.ACTION_GET_CONTENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
+        Intent chooser = Intent.createChooser(gallery, "Video");
+        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
         try {
             startActivityForResult(chooser, FILES);
         } catch (Exception e) {

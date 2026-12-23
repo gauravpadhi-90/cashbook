@@ -310,6 +310,35 @@ export function PhotoPick({ t, photo, onPhoto }) {
   );
 }
 
+// A short breakdown video (23 Dec 2026): the phone's camera records it (the Job card app limits it
+// to 20 seconds); sent as it is, up to 12 MB.
+export const VIDEO_MAX = 12 * 1024 * 1024;
+export function VideoPick({ t, video, onVideo }) {
+  const [err, setErr] = useState('');
+  function pick(file) {
+    setErr('');
+    if (!file) return;
+    if (file.size > VIDEO_MAX) {
+      setErr(t('jcVideoBig'));
+      return;
+    }
+    onVideo({ blob: file, mime: /^video\//.test(file.type) ? file.type : 'video/mp4', url: URL.createObjectURL(file) });
+  }
+  return (
+    <>
+      {video && <video class="cartphoto" src={video.url} controls playsInline />}
+      <div class="mediarow">
+        <label class={'btn' + (video ? ' alt' : '')}>
+          🎥 {t('jcVideo')}
+          <input type="file" accept="video/*" capture="environment" style="display:none" onChange={(e) => { pick(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+        </label>
+        {video && <button class="btn bad" onClick={() => onVideo(null)}>🗑️ {t('jcDeleteVideo')}</button>}
+      </div>
+      {err && <p class="small out">⚠️ {err}</p>}
+    </>
+  );
+}
+
 // The voice note player (its own file since 23 Dec 2026).
 export { Voice } from './Voice.jsx';
 import { Voice } from './Voice.jsx';
@@ -411,6 +440,7 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
       const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what }, item.sizes && item.sizes[what], false, hold);
       // Drive may call a voice note video/webm or give no type: a voice note is audio.
       let mime = String(r.mime || '');
+      if (what === 'video' && !/^video\//.test(mime)) mime = 'video/mp4';
       if (what === 'audio' && !/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';
       const url = URL.createObjectURL(base64ToBlob(r.data, mime));
       setShown((s) => ({ ...s, [what]: url }));
@@ -419,7 +449,7 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
       setWhy(e && e.code === 'not-allowed' ? t('jcMediaNotAllowed') : e && e.code === 'preview' ? t('jcPreviewOnly') : t('jcMediaFailed') + (e && e.code ? ' (' + e.code + ')' : ''));
     }
   }
-  if (!item.photo && !item.audio) return null;
+  if (!item.photo && !item.audio && !item.video) return null;
   const btn = (what, label) => {
     const v = shown[what];
     if (v && v !== 'loading' && v !== 'error') return null;
@@ -434,7 +464,9 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
       <div class="chips">
         {item.photo && btn(photoWhat, '📷')}
         {item.audio && btn('audio', '▶ ' + t('jcPlay'))}
+        {item.video && btn('video', '🎥 ' + t('jcWatch'))}
       </div>
+      {shown.video && !['loading', 'error'].includes(shown.video) && <video class="cartphoto" src={shown.video} controls playsInline autoplay />}
       {shown[photoWhat] && !['loading', 'error'].includes(shown[photoWhat]) && <img class="cartphoto" src={shown[photoWhat]} alt="" />}
       {shown.audio && !['loading', 'error'].includes(shown.audio) && <Voice t={t} src={shown.audio} autoplay />}
       {why && <p class="small out">⚠️ {why}</p>}
@@ -442,8 +474,12 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
   );
 }
 
-async function mediaFields(photo, voice) {
+async function mediaFields(photo, voice, video) {
   const out = {};
+  if (video) {
+    out.video = await blobToBase64(video.blob);
+    out.videoMime = video.mime;
+  }
   if (photo) out.photo = await blobToBase64(photo.blob);
   if (voice) {
     out.audio = await blobToBase64(voice.blob);
@@ -462,6 +498,7 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
   const [urgent, setUrgent] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [voice, setVoice] = useState(null);
+  const [video, setVideo] = useState(null);
   const [note, setNote] = useState('');
   const [state, setState] = useState('');
   const machine = machines.find((m) => m.id === mid);
@@ -469,7 +506,7 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
   async function send() {
     setState('sending');
     try {
-      const body = { action: 'bdReport', card, machineId: mid, type, urgent, note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice)) };
+      const body = { action: 'bdReport', card, machineId: mid, type, urgent, note: note.trim().slice(0, 200), ...(await mediaFields(photo, voice, video)) };
       await files.jobcard(drive, body);
       setState('sent');
     } catch (e) {
@@ -511,10 +548,11 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
               <small>{t('jcCanWaitNote')}</small>
             </button>
           </div>
-          <p class="stepq">4️⃣ 📷 🎤</p>
+          <p class="stepq">4️⃣ 📷 🎤 🎥</p>
           <div class="stack">
             <PhotoPick t={t} photo={photo} onPhoto={setPhoto} />
             <VoiceRec t={t} voice={voice} onVoice={setVoice} />
+            <VideoPick t={t} video={video} onVideo={setVideo} />
             <input class="input" placeholder={t('jcNote')} value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
           </div>
           {state && state !== 'sending' && <p class="small out">{state}</p>}

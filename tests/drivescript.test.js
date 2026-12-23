@@ -777,7 +777,8 @@ test('breakdowns: who may report, who rings, repaired, confirmed or sent back', 
   const photo = Buffer.from('jpeg').toString('base64');
   assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'nope' }).error, 'bad-type');
   assert.equal(w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm9', type: 'loom' }).error, 'bad-machine');
-  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true, note: 'Shaft broken', photo, audio, audioMime: 'audio/webm' });
+  const video = Buffer.from('mp4').toString('base64');
+  const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', urgent: true, note: 'Shaft broken', photo, audio, audioMime: 'audio/webm', video, videoMime: 'video/mp4' });
   assert.ok(r.ok && r.id, JSON.stringify(r));
   // The loom fitter and the supervisor ring; not the electrician, not the reporter.
   assert.deepEqual(tokensTo(w).sort(), ['f2', 's3']);
@@ -798,6 +799,9 @@ test('breakdowns: who may report, who rings, repaired, confirmed or sent back', 
   assert.equal(w.post({ action: 'media', card: cardOf('4444'), id: r.id, what: 'audio' }).error, 'not-allowed');
   assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('2222'), id: r.id, what: 'audio' }).data, 'base64').toString(), 'voice');
   assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('1111'), id: r.id, what: 'photo' }).data, 'base64').toString(), 'jpeg');
+  // Version 49: the video, for the same people.
+  assert.equal(w.docs[BOARD].open[0].video, true);
+  assert.equal(Buffer.from(w.post({ action: 'media', card: cardOf('2222'), id: r.id, what: 'video' }).data, 'base64').toString(), 'mp4');
 
   // Only a loom fitter or a supervisor marks it repaired; the rings stop, the reporter hears.
   assert.equal(w.post({ action: 'bdRepaired', card: cardOf('4444'), id: r.id }).error, 'not-allowed');

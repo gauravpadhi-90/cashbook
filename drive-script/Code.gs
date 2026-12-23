@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 48;
+var VERSION = 49;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -43,6 +43,7 @@ var PATHS = {
   report: /^salary\/jacquard\/beamReports\/[A-Za-z0-9]{10,40}$/,
   breakdown: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
   breakdownAudio: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
+  breakdownVideo: /^salary\/jacquard\/breakdowns\/[A-Za-z0-9]{12,40}$/,
   fault: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
   faultAudio: /^salary\/jacquard\/faults\/[A-Za-z0-9]{12,40}$/,
   designFile: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
@@ -229,6 +230,7 @@ function checkPath(kind, path) {
 // upload its statement file in "drive".
 function fileRef(doc, kind) {
   if (kind === 'breakdownAudio' || kind === 'faultAudio' || kind === 'designAudio') return (doc && doc.audio) || {};
+  if (kind === 'breakdownVideo') return (doc && doc.video) || {};
   // A design version keeps its saree file in "file"; a design the woven saree's photo, a loom's
   // design job the photo of the loaded design, in "photo".
   if (kind === 'designFile') return (doc && doc.file) || {};
@@ -1504,6 +1506,8 @@ var HOUR = 3600 * 1000;
 var FAULT_EVERY = 15 * 60 * 1000;
 var FAULT_FOR = 2 * HOUR;
 var MEDIA_BYTES = 2 * 1024 * 1024;
+// A breakdown video (version 49): the phone records at most 20 seconds at low quality.
+var VIDEO_BYTES = 12 * 1024 * 1024;
 var RING_FN = 'ringDue';
 var CARD = /^[0-9a-f]{64}$/;
 var RID = /^[A-Za-z0-9]{12,40}$/;
@@ -1886,10 +1890,10 @@ function writeBoard(b, ps) {
 }
 
 // The voice message or photo sent with a report, kept in Google Drive for that record.
-function keepMedia(path, folders, name, data, mime) {
+function keepMedia(path, folders, name, data, mime, max) {
   if (!data) return null;
   var bytes = Utilities.base64Decode(String(data));
-  if (!bytes.length || bytes.length > MEDIA_BYTES) throw new Error('bad-size');
+  if (!bytes.length || bytes.length > (max || MEDIA_BYTES)) throw new Error(max ? 'video-too-big' : 'bad-size');
   var file = folderFor(folders).createFile(Utilities.newBlob(bytes, cleanMime(mime), cleanName(name)));
   file.setDescription('tashi:' + path);
   return { id: file.getId(), size: bytes.length, mime: cleanMime(mime) };
@@ -1939,13 +1943,13 @@ function summary(d) {
   return {
     id: d.id, machineId: d.machineId, machineName: d.machineName, type: d.type, typeName: d.typeName, urgent: d.urgent,
     state: d.state, reporterId: d.reporterId, reporter: d.reporter, note: d.note || '', at: d.at, nextRing: d.nextRing || 0,
-    repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio,
+    repairedAt: d.repairedAt || 0, repairedBy: d.repairedBy || '', photo: !!d.photo, audio: !!d.audio, video: !!d.video,
     stage: d.stage || 'first', startedAt: d.startedAt || 0, startedBy: d.startedBy || '', startedById: d.startedById || '',
     passedAt: d.passedAt || 0, passWhy: d.passWhy || '', no: d.no || 0,
     waitingAt: d.waitingAt || 0, waitingBy: d.waitingBy || '', waitingNote: d.waitingNote || '', ownerAt: d.ownerAt || 0,
     partPhoto: !!d.partPhoto, nudgedAt: d.nudgedAt || 0, partnerIds: d.partnerIds || [],
     // Version 41: the files' sizes, for the download bar.
-    sizes: { photo: (d.photo && d.photo.size) || 0, audio: (d.audio && d.audio.size) || 0, partPhoto: (d.partPhoto && d.partPhoto.size) || 0 },
+    sizes: { photo: (d.photo && d.photo.size) || 0, audio: (d.audio && d.audio.size) || 0, partPhoto: (d.partPhoto && d.partPhoto.size) || 0, video: (d.video && d.video.size) || 0 },
     loomIds: loomWorkersOf(d.machineId),
   };
 }
@@ -2069,6 +2073,7 @@ function bdReport(req) {
     reporterId: w.id, reporter: w.name, state: 'open', at: now, nextRing: nextRound(now, urgent), rings: 1, calls: 1, stage: 'first',
     photo: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' photo.jpg', req.photo, 'image/jpeg'),
     audio: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    video: keepMedia(path, ['Breakdowns', m.name || 'Loom'], stamp + ' video', req.video, /^video\//.test(String(req.videoMime || '')) ? req.videoMime : 'video/mp4', VIDEO_BYTES),
     history: [{ at: now, what: 'reported', by: w.name }],
     no: nextTicketNo(),
     // His partner on this loom (the other worker on its last meters day) may also say Working now.
@@ -2857,7 +2862,7 @@ function media(req) {
   // Version 38: the workers on the loom (both partners) open a breakdown's photo and voice too.
   var ok = office || (req.of === 'fault' ? w.supervisor || d.workerId === w.id : mayConfirm(w, d) || mayRepair(w, d.type));
   if (!ok) throw new Error('not-allowed');
-  var ref = (req.what === 'shiftVoice' && req.of !== 'fault' ? (d.voices || [])[Number(req.n)] : req.what === 'audio' ? d.audio : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : req.what === 'partPhoto' && req.of !== 'fault' ? d.partPhoto : d.photo) || {};
+  var ref = (req.what === 'shiftVoice' && req.of !== 'fault' ? (d.voices || [])[Number(req.n)] : req.what === 'audio' ? d.audio : req.what === 'video' && req.of !== 'fault' ? d.video : req.what === 'donePhoto' && req.of === 'fault' ? d.donePhoto : req.what === 'partPhoto' && req.of !== 'fault' ? d.partPhoto : d.photo) || {};
   if (!ref.id) throw new Error('not-found');
   var blob = ourFile(ref.id, path).getBlob();
   return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
@@ -3989,7 +3994,7 @@ var WA_FEATURES = [
     what: 'A breakdown nobody has started in 10 minutes goes to the repair people on WhatsApp; after 30 minutes to the supervisors too. The Job card app keeps ringing as now.',
     // Version 48 (owner, 23 Dec 2026): the message ends with the facts, no line on what to do; a
     // version with the worker's photo on top too. The first ones go until Meta approves these.
-    template: 'tashi_breakdown_v2', oldTemplate: 'tashi_breakdown', photoTemplate: 'tashi_breakdown_photo', example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    template: 'tashi_breakdown_v2', oldTemplate: 'tashi_breakdown', photoTemplate: 'tashi_breakdown_photo', videoTemplate: 'tashi_breakdown_video', example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
     words: {
       en: 'Loom {{1}}: {{2}} breakdown. {{3}} reported it at {{4}} on the Job card app.',
       hi: 'लूम {{1}}: {{2}} ब्रेकडाउन। {{3}} ने {{4}} बजे जॉब कार्ड ऐप पर बताया।',
@@ -3999,7 +4004,7 @@ var WA_FEATURES = [
   {
     id: 'repairs', name: 'Masters answer on WhatsApp', who: 'Repair masters',
     what: 'The breakdown message to the masters comes with three buttons. Repaired: one tap, no photo; the worker checks it as today. Need a part: the master must send a photo of the part, which goes to the supervisors, and the breakdown waits for the part. Not mine: it goes to the back-up master and the supervisors. Masters ticked "No Job card app" get it at once, the others after 10 minutes.',
-    template: 'tashi_breakdown_btn_v2', oldTemplate: 'tashi_breakdown_btn', photoTemplate: 'tashi_breakdown_btn_photo', buttons: true, example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    template: 'tashi_breakdown_btn_v2', oldTemplate: 'tashi_breakdown_btn', photoTemplate: 'tashi_breakdown_btn_photo', videoTemplate: 'tashi_breakdown_btn_video', buttons: true, example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
     words: {
       en: 'Loom {{1}}: {{2}} breakdown. {{3}} reported it at {{4}} on the Job card app.',
       hi: 'लूम {{1}}: {{2}} ब्रेकडाउन। {{3}} ने {{4}} बजे जॉब कार्ड ऐप पर बताया।',
@@ -4074,9 +4079,9 @@ var WA_BD_BUTTONS = {
   or: ['ଠିକ୍ ହେଲା', 'ପାର୍ଟ ଦରକାର', 'ମୋର ନୁହେଁ'],
 };
 var WA_BD_SAY = {
-  en: { done: '✅ {{1}} is marked repaired. The worker will check it.', part: 'Send a photo of the part needed for {{1}}.', partOk: 'Thank you. {{1}} now waits for the part, and the supervisor has the photo.', pass: 'Sent to the master and the supervisor.', passSup: 'Sent to the supervisor.', closed: '{{1}} is no longer open.', notYours: 'You can\'t act on this breakdown.', noWorker: 'This number is not linked to a worker in the app.', photoFirst: 'Tap Need a part on the breakdown message first.', photoOf: 'Photo of the breakdown on {{1}}.' },
-  hi: { done: '✅ {{1}} ठीक हुआ मान लिया गया। वर्कर इसे जाँचेगा।', part: '{{1}} के लिए जो पार्ट चाहिए, उसकी फोटो भेजें।', partOk: 'धन्यवाद। {{1}} अब पार्ट के इंतज़ार में है, सुपरवाइज़र को फोटो मिल गई।', pass: 'मास्टर और सुपरवाइज़र को भेज दिया।', passSup: 'सुपरवाइज़र को भेज दिया।', closed: '{{1}} अब खुला नहीं है।', notYours: 'आप इस ब्रेकडाउन पर काम नहीं कर सकते।', noWorker: 'यह नंबर ऐप में किसी वर्कर से जुड़ा नहीं है।', photoFirst: 'पहले ब्रेकडाउन मैसेज पर "पार्ट चाहिए" दबाएँ।', photoOf: '{{1}} के ब्रेकडाउन की फोटो।' },
-  or: { done: '✅ {{1}} ଠିକ୍ ହେଲା ବୋଲି ଲେଖାଗଲା। କର୍ମଚାରୀ ଏହାକୁ ଯାଞ୍ଚ କରିବେ।', part: '{{1}} ପାଇଁ ଦରକାରୀ ପାର୍ଟର ଫଟୋ ପଠାନ୍ତୁ।', partOk: 'ଧନ୍ୟବାଦ। {{1}} ଏବେ ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, ସୁପରଭାଇଜରଙ୍କୁ ଫଟୋ ମିଳିଗଲା।', pass: 'ମାଷ୍ଟର ଓ ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', passSup: 'ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', closed: '{{1}} ଆଉ ଖୋଲା ନାହିଁ।', notYours: 'ଆପଣ ଏହି ବ୍ରେକଡାଉନରେ କାମ କରିପାରିବେ ନାହିଁ।', noWorker: 'ଏହି ନମ୍ବର ଆପରେ କୌଣସି କର୍ମଚାରୀ ସହ ଯୋଡ଼ା ନାହିଁ।', photoFirst: 'ପ୍ରଥମେ ବ୍ରେକଡାଉନ ମେସେଜରେ "ପାର୍ଟ ଦରକାର" ଦବାନ୍ତୁ।', photoOf: '{{1}} ବ୍ରେକଡାଉନର ଫଟୋ।' },
+  en: { done: '✅ {{1}} is marked repaired. The worker will check it.', part: 'Send a photo of the part needed for {{1}}.', partOk: 'Thank you. {{1}} now waits for the part, and the supervisor has the photo.', pass: 'Sent to the master and the supervisor.', passSup: 'Sent to the supervisor.', closed: '{{1}} is no longer open.', notYours: 'You can\'t act on this breakdown.', noWorker: 'This number is not linked to a worker in the app.', photoFirst: 'Tap Need a part on the breakdown message first.', photoOf: 'Photo of the breakdown on {{1}}.', videoOf: 'Video of the breakdown on {{1}}.' },
+  hi: { done: '✅ {{1}} ठीक हुआ मान लिया गया। वर्कर इसे जाँचेगा।', part: '{{1}} के लिए जो पार्ट चाहिए, उसकी फोटो भेजें।', partOk: 'धन्यवाद। {{1}} अब पार्ट के इंतज़ार में है, सुपरवाइज़र को फोटो मिल गई।', pass: 'मास्टर और सुपरवाइज़र को भेज दिया।', passSup: 'सुपरवाइज़र को भेज दिया।', closed: '{{1}} अब खुला नहीं है।', notYours: 'आप इस ब्रेकडाउन पर काम नहीं कर सकते।', noWorker: 'यह नंबर ऐप में किसी वर्कर से जुड़ा नहीं है।', photoFirst: 'पहले ब्रेकडाउन मैसेज पर "पार्ट चाहिए" दबाएँ।', photoOf: '{{1}} के ब्रेकडाउन की फोटो।', videoOf: '{{1}} के ब्रेकडाउन का वीडियो।' },
+  or: { done: '✅ {{1}} ଠିକ୍ ହେଲା ବୋଲି ଲେଖାଗଲା। କର୍ମଚାରୀ ଏହାକୁ ଯାଞ୍ଚ କରିବେ।', part: '{{1}} ପାଇଁ ଦରକାରୀ ପାର୍ଟର ଫଟୋ ପଠାନ୍ତୁ।', partOk: 'ଧନ୍ୟବାଦ। {{1}} ଏବେ ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, ସୁପରଭାଇଜରଙ୍କୁ ଫଟୋ ମିଳିଗଲା।', pass: 'ମାଷ୍ଟର ଓ ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', passSup: 'ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', closed: '{{1}} ଆଉ ଖୋଲା ନାହିଁ।', notYours: 'ଆପଣ ଏହି ବ୍ରେକଡାଉନରେ କାମ କରିପାରିବେ ନାହିଁ।', noWorker: 'ଏହି ନମ୍ବର ଆପରେ କୌଣସି କର୍ମଚାରୀ ସହ ଯୋଡ଼ା ନାହିଁ।', photoFirst: 'ପ୍ରଥମେ ବ୍ରେକଡାଉନ ମେସେଜରେ "ପାର୍ଟ ଦରକାର" ଦବାନ୍ତୁ।', photoOf: '{{1}} ବ୍ରେକଡାଉନର ଫଟୋ।', videoOf: '{{1}} ବ୍ରେକଡାଉନର ଭିଡିଓ।' },
 };
 var WA_PART_WAIT = 2 * 3600 * 1000; // a part photo counts for 2 hours after the tap
 
@@ -4225,8 +4230,11 @@ function waDeliver(p, featureId, params, fullText, opts) {
         messaging_product: 'whatsapp', to: to, type: 'interactive',
         interactive: { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons: payloads.map(function (id, i) { return { type: 'reply', reply: { id: id, title: (WA_BD_BUTTONS[lang] || WA_BD_BUTTONS.en)[i].slice(0, 20) } }; }) } },
       };
-      // Version 44: the worker's breakdown photo on top of the buttons.
-      if (opts.imageId) body.interactive.header = { type: 'image', image: { id: opts.imageId } };
+      // Version 44: the worker's breakdown photo on top of the buttons; version 49: or his video.
+      if (opts.videoId) body.interactive.header = { type: 'video', video: { id: opts.videoId } };
+      else if (opts.imageId) body.interactive.header = { type: 'image', image: { id: opts.imageId } };
+    } else if (opts.videoId) {
+      body = { messaging_product: 'whatsapp', to: to, type: 'video', video: { id: opts.videoId, caption: text.slice(0, 1024) } };
     } else if (opts.imageId) {
       body = { messaging_product: 'whatsapp', to: to, type: 'image', image: { id: opts.imageId, caption: text.slice(0, 1024) } };
     } else body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: text } };
@@ -4235,7 +4243,11 @@ function waDeliver(p, featureId, params, fullText, opts) {
     var tname = f.template;
     var comps = [{ type: 'body', parameters: params.map(function (v) { return { type: 'text', text: waClean(v) }; }) }];
     // Version 48: the photo version once Meta approves it; the first version until the new one is.
-    if (opts.imageId && f.photoTemplate && waTplOk(f.photoTemplate, tl)) {
+    // Version 49: the video version first, when there is a video.
+    if (opts.videoId && f.videoTemplate && waTplOk(f.videoTemplate, tl)) {
+      tname = f.videoTemplate;
+      comps.unshift({ type: 'header', parameters: [{ type: 'video', video: { id: opts.videoId } }] });
+    } else if (opts.imageId && f.photoTemplate && waTplOk(f.photoTemplate, tl)) {
       tname = f.photoTemplate;
       comps.unshift({ type: 'header', parameters: [{ type: 'image', image: { id: opts.imageId } }] });
     } else if (f.oldTemplate && !waTplOk(f.template, tl)) tname = f.oldTemplate;
@@ -4250,7 +4262,12 @@ function waDeliver(p, featureId, params, fullText, opts) {
   var err = r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || 'error ' + r.code).slice(0, 160);
   waCountAdd();
   waLogAdd({ at: now, feature: featureId, to: p.name || '', kind: body.type, status: r.code === 200 ? 'sent' : 'failed', msg: msg, err: err, test: !!opts.test });
-  return { sent: r.code === 200, why: err };
+  // What went on top of the message (version 49), so the rest follows as its own messages.
+  var top = '';
+  var hdr = body.type === 'interactive' ? body.interactive.header : body.type === 'template' ? (body.template.components[0].type === 'header' ? body.template.components[0].parameters[0] : null) : null;
+  if (body.type === 'video' || (hdr && hdr.type === 'video')) top = 'video';
+  else if (body.type === 'image' || (hdr && hdr.type === 'image')) top = 'image';
+  return { sent: r.code === 200, why: err, top: top };
 }
 
 function waSendTo(list, featureId, params, fullText, opts) {
@@ -4305,11 +4322,7 @@ function waBreakdowns(now, b, getPeople) {
         var mine = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
         masters.filter(function (p) { return mine.indexOf(p.workerId) >= 0; }).forEach(function (p) {
           mark.to[p.id] = now;
-          var inWin = waOpen(p, now);
-          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: waBdWantsImg(p, 'repairs', now) ? waBdImage(s, mark) : '' }).sent) {
-            n++;
-            if (inWin) waBdMediaDone(p, s, mark, 'repairs', true);
-          }
+          if (waBdSend(p, 'repairs', params, s, mark, now, { payloads: waBdPayloads(s.id) })) n++;
         });
       }
       mark.first = mark.first || (age >= WA_BD_FIRST ? now : 0);
@@ -4317,14 +4330,12 @@ function waBreakdowns(now, b, getPeople) {
       ps = ps || getPeople();
       var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
       var reps = waByWorker(ids).filter(function (p) { return p.role === 'repair'; });
-      n += waSendTo(reps, 'breakdown', params, null, { imageId: reps.some(function (p) { return waBdWantsImg(p, 'breakdown', now); }) ? waBdImage(s, mark) : '' });
-      reps.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
+      reps.forEach(function (p) { if (waBdSend(p, 'breakdown', params, s, mark, now, {})) n++; });
       mark.first = now;
     }
     if (plain && age >= WA_BD_SUP && !mark.sup) {
       var sups = waByRole(['supervisor']);
-      n += waSendTo(sups, 'breakdown', params, null, { imageId: sups.some(function (p) { return waBdWantsImg(p, 'breakdown', now); }) ? waBdImage(s, mark) : '' });
-      sups.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
+      sups.forEach(function (p) { if (waBdSend(p, 'breakdown', params, s, mark, now, {})) n++; });
       mark.sup = now;
     }
     done[s.id] = mark;
@@ -4362,10 +4373,47 @@ function waTplStore(list) {
 
 // Whether a person's breakdown message can carry the photo: inside the 24 hours, or with the
 // approved photo version (version 48).
-function waBdWantsImg(p, featureId, now) {
+function waBdWants(p, featureId, now, which) {
   if (waOpen(p, now)) return true;
   var f = waFeature(featureId);
-  return !!(f && f.photoTemplate && waTplOk(f.photoTemplate, WA_LANGS[p.lang] && p.lang === 'en' ? 'en' : 'hi'));
+  var name = f && (which === 'video' ? f.videoTemplate : f.photoTemplate);
+  return !!(name && waTplOk(name, p.lang === 'en' ? 'en' : 'hi'));
+}
+
+// One breakdown message to one person (version 49): the video on top if there is one and it can
+// go, else the photo; inside the 24 hours the rest follows as its own messages.
+function waBdSend(p, featureId, params, s, mark, now, extra) {
+  var opts = {};
+  for (var k in extra) opts[k] = extra[k];
+  if (s.video && waBdWants(p, featureId, now, 'video')) opts.videoId = waBdVideo(s, mark);
+  if (!opts.videoId && s.photo && waBdWants(p, featureId, now, 'photo')) opts.imageId = waBdImage(s, mark);
+  var r = waDeliver(p, featureId, params, null, opts);
+  if (!r.sent) return false;
+  mark.top = mark.top || {};
+  mark.top[p.id] = r.top || '';
+  if (waOpen(p, now)) waBdMediaDone(p, s, mark, featureId, false);
+  return true;
+}
+
+// The worker's breakdown video, sent to Meta once per breakdown (version 49). WhatsApp takes MP4
+// up to 16 MB; the phone's camera records MP4.
+function waBdVideo(s, mark) {
+  if (!s.video) return '';
+  if (typeof mark.vid === 'string') return mark.vid;
+  var id = '';
+  try {
+    var path = 'salary/jacquard/breakdowns/' + s.id;
+    var d = ownRead(path);
+    if (d && d.video && d.video.id) {
+      var blob = ourFile(d.video.id, path).getBlob();
+      var mime = String(blob.getContentType() || d.video.mime || '').split(';')[0];
+      if (/^video\/(mp4|3gpp)$/.test(mime) && blob.getBytes().length <= 16 * 1024 * 1024) id = waUpload(blob.setContentType(mime));
+    }
+  } catch (e) {
+    id = '';
+  }
+  mark.vid = id;
+  return id;
 }
 
 // The worker's breakdown photo, sent to Meta once per breakdown (version 44). It goes only inside
@@ -4412,19 +4460,25 @@ function waBdAudio(s, mark) {
   return id;
 }
 
-// After the message, inside the 24 hours: the voice note as its own message, once per person.
-// With photo false the photo goes too (a master who answers later gets what he missed).
-function waBdMediaDone(p, s, mark, featureId, photoSent) {
+// After the message, inside the 24 hours: what didn't go on top of it (the photo, the video) and
+// the voice note, each as its own message, once per person (a master who answers later gets what
+// he missed). catchUp: he just wrote to the number.
+function waBdMediaDone(p, s, mark, featureId, catchUp) {
   mark.media = mark.media || {};
   if (mark.media[p.id]) return;
   mark.media[p.id] = Date.now();
-  if (!photoSent && s.photo) {
+  var top = (mark.top || {})[p.id] || '';
+  var loom = (s.machineName || 'Loom') + ' ' + (s.typeName || '');
+  if (s.video && top !== 'video') {
+    var vid = waBdVideo(s, mark);
+    if (vid) waDeliver(p, featureId, [], waBdSay(p, 'videoOf', loom), { videoId: vid, reply: true });
+  }
+  if (s.photo && top !== 'image') {
     var img = waBdImage(s, mark);
-    var loom = (s.machineName || 'Loom') + ' ' + (s.typeName || '');
     if (img) waDeliver(p, featureId, [], waBdSay(p, 'photoOf', loom), { imageId: img, reply: true });
   }
   var aud = waBdAudio(s, mark);
-  if (aud) waDeliver(p, featureId, [], '', { audioId: aud, reply: !photoSent });
+  if (aud) waDeliver(p, featureId, [], '', { audioId: aud, reply: !!catchUp });
 }
 
 // A master writes to the number: the photo and voice note of breakdowns he got outside the
@@ -4437,8 +4491,8 @@ function waBdCatchUp(p) {
   (b.open || []).forEach(function (s) {
     var mark = done[s.id];
     if (!mark || !mark.to || !mark.to[p.id] || (mark.media || {})[p.id] || s.state !== 'open') return;
-    if (!s.photo && !s.audio) return;
-    waBdMediaDone(p, s, mark, 'repairs', false);
+    if (!s.photo && !s.audio && !s.video) return;
+    waBdMediaDone(p, s, mark, 'repairs', true);
     changed = true;
   });
   if (changed) waPut('wa:bd', done);
@@ -5046,9 +5100,11 @@ function waTemplates(req) {
       ['en', 'hi'].forEach(function (lang) {
         jobs.push({ f: f, name: f.template, lang: lang, photo: false });
         if (f.photoTemplate) jobs.push({ f: f, name: f.photoTemplate, lang: lang, photo: true });
+        if (f.videoTemplate) jobs.push({ f: f, name: f.videoTemplate, lang: lang, video: true });
       });
     });
     var exImg = '';
+    var exVid = '';
     jobs.forEach(function (j) {
       var f = j.f;
       var lang = j.lang;
@@ -5058,8 +5114,14 @@ function waTemplates(req) {
         made.push({ name: j.name, lang: lang, ok: false, err: 'no example photo for Meta' });
         return;
       }
+      if (j.video && !exVid) exVid = waExampleFile('wa-sample.mp4', 'video/mp4', 'wa:exVid');
+      if (j.video && !exVid) {
+        made.push({ name: j.name, lang: lang, ok: false, err: 'no example video for Meta' });
+        return;
+      }
       var comps = [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }];
       if (j.photo) comps.unshift({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [exImg] } });
+      if (j.video) comps.unshift({ type: 'HEADER', format: 'VIDEO', example: { header_handle: [exVid] } });
       if (f.buttons) comps.push({ type: 'BUTTONS', buttons: WA_BD_BUTTONS[lang].map(function (t) { return { type: 'QUICK_REPLY', text: t }; }) });
       var r = waCall('post', c.wabaId + '/message_templates', { name: j.name, language: lang, category: 'UTILITY', components: comps });
       made.push({ name: j.name, lang: lang, ok: r.code === 200, err: r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 160) });
@@ -5074,17 +5136,23 @@ function waTemplates(req) {
 // The sample photo Meta needs with a photo message: the app's icon, sent with Meta's upload for
 // the app this token belongs to (version 48). Kept, so it goes once.
 function waExampleImage() {
-  var kept = waGet('wa:exImg', '');
+  return waExampleFile('icon-512.png', 'image/png', 'wa:exImg');
+}
+
+// A sample file from the app's website, sent with Meta's upload for the app this token belongs
+// to; Meta's handle is kept, so it goes once (version 49: also the sample video).
+function waExampleFile(file, type, key) {
+  var kept = waGet(key, '');
   if (kept) return kept;
   try {
     var app = waCall('get', 'app');
     var appId = app.json && app.json.id;
     if (!appId) return '';
-    var img = UrlFetchApp.fetch(APP + 'icon-512.png', { muteHttpExceptions: true });
+    var img = UrlFetchApp.fetch(APP + file, { muteHttpExceptions: true });
     if (img.getResponseCode() !== 200) return '';
     var bytes = img.getContent();
     var token = waToken();
-    var s = UrlFetchApp.fetch(WA_API + appId + '/uploads?file_name=example.png&file_length=' + bytes.length + '&file_type=image/png', {
+    var s = UrlFetchApp.fetch(WA_API + appId + '/uploads?file_name=' + file + '&file_length=' + bytes.length + '&file_type=' + type, {
       method: 'post', headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true,
     });
     var sid = JSON.parse(s.getContentText() || '{}').id;
@@ -5093,7 +5161,7 @@ function waExampleImage() {
       method: 'post', headers: { Authorization: 'OAuth ' + token, file_offset: '0' }, contentType: 'application/octet-stream', payload: bytes, muteHttpExceptions: true,
     });
     var h = JSON.parse(u.getContentText() || '{}').h || '';
-    if (h) waPut('wa:exImg', h);
+    if (h) waPut(key, h);
     return h;
   } catch (e) {
     return '';
@@ -5116,19 +5184,25 @@ function waTest(req) {
     // A real past breakdown (the newest, one with a photo if there is), so the test looks like the
     // real thing. Its buttons are test ones: a tap changes nothing.
     var all = listDocs('salary/jacquard/breakdowns').filter(function (d) { return d.at; });
-    all.sort(function (a, b) { return (b.photo ? 1 : 0) - (a.photo ? 1 : 0) || b.at - a.at; });
+    all.sort(function (a, b) { return (b.video ? 2 : b.photo ? 1 : 0) - (a.video ? 2 : a.photo ? 1 : 0) || b.at - a.at; });
     var d = all[0];
     if (d) {
-      bd = { id: d.id, photo: !!d.photo, audio: !!d.audio, machineName: d.machineName, typeName: d.typeName };
+      bd = { id: d.id, photo: !!d.photo, audio: !!d.audio, video: !!d.video, machineName: d.machineName, typeName: d.typeName };
       params = [d.machineName || 'Loom', d.typeName || '', d.reporter || '', clockText(d.at)];
     }
     if (f.id === 'repairs') opts.payloads = waBdPayloads('TEST');
   }
   var open = waOpen(to);
   var mark = {};
-  if (open && bd) opts.imageId = waBdImage(bd, mark);
+  if (bd && bd.video && waBdWants(to, f.id, Date.now(), 'video')) opts.videoId = waBdVideo(bd, mark);
+  if (bd && !opts.videoId && bd.photo && waBdWants(to, f.id, Date.now(), 'photo')) opts.imageId = waBdImage(bd, mark);
   var r = waDeliver(to, f.id, params, open ? '[Test] ' + waFill(f.words[to.lang] || f.words.en, params) : '', opts);
   if (r.sent && open && bd) {
+    var loom = (bd.machineName || 'Loom') + ' ' + (bd.typeName || '');
+    if (bd.photo && r.top !== 'image') {
+      var img = waBdImage(bd, mark);
+      if (img) waDeliver(to, f.id, [], waBdSay(to, 'photoOf', loom), { imageId: img, test: true });
+    }
     var aud = waBdAudio(bd, mark);
     if (aud) waDeliver(to, f.id, [], '', { audioId: aud, test: true });
   }
