@@ -11,12 +11,39 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// Old versions' files would pile up: keep the newest 200 of them (a version is about 30).
+function trimAssets(c) {
+  return c.keys().then((keys) => {
+    const old = keys.filter((k) => new URL(k.url).pathname.includes('/assets/'));
+    return Promise.all(old.slice(0, Math.max(0, old.length - 200)).map((k) => c.delete(k)));
+  });
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   // Network first (so updates arrive), the saved copy when offline. A page (also one inside the web
   // app) is always asked from the website again, never taken from the browser's own short-term
   // copy, so a reload brings the newest version at once.
+  // A file under /assets/ has its version in its name (main-DtsPoV_t.js) and never changes, so the
+  // saved copy is used at once without asking the website (owner's yes, 23 Dec 2026). A new version
+  // of the app has new names, so its files are downloaded once and then saved too.
+  if (new URL(req.url).pathname.includes('/assets/')) {
+    e.respondWith(
+      caches.match(req).then(
+        (hit) =>
+          hit ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(req, copy).then(() => trimAssets(c)));
+            }
+            return res;
+          })
+      )
+    );
+    return;
+  }
   const page = req.mode === 'navigate';
   e.respondWith(
     (page ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req))
