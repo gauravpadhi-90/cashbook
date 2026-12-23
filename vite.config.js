@@ -34,6 +34,15 @@ export default defineConfig({
         production: page('./production/index.html'),
         desk: page('./desk/index.html'),
       },
+      // The parts that rarely change (Firebase, Preact) in their own files, so a phone keeps them
+      // after an update and downloads only the app's own changed files (owner's yes, 23 Dec 2026).
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) return 'firebase';
+          if (id.includes('node_modules/preact')) return 'preact';
+          return undefined;
+        },
+      },
     },
   },
 });
