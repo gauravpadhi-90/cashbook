@@ -587,7 +587,8 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, op
                   {openBd[m.id] && openBd[m.id].typeName && <div class="small muted">{t('jcOpenSince', { t: clock(openBd[m.id].at), what: openBd[m.id].typeName })}</div>}
                   <p class="stepq">❓ {t('jcWhyToday')}</p>
                   <div class="kindgrid">
-                    {['same', 'master', 'part', 'new'].map((k) => (
+                    {/* Same problem and Master didn't come only on a loom with an open ticket (owner, 23 Dec 2026). */}
+                    {(openBd[m.id] ? ['same', 'master', 'part', 'new'] : ['part', 'new']).map((k) => (
                       <button key={k} class={why[m.id] === k ? 'on' : ''} onClick={() => setWhy({ ...why, [m.id]: k })}>{t('jcWhy_' + k)}</button>
                     ))}
                   </div>
