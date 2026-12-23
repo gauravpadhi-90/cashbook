@@ -1,4 +1,4 @@
-// The WhatsApp part of the Google script (drive-script/Code.gs, version 44), run in Node with
+// The WhatsApp part of the Google script (drive-script/Code.gs, version 46), run in Node with
 // stand-ins for Google's services and Meta's WhatsApp Cloud API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -470,4 +470,67 @@ test('WhatsApp: the worker\'s breakdown photo goes on top inside the 24 hours; o
   const m2 = w.meta.slice(n0).find((x) => x.url.includes('/messages'));
   assert.equal(m2.body.type, 'interactive');
   assert.equal(m2.body.interactive.header, undefined);
+});
+
+test('WhatsApp: the worker\'s voice note goes as a playable Ogg voice message inside the 24 hours; a master who writes later gets the photo and voice he missed (version 46)', () => {
+  const w = world();
+  const r = connected(w);
+  const ps = JSON.parse(w.props['wa:people']);
+  ps.forEach((p) => (p.consent = 'yes'));
+  ps[2].noApp = true;
+  w.props['wa:people'] = JSON.stringify(ps);
+  const k = workshop(w);
+  const tone = [...readFileSync(new URL('./fixtures/tone.webm', import.meta.url))].map((b) => (b > 127 ? b - 256 : b));
+  const uploads = [];
+  w.ctx.ourFile = (id) => ({ getBlob: () => (id === 'drive-voice' ? { getContentType: () => 'audio/webm', getBytes: () => tone } : { getContentType: () => 'image/jpeg', getBytes: () => [1] }) });
+  w.ctx.Utilities.newBlob = (bytes, mime, name) => ({ bytes, mime, name, getContentType: () => mime });
+  const up0 = w.ctx.waUpload;
+  w.ctx.waUpload = (blob) => (uploads.push(blob), blob.getContentType() === 'audio/ogg' ? 'AUD1' : 'IMG1');
+  const now = Date.now();
+  k.add('bdvoiceaaaaa1', now - 60000);
+  k.docs['salary/jacquard/breakdowns/bdvoiceaaaaa1'].photo = { id: 'drive-photo' };
+  k.docs['salary/jacquard/breakdowns/bdvoiceaaaaa1'].audio = { id: 'drive-voice', mime: 'audio/webm' };
+  Object.assign(w.board.open[w.board.open.length - 1], { photo: true, audio: true });
+  w.post({ action: 'waSetup', token: 'MASTER', on: true });
+  w.post({ action: 'waApprove', token: 'MASTER', feature: 'repairs', on: true });
+  // Outside the 24 hours: only the text template, nothing uploaded.
+  w.ctx.waBreakdowns(now, w.board, w.ctx.people);
+  assert.equal(uploads.length, 0);
+  // The master writes: the photo and the voice note he missed follow.
+  let n0 = w.meta.length;
+  w.hook(w.said('919000000001', 'ok', 'bdvoiceaaaaa8'), r.hook);
+  let sent = w.meta.slice(n0).filter((m) => m.url.includes('/messages')).map((m) => m.body);
+  assert.ok(sent.some((b) => b.type === 'image' && b.image.id === 'IMG1'), 'photo');
+  assert.ok(sent.some((b) => b.type === 'audio' && b.audio.id === 'AUD1'), 'voice note');
+  const ogg = uploads.find((b) => b.getContentType() === 'audio/ogg');
+  assert.ok(ogg, 'voice note made into Ogg');
+  const bytes = ogg.bytes.map((b) => b & 255);
+  assert.equal(String.fromCharCode(...bytes.slice(0, 4)), 'OggS');
+  assert.equal(String.fromCharCode(...bytes.slice(28, 36)), 'OpusHead');
+  // Only once.
+  n0 = w.meta.length;
+  w.hook(w.said('919000000001', 'ok', 'bdvoiceaaaaa9'), r.hook);
+  assert.ok(!w.meta.slice(n0).some((m) => m.body && m.body.type === 'audio'));
+  // A new breakdown while inside the 24 hours: buttons with the photo, then the voice note.
+  delete w.props['wa:bd'];
+  n0 = w.meta.length;
+  w.ctx.waBreakdowns(now, w.board, w.ctx.people);
+  sent = w.meta.slice(n0).filter((m) => m.url.includes('/messages')).map((m) => m.body);
+  assert.equal(sent[0].type, 'interactive');
+  assert.equal(sent[1].type, 'audio');
+  w.ctx.waUpload = up0;
+});
+
+test('WhatsApp: WebM to Ogg keeps every Opus packet and the length', () => {
+  const w = world();
+  const u = [...readFileSync(new URL('./fixtures/tone.webm', import.meta.url))];
+  const o = w.ctx.webmToOgg(u);
+  let pages = 0;
+  for (let i = 0; i < o.length - 4; i++) if (o[i] === 0x4f && o[i + 1] === 0x67 && o[i + 2] === 0x67 && o[i + 3] === 0x53) pages++;
+  assert.ok(pages > 100, 'one page per packet');
+  // The last page's granule is about 3 seconds at 48 kHz.
+  let last = 0;
+  for (let i = 0; i < o.length - 4; i++) if (o[i] === 0x4f && o[i + 1] === 0x67 && o[i + 2] === 0x67 && o[i + 3] === 0x53) last = i;
+  const g = o[last + 6] + o[last + 7] * 256 + o[last + 8] * 65536;
+  assert.ok(Math.abs(g - 3 * 48000) < 2000, 'about 3 s: ' + g);
 });

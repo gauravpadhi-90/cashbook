@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 45;
+var VERSION = 46;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -4072,9 +4072,9 @@ var WA_BD_BUTTONS = {
   or: ['ଠିକ୍ ହେଲା', 'ପାର୍ଟ ଦରକାର', 'ମୋର ନୁହେଁ'],
 };
 var WA_BD_SAY = {
-  en: { done: '✅ {{1}} is marked repaired. The worker will check it.', part: 'Send a photo of the part needed for {{1}}.', partOk: 'Thank you. {{1}} now waits for the part, and the supervisor has the photo.', pass: 'Sent to the master and the supervisor.', passSup: 'Sent to the supervisor.', closed: '{{1}} is no longer open.', notYours: 'You can\'t act on this breakdown.', noWorker: 'This number is not linked to a worker in the app.', photoFirst: 'Tap Need a part on the breakdown message first.' },
-  hi: { done: '✅ {{1}} ठीक हुआ मान लिया गया। वर्कर इसे जाँचेगा।', part: '{{1}} के लिए जो पार्ट चाहिए, उसकी फोटो भेजें।', partOk: 'धन्यवाद। {{1}} अब पार्ट के इंतज़ार में है, सुपरवाइज़र को फोटो मिल गई।', pass: 'मास्टर और सुपरवाइज़र को भेज दिया।', passSup: 'सुपरवाइज़र को भेज दिया।', closed: '{{1}} अब खुला नहीं है।', notYours: 'आप इस ब्रेकडाउन पर काम नहीं कर सकते।', noWorker: 'यह नंबर ऐप में किसी वर्कर से जुड़ा नहीं है।', photoFirst: 'पहले ब्रेकडाउन मैसेज पर "पार्ट चाहिए" दबाएँ।' },
-  or: { done: '✅ {{1}} ଠିକ୍ ହେଲା ବୋଲି ଲେଖାଗଲା। କର୍ମଚାରୀ ଏହାକୁ ଯାଞ୍ଚ କରିବେ।', part: '{{1}} ପାଇଁ ଦରକାରୀ ପାର୍ଟର ଫଟୋ ପଠାନ୍ତୁ।', partOk: 'ଧନ୍ୟବାଦ। {{1}} ଏବେ ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, ସୁପରଭାଇଜରଙ୍କୁ ଫଟୋ ମିଳିଗଲା।', pass: 'ମାଷ୍ଟର ଓ ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', passSup: 'ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', closed: '{{1}} ଆଉ ଖୋଲା ନାହିଁ।', notYours: 'ଆପଣ ଏହି ବ୍ରେକଡାଉନରେ କାମ କରିପାରିବେ ନାହିଁ।', noWorker: 'ଏହି ନମ୍ବର ଆପରେ କୌଣସି କର୍ମଚାରୀ ସହ ଯୋଡ଼ା ନାହିଁ।', photoFirst: 'ପ୍ରଥମେ ବ୍ରେକଡାଉନ ମେସେଜରେ "ପାର୍ଟ ଦରକାର" ଦବାନ୍ତୁ।' },
+  en: { done: '✅ {{1}} is marked repaired. The worker will check it.', part: 'Send a photo of the part needed for {{1}}.', partOk: 'Thank you. {{1}} now waits for the part, and the supervisor has the photo.', pass: 'Sent to the master and the supervisor.', passSup: 'Sent to the supervisor.', closed: '{{1}} is no longer open.', notYours: 'You can\'t act on this breakdown.', noWorker: 'This number is not linked to a worker in the app.', photoFirst: 'Tap Need a part on the breakdown message first.', photoOf: 'Photo of the breakdown on {{1}}.' },
+  hi: { done: '✅ {{1}} ठीक हुआ मान लिया गया। वर्कर इसे जाँचेगा।', part: '{{1}} के लिए जो पार्ट चाहिए, उसकी फोटो भेजें।', partOk: 'धन्यवाद। {{1}} अब पार्ट के इंतज़ार में है, सुपरवाइज़र को फोटो मिल गई।', pass: 'मास्टर और सुपरवाइज़र को भेज दिया।', passSup: 'सुपरवाइज़र को भेज दिया।', closed: '{{1}} अब खुला नहीं है।', notYours: 'आप इस ब्रेकडाउन पर काम नहीं कर सकते।', noWorker: 'यह नंबर ऐप में किसी वर्कर से जुड़ा नहीं है।', photoFirst: 'पहले ब्रेकडाउन मैसेज पर "पार्ट चाहिए" दबाएँ।', photoOf: '{{1}} के ब्रेकडाउन की फोटो।' },
+  or: { done: '✅ {{1}} ଠିକ୍ ହେଲା ବୋଲି ଲେଖାଗଲା। କର୍ମଚାରୀ ଏହାକୁ ଯାଞ୍ଚ କରିବେ।', part: '{{1}} ପାଇଁ ଦରକାରୀ ପାର୍ଟର ଫଟୋ ପଠାନ୍ତୁ।', partOk: 'ଧନ୍ୟବାଦ। {{1}} ଏବେ ପାର୍ଟ ପାଇଁ ଅପେକ୍ଷା କରୁଛି, ସୁପରଭାଇଜରଙ୍କୁ ଫଟୋ ମିଳିଗଲା।', pass: 'ମାଷ୍ଟର ଓ ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', passSup: 'ସୁପରଭାଇଜରଙ୍କୁ ପଠାଗଲା।', closed: '{{1}} ଆଉ ଖୋଲା ନାହିଁ।', notYours: 'ଆପଣ ଏହି ବ୍ରେକଡାଉନରେ କାମ କରିପାରିବେ ନାହିଁ।', noWorker: 'ଏହି ନମ୍ବର ଆପରେ କୌଣସି କର୍ମଚାରୀ ସହ ଯୋଡ଼ା ନାହିଁ।', photoFirst: 'ପ୍ରଥମେ ବ୍ରେକଡାଉନ ମେସେଜରେ "ପାର୍ଟ ଦରକାର" ଦବାନ୍ତୁ।', photoOf: '{{1}} ବ୍ରେକଡାଉନର ଫଟୋ।' },
 };
 var WA_PART_WAIT = 2 * 3600 * 1000; // a part photo counts for 2 hours after the tap
 
@@ -4212,9 +4212,13 @@ function waDeliver(p, featureId, params, fullText, opts) {
   var to = waPhone(p.phone);
   var body;
   var payloads = f.buttons && opts.payloads ? opts.payloads : null;
+  if (opts.audioId && !opts.reply && !waOpen(p, now)) return { sent: false, why: 'needs-their-message-first' };
   if (opts.reply || waOpen(p, now)) {
     var text = String(fullText || waFill(f.words[lang] || f.words.en, params)).slice(0, 4000);
-    if (payloads) {
+    if (opts.audioId) {
+      // Version 46: a voice note goes as its own message, only inside the 24 hours.
+      body = { messaging_product: 'whatsapp', to: to, type: 'audio', audio: { id: opts.audioId } };
+    } else if (payloads) {
       body = {
         messaging_product: 'whatsapp', to: to, type: 'interactive',
         interactive: { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons: payloads.map(function (id, i) { return { type: 'reply', reply: { id: id, title: (WA_BD_BUTTONS[lang] || WA_BD_BUTTONS.en)[i].slice(0, 20) } }; }) } },
@@ -4292,7 +4296,11 @@ function waBreakdowns(now, b, getPeople) {
         var mine = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
         masters.filter(function (p) { return mine.indexOf(p.workerId) >= 0; }).forEach(function (p) {
           mark.to[p.id] = now;
-          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: waOpen(p, now) ? waBdImage(s, mark) : '' }).sent) n++;
+          var inWin = waOpen(p, now);
+          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: inWin ? waBdImage(s, mark) : '' }).sent) {
+            n++;
+            if (inWin) waBdMediaDone(p, s, mark, 'repairs', true);
+          }
         });
       }
       mark.first = mark.first || (age >= WA_BD_FIRST ? now : 0);
@@ -4301,11 +4309,13 @@ function waBreakdowns(now, b, getPeople) {
       var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
       var reps = waByWorker(ids).filter(function (p) { return p.role === 'repair'; });
       n += waSendTo(reps, 'breakdown', params, null, { imageId: reps.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
+      reps.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
       mark.first = now;
     }
     if (plain && age >= WA_BD_SUP && !mark.sup) {
       var sups = waByRole(['supervisor']);
       n += waSendTo(sups, 'breakdown', params, null, { imageId: sups.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
+      sups.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
       mark.sup = now;
     }
     done[s.id] = mark;
@@ -4331,6 +4341,180 @@ function waBdImage(s, mark) {
   }
   mark.img = img;
   return img;
+}
+
+// The worker's voice note, made into a file WhatsApp plays (the app records WebM; WhatsApp takes
+// Ogg Opus), sent to Meta once per breakdown (version 46).
+function waBdAudio(s, mark) {
+  if (!s.audio) return '';
+  if (typeof mark.aud === 'string') return mark.aud;
+  var id = '';
+  try {
+    var path = 'salary/jacquard/breakdowns/' + s.id;
+    var d = ownRead(path);
+    if (d && d.audio && d.audio.id) {
+      var blob = ourFile(d.audio.id, path).getBlob();
+      var mime = String(blob.getContentType() || d.audio.mime || '').split(';')[0];
+      if (/webm/.test(mime)) {
+        var u = blob.getBytes().map(function (b) { return b & 255; });
+        var o = webmToOgg(u).map(function (b) { return b > 127 ? b - 256 : b; });
+        blob = Utilities.newBlob(o, 'audio/ogg', 'voice.ogg');
+      }
+      if (/^audio\/(ogg|mp4|mpeg|aac|amr)$/.test(String(blob.getContentType() || ''))) id = waUpload(blob);
+    }
+  } catch (e) {
+    id = '';
+  }
+  mark.aud = id;
+  return id;
+}
+
+// After the message, inside the 24 hours: the voice note as its own message, once per person.
+// With photo false the photo goes too (a master who answers later gets what he missed).
+function waBdMediaDone(p, s, mark, featureId, photoSent) {
+  mark.media = mark.media || {};
+  if (mark.media[p.id]) return;
+  mark.media[p.id] = Date.now();
+  if (!photoSent && s.photo) {
+    var img = waBdImage(s, mark);
+    var loom = (s.machineName || 'Loom') + ' ' + (s.typeName || '');
+    if (img) waDeliver(p, featureId, [], waBdSay(p, 'photoOf', loom), { imageId: img, reply: true });
+  }
+  var aud = waBdAudio(s, mark);
+  if (aud) waDeliver(p, featureId, [], '', { audioId: aud, reply: !photoSent });
+}
+
+// A master writes to the number: the photo and voice note of breakdowns he got outside the
+// 24 hours (text only) follow now that the 24 hours are open (version 46).
+function waBdCatchUp(p) {
+  if (!waReady('repairs')) return;
+  var done = waGet('wa:bd', {});
+  var b = readBoard();
+  var changed = false;
+  (b.open || []).forEach(function (s) {
+    var mark = done[s.id];
+    if (!mark || !mark.to || !mark.to[p.id] || (mark.media || {})[p.id] || s.state !== 'open') return;
+    if (!s.photo && !s.audio) return;
+    waBdMediaDone(p, s, mark, 'repairs', false);
+    changed = true;
+  });
+  if (changed) waPut('wa:bd', done);
+}
+
+// ---- WebM (Opus) to Ogg (Opus): the voice notes the app records, made playable on WhatsApp.
+// Bytes as numbers 0..255 in and out (version 46). ----
+function webmToOgg(u) {
+  var pos = 0;
+  var packets = [];
+  var head = null;
+  var channels = 1;
+  function vint(keep) {
+    var b = u[pos];
+    var len = 1;
+    var mask = 0x80;
+    while (len <= 8 && !(b & mask)) {
+      len++;
+      mask >>= 1;
+    }
+    if (len > 8) throw new Error('bad-webm');
+    var v = keep ? b : b & (mask - 1);
+    var allOnes = (b & (mask - 1)) === mask - 1;
+    for (var i = 1; i < len; i++) {
+      v = v * 256 + u[pos + i];
+      if (u[pos + i] !== 255) allOnes = false;
+    }
+    pos += len;
+    return { v: v, unknown: !keep && allOnes };
+  }
+  var MASTER = { 408125543: 1, 524531317: 1, 374648427: 1, 174: 1, 160: 1, 225: 1 };
+  function walk(end) {
+    while (pos < end && pos < u.length) {
+      var id = vint(true).v;
+      var sz = vint(false);
+      var start = pos;
+      var stop = sz.unknown ? end : Math.min(end, start + sz.v);
+      if (MASTER[id]) {
+        walk(stop);
+        pos = stop;
+        continue;
+      }
+      if (id === 0xA3 || id === 0xA1) {
+        vint(false);
+        if (u[pos + 2] & 0x06) throw new Error('laced-webm');
+        packets.push(u.slice(pos + 3, stop));
+      } else if (id === 0x63A2) head = u.slice(start, stop);
+      else if (id === 0x9F) {
+        var ch = 0;
+        for (var k = start; k < stop; k++) ch = ch * 256 + u[k];
+        channels = ch || 1;
+      }
+      pos = stop;
+    }
+  }
+  walk(u.length);
+  if (!packets.length) throw new Error('no-audio');
+  if (!head || head.length < 19) head = [0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, channels, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0];
+  var tags = [0x4F, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73, 5, 0, 0, 0, 0x54, 0x61, 0x73, 0x68, 0x69, 0, 0, 0, 0];
+  var serial = 0x7461736B;
+  var seq = 0;
+  var out = [];
+  var gran = 0;
+  function page(data, type, g) {
+    var segs = [];
+    var n = data.length;
+    while (n >= 255) {
+      segs.push(255);
+      n -= 255;
+    }
+    segs.push(n);
+    var h = [0x4F, 0x67, 0x67, 0x53, 0, type];
+    var lo = g % 4294967296;
+    var hi = Math.floor(g / 4294967296);
+    var i;
+    for (i = 0; i < 4; i++) h.push((lo >>> (8 * i)) & 255);
+    for (i = 0; i < 4; i++) h.push((hi >>> (8 * i)) & 255);
+    for (i = 0; i < 4; i++) h.push((serial >>> (8 * i)) & 255);
+    for (i = 0; i < 4; i++) h.push((seq >>> (8 * i)) & 255);
+    seq++;
+    h.push(0, 0, 0, 0, segs.length);
+    var pg = h.concat(segs);
+    for (i = 0; i < data.length; i++) pg.push(data[i]);
+    var crc = oggCrc(pg);
+    for (i = 0; i < 4; i++) pg[22 + i] = (crc >>> (8 * i)) & 255;
+    for (i = 0; i < pg.length; i++) out.push(pg[i]);
+  }
+  page(head, 2, 0);
+  page(tags, 0, 0);
+  packets.forEach(function (pk, i) {
+    gran += opusSamples(pk);
+    page(pk, i === packets.length - 1 ? 4 : 0, gran);
+  });
+  return out;
+}
+
+function opusSamples(pk) {
+  if (!pk.length) return 0;
+  var toc = pk[0];
+  var cfg = toc >> 3;
+  var ms = cfg < 12 ? [10, 20, 40, 60][cfg % 4] : cfg < 16 ? [10, 20][cfg % 2] : [2.5, 5, 10, 20][cfg % 4];
+  var code = toc & 3;
+  var frames = code === 0 ? 1 : code < 3 ? 2 : (pk[1] || 0) & 0x3F;
+  return Math.round(frames * ms * 48);
+}
+
+var OGG_CRC = null;
+function oggCrc(b) {
+  if (!OGG_CRC) {
+    OGG_CRC = [];
+    for (var i = 0; i < 256; i++) {
+      var r = i << 24;
+      for (var j = 0; j < 8; j++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1;
+      OGG_CRC.push(r >>> 0);
+    }
+  }
+  var c = 0;
+  for (var k = 0; k < b.length; k++) c = ((c << 8) ^ OGG_CRC[((c >>> 24) ^ b[k]) & 255]) >>> 0;
+  return c;
 }
 
 function waBdPayloads(id) {
@@ -4635,6 +4819,13 @@ function waIncoming(m) {
     reply = waAnswer(p, text);
   }
   waPut('wa:people', people);
+  if (p.consent === 'yes' && !bdTap && m.type !== 'image') {
+    try {
+      waBdCatchUp(p);
+    } catch (e) {
+      // the answer still goes
+    }
+  }
   waLogAdd({ at: now, feature: 'in', to: p.name || '', kind: m.type, status: 'received' });
   if (reply) waDeliver(p, bdTap || m.type === 'image' ? 'repairs' : 'ask', [], reply, { reply: true, consent: consent });
 }
