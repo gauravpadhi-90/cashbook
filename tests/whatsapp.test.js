@@ -534,3 +534,22 @@ test('WhatsApp: WebM to Ogg keeps every Opus packet and the length', () => {
   const g = o[last + 6] + o[last + 7] * 256 + o[last + 8] * 65536;
   assert.ok(Math.abs(g - 3 * 48000) < 2000, 'about 3 s: ' + g);
 });
+
+test('WhatsApp: a test goes to the person picked, with a real past breakdown and test buttons (version 47)', () => {
+  const w = world();
+  const r = connected(w);
+  const ps = JSON.parse(w.props['wa:people']);
+  ps.forEach((p) => (p.consent = 'yes'));
+  w.props['wa:people'] = JSON.stringify(ps);
+  workshop(w);
+  w.ctx.listDocs = (path) => (path === 'salary/jacquard/breakdowns' ? [{ id: 'old1aaaaaaaaa', at: Date.now() - 86400000, machineName: 'M7', typeName: 'Jacquard', reporter: 'Vishnu' }] : []);
+  const n0 = w.meta.length;
+  const t = w.post({ action: 'waTest', token: 'MASTER', feature: 'repairs', person: r.people[2].id });
+  assert.equal(t.sent, true);
+  assert.equal(t.to, 'Saurab');
+  const m = w.meta.slice(n0).find((x) => x.url.includes('/messages')).body;
+  assert.equal(m.to, '919000000001');
+  assert.equal(m.template.components[0].parameters[0].text, 'M7');
+  assert.equal(m.template.components[1].parameters[0].payload, 'bd:TEST:done');
+  assert.equal(w.post({ action: 'waTest', token: 'MASTER', feature: 'breakdown', person: 'nobody' }).error, 'wa-no-owner');
+});

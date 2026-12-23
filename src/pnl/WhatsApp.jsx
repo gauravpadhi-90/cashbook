@@ -167,7 +167,7 @@ export function WhatsAppSheet({ ctx, onClose }) {
                 <tr key={t.name + t.lang}>
                   <td>{(features.find((f) => f.template === t.name) || {}).name || t.name}</td>
                   <td>{t.lang === 'hi' ? 'Hindi' : t.lang === 'en' ? 'English' : t.lang}</td>
-                  <td>{t.status === 'APPROVED' ? '✅ Approved' : t.status === 'REJECTED' ? '❌ Refused ' + (t.why || '') : '⏳ ' + String(t.status || '').toLowerCase()}{t.category && t.category !== 'UTILITY' ? ' · ' + t.category.toLowerCase() : ''}</td>
+                  <td>{t.status === 'APPROVED' ? '✅ Approved' : t.status === 'REJECTED' ? '❌ Refused ' + (t.why || '') : '⏳ ' + String(t.status || '').toLowerCase()}{t.category ? <span class="muted" style="font-size:10px"> {t.category.toLowerCase()}</span> : ''}</td>
                 </tr>
               ))}
             </tbody>
@@ -422,10 +422,13 @@ function Feature({ f, st, busy, ask, toast, tplList }) {
   const [lang, setLang] = useState('en');
   const ok = !!(st.approved && st.approved[f.id]);
   const meta = f.template ? tplList.filter((t) => t.name === f.template) : [];
+  const said = (st.people || []).filter((p) => p.consent === 'yes' && p.id);
+  const [to, setTo] = useState('');
+  const pick = to || ((said.find((p) => p.role === 'owner') || said[0] || {}).id || '');
   async function test() {
-    const r = await ask('waTest', { feature: f.id }, 'test-' + f.id);
+    const r = await ask('waTest', { feature: f.id, person: pick }, 'test-' + f.id);
     if (!r) return;
-    toast(r.sent ? 'Sent to your WhatsApp.' : 'Not sent: ' + (WHY[r.why] || r.why));
+    toast(r.sent ? 'Test sent to ' + (r.to || 'WhatsApp') + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
   }
   return (
     <div class="card">
@@ -443,13 +446,21 @@ function Feature({ f, st, busy, ask, toast, tplList }) {
       <p class="small muted" style="margin:4px 0">
         {f.template
           ? meta.length
-            ? 'Meta: ' + meta.map((t) => (t.lang === 'hi' ? 'Hindi ' : 'English ') + (t.status === 'APPROVED' ? '✅' : t.status === 'REJECTED' ? '❌' : '⏳')).join(', ')
+            ? 'Meta: ' + meta.map((t) => (t.lang === 'hi' ? 'Hindi ' : 'English ') + (t.status === 'APPROVED' ? '✅' : t.status === 'REJECTED' ? '❌' : '⏳')).join(', ') + (meta[0].category ? ' · ' + meta[0].category.toLowerCase() : '')
             : 'Needs Meta’s approval (step 3) for people who haven’t written in 24 hours.'
           : 'Free: it only answers, so no Meta approval needed.'}
       </p>
-      <button class="btn small alt" disabled={!!busy || !st.connected} onClick={test}>
-        {busy === 'test-' + f.id ? 'Sending…' : 'Send me a test'}
-      </button>
+      <div class="row" style="gap:6px">
+        <button class="btn small alt" disabled={!!busy || !st.connected || !pick} onClick={test}>
+          {busy === 'test-' + f.id ? 'Sending…' : 'Send a test to'}
+        </button>
+        <select class="small" value={pick} disabled={!!busy || !said.length} onChange={(e) => setTo(e.target.value)} style="max-width:50%">
+          {said.length === 0 && <option value="">Nobody has sent Hi yet</option>}
+          {said.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+      </div>
       <label class="row" style="margin-top:8px;gap:8px">
         <input type="checkbox" checked={ok} disabled={!!busy} onChange={(e) => ask('waApprove', { feature: f.id, on: e.target.checked }, 'ok-' + f.id).then((r) => r && toast(e.target.checked ? f.name + ' approved.' : f.name + ' stopped.'))} />
         <b>{ok ? 'Approved: this one may send' : 'I approve this feature'}</b>

@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 46;
+var VERSION = 47;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -5020,11 +5020,34 @@ function waTest(req) {
   checkMaster(req.token);
   var f = waFeature(String(req.feature || ''));
   if (!f) throw new Error('bad-feature');
-  var owner = waByRole(['owner'])[0];
-  if (!owner) throw new Error('wa-no-owner');
-  if (owner.consent !== 'yes') throw new Error('wa-owner-no-hi');
-  var r = waDeliver(owner, f.id, f.example, waOpen(owner) ? '[Test] ' + waFill(f.words[owner.lang] || f.words.en, f.example) : '', { test: true });
-  return { sent: r.sent, why: waMetaWhy(r.why), window: waOpen(owner) };
+  // Version 47: the owner picks who gets the test (anyone on the list who said Hi).
+  var to = req.person ? waPeople().filter(function (x) { return x.id === String(req.person); })[0] : waByRole(['owner'])[0];
+  if (!to) throw new Error('wa-no-owner');
+  if (to.consent !== 'yes') return { sent: false, why: 'no-yes-from-them', to: to.name || '' };
+  var params = f.example;
+  var opts = { test: true };
+  var bd = null;
+  if (f.id === 'breakdown' || f.id === 'repairs') {
+    // A real past breakdown (the newest, one with a photo if there is), so the test looks like the
+    // real thing. Its buttons are test ones: a tap changes nothing.
+    var all = listDocs('salary/jacquard/breakdowns').filter(function (d) { return d.at; });
+    all.sort(function (a, b) { return (b.photo ? 1 : 0) - (a.photo ? 1 : 0) || b.at - a.at; });
+    var d = all[0];
+    if (d) {
+      bd = { id: d.id, photo: !!d.photo, audio: !!d.audio, machineName: d.machineName, typeName: d.typeName };
+      params = [d.machineName || 'Loom', d.typeName || '', d.reporter || '', clockText(d.at)];
+    }
+    if (f.id === 'repairs') opts.payloads = waBdPayloads('TEST');
+  }
+  var open = waOpen(to);
+  var mark = {};
+  if (open && bd) opts.imageId = waBdImage(bd, mark);
+  var r = waDeliver(to, f.id, params, open ? '[Test] ' + waFill(f.words[to.lang] || f.words.en, params) : '', opts);
+  if (r.sent && open && bd) {
+    var aud = waBdAudio(bd, mark);
+    if (aud) waDeliver(to, f.id, [], '', { audioId: aud, test: true });
+  }
+  return { sent: r.sent, why: waMetaWhy(r.why), window: open, to: to.name || '' };
 }
 
 // Meta's own words when our message isn't approved yet, made plain for the app.
