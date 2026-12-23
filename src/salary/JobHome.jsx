@@ -76,7 +76,7 @@ export function useBoard() {
   return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {}, handover: d.handover || {}, old: !!(d.board && !d.ver), at: d.at || 0 };
 }
 
-// His own Shift ends (My Shift end), kept by the Google script (version 42).
+// His own Shift ends (My Shift end), kept by the Google script (version 43).
 function MyShiftSheet({ t, card, c, name, onClose }) {
   const [id, setId] = useState('');
   useEffect(() => {

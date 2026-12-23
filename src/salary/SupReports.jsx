@@ -203,7 +203,7 @@ function JobCards({ t, d }) {
   );
 }
 
-// The Shift end report from what the Google script sends (version 42): its Shift end log of the
+// The Shift end report from what the Google script sends (version 43): its Shift end log of the
 // last 10 days, the day sheets' meters and stop reasons, the workers and the looms.
 function SupShift({ t, d }) {
   const names = useMemo(() => Object.fromEntries((d.workers || []).map((w) => [w.id, w.name])), [d.workers]);

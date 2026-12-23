@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 42;
+var VERSION = 43;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -2650,7 +2650,7 @@ function boardFix(req) {
   return { fixed: true };
 }
 
-// Version 42: the Shift end report. Every Shift end goes into a log of the last 12 days (for the
+// Version 43: the Shift end report. Every Shift end goes into a log of the last 12 days (for the
 // supervisor's report on his job card), and into the worker's own list of 70 days (My Shift end),
 // a record his job card finds by its address.
 var SHIFT_LOG = 'salary/jacquard/repairs/shiftLog';
