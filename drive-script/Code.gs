@@ -5047,7 +5047,7 @@ function waTest(req) {
     var aud = waBdAudio(bd, mark);
     if (aud) waDeliver(to, f.id, [], '', { audioId: aud, test: true });
   }
-  return { sent: r.sent, why: waMetaWhy(r.why), window: open, to: to.name || '' };
+  return { sent: r.sent, why: waMetaWhy(r.why), window: open, to: to.name || '', lang: WA_LANGS[to.lang] ? to.lang : 'en' };
 }
 
 // Meta's own words when our message isn't approved yet, made plain for the app.

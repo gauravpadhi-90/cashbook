@@ -355,7 +355,7 @@ function People({ st, busy, ask, workers }) {
               <input type="checkbox" checked={p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson} disabled={p.consent === 'stop'} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, inPerson: e.target.checked } : x)))} /> yes in person
             </label>
           ) : null}
-          <button class="btn small alt" onClick={() => setEditing(editing === i ? -1 : i)}>{editing === i ? 'Done' : 'Edit'}</button>
+          <button class="btn small alt" disabled={!!busy} onClick={() => (editing === i ? (dirty ? save() : setEditing(-1)) : setEditing(i))}>{editing === i ? (dirty ? (busy === 'people' ? 'Saving…' : 'Save') : 'Done') : 'Edit'}</button>
           <button class="btn small alt" onClick={() => { setEditing(-1); setList(list.filter((_, j) => j !== i)); }}>Remove</button>
           {editing === i && (
             <div style="flex-basis:100%;padding:6px 0">
@@ -366,7 +366,7 @@ function People({ st, busy, ask, workers }) {
                   <button key={k} class={p.lang === k ? 'on' : ''} onClick={() => setAt(i, { lang: k })}>{v}</button>
                 ))}
               </div>
-              <p class="small muted" style="margin:4px 0 0">A new number has to send Hi once again. A new name or language keeps their Hi. Then tap Save the list.</p>
+              <p class="small muted" style="margin:4px 0 0">A new number has to send Hi once again. A new name or language keeps their Hi. Tap Save to keep the change.</p>
             </div>
           )}
         </div>
@@ -428,7 +428,7 @@ function Feature({ f, st, busy, ask, toast, tplList }) {
   async function test() {
     const r = await ask('waTest', { feature: f.id, person: pick }, 'test-' + f.id);
     if (!r) return;
-    toast(r.sent ? 'Test sent to ' + (r.to || 'WhatsApp') + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
+    toast(r.sent ? 'Test sent to ' + (r.to || 'WhatsApp') + (r.lang ? ' in ' + langName(r.lang) : '') + '.' : 'Not sent: ' + (WHY[r.why] || r.why));
   }
   return (
     <div class="card">
@@ -457,7 +457,7 @@ function Feature({ f, st, busy, ask, toast, tplList }) {
         <select class="small" value={pick} disabled={!!busy || !said.length} onChange={(e) => setTo(e.target.value)} style="max-width:50%">
           {said.length === 0 && <option value="">Nobody has sent Hi yet</option>}
           {said.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
+            <option key={p.id} value={p.id}>{p.name} · {langName(p.lang)}</option>
           ))}
         </select>
       </div>
