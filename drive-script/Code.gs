@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 43;
+var VERSION = 44;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -3907,22 +3907,24 @@ var WA_FEATURES = [
   },
   {
     id: 'daily', name: 'Your 8 PM summary', who: 'Owner',
-    what: 'At 8 PM: breakdowns still open, beams beran waiting, and what else needs a look today. If you messaged the number in the last day, the full list comes; otherwise the short version, and a reply brings the rest.',
-    template: 'tashi_daily', example: ['21 Dec', '2', '1', '3'],
+    what: 'At 8 PM: breakdowns still open, beams beran waiting, and what else needs a look today. If you messaged the number in the last day, the full list comes; otherwise the short version, and "status" brings the rest.',
+    // Version 44: new names and plain report words, so Meta files them as Utility (it kept the
+    // first ones, with "Reply to this message…", as Marketing).
+    template: 'tashi_daily_report', example: ['21 Dec', '2', '1', '3'],
     words: {
-      en: 'Tashi Creation today, {{1}}: {{2}} breakdowns open, {{3}} beams beran waiting, {{4}} other things need a look. Reply to this message to see the full list.',
-      hi: 'ताशी क्रिएशन आज, {{1}}: {{2}} खराबी खुली, {{3}} बीम बेरन बाकी, {{4}} और चीज़ें देखनी हैं। पूरी सूची के लिए इस संदेश का जवाब दें।',
-      or: 'ତାଶୀ କ୍ରିଏସନ୍ ଆଜି, {{1}}: {{2}} ଖରାପ ଖୋଲା, {{3}} ବିମ୍ ବେରନ୍ ବାକି, {{4}} ଅନ୍ୟ ଜିନିଷ ଦେଖିବାକୁ ଅଛି। ପୂରା ତାଲିକା ପାଇଁ ଏହି ମେସେଜର ଉତ୍ତର ଦିଅନ୍ତୁ।',
+      en: 'Factory report for {{1}}: {{2}} breakdowns open, {{3}} beams beran waiting, {{4}} other items open.',
+      hi: 'फैक्ट्री रिपोर्ट, {{1}}: {{2}} खराबी खुली, {{3}} बीम बेरन बाकी, {{4}} और काम बाकी।',
+      or: 'ଫ୍ୟାକ୍ଟ୍ରି ରିପୋର୍ଟ, {{1}}: {{2}} ଖରାପ ଖୋଲା, {{3}} ବିମ୍ ବେରନ୍ ବାକି, {{4}} ଅନ୍ୟ କାମ ବାକି।',
     },
   },
   {
     id: 'weekly', name: 'Saturday meters report', who: 'Supervisors',
     what: 'On Saturday at 8 PM the supervisors get the week\'s meters against the week before. No money in it.',
-    template: 'tashi_weekly', example: ['12 to 18 Dec', '4,250 m'],
+    template: 'tashi_weekly_report', example: ['12 to 18 Dec', '4,250 m'],
     words: {
-      en: 'Tashi Creation week {{1}}: {{2}} woven. Reply to this message to see more.',
-      hi: 'ताशी क्रिएशन सप्ताह {{1}}: {{2}} बुनाई हुई। और देखने के लिए इस संदेश का जवाब दें।',
-      or: 'ତାଶୀ କ୍ରିଏସନ୍ ସପ୍ତାହ {{1}}: {{2}} ବୁଣା ହେଲା। ଅଧିକ ଦେଖିବାକୁ ଏହି ମେସେଜର ଉତ୍ତର ଦିଅନ୍ତୁ।',
+      en: 'Production report for week {{1}}: {{2}} woven.',
+      hi: 'सप्ताह {{1}} की प्रोडक्शन रिपोर्ट: {{2}} बुनाई हुई।',
+      or: 'ସପ୍ତାହ {{1}} ର ପ୍ରଡକ୍ସନ ରିପୋର୍ଟ: {{2}} ବୁଣା ହେଲା।',
     },
   },
   {
@@ -4087,7 +4089,7 @@ function waDeliver(p, featureId, params, fullText, opts) {
   else if (!opts.reply && p.consent !== 'yes') why = 'no-yes-from-them';
   else if (waCountToday() >= WA_CAP) why = 'daily-limit';
   if (why) return { sent: false, why: why };
-  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  var lang = WA_LANGS[p.lang] ? p.lang : 'en';
   var to = waPhone(p.phone);
   var body;
   var payloads = f.buttons && opts.payloads ? opts.payloads : null;
@@ -4098,6 +4100,8 @@ function waDeliver(p, featureId, params, fullText, opts) {
         messaging_product: 'whatsapp', to: to, type: 'interactive',
         interactive: { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons: payloads.map(function (id, i) { return { type: 'reply', reply: { id: id, title: (WA_BD_BUTTONS[lang] || WA_BD_BUTTONS.en)[i].slice(0, 20) } }; }) } },
       };
+      // Version 44: the worker's breakdown photo on top of the buttons.
+      if (opts.imageId) body.interactive.header = { type: 'image', image: { id: opts.imageId } };
     } else if (opts.imageId) {
       body = { messaging_product: 'whatsapp', to: to, type: 'image', image: { id: opts.imageId, caption: text.slice(0, 1024) } };
     } else body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: text } };
@@ -4169,18 +4173,20 @@ function waBreakdowns(now, b, getPeople) {
         var mine = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
         masters.filter(function (p) { return mine.indexOf(p.workerId) >= 0; }).forEach(function (p) {
           mark.to[p.id] = now;
-          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id) }).sent) n++;
+          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: waOpen(p, now) ? waBdImage(s, mark) : '' }).sent) n++;
         });
       }
       mark.first = mark.first || (age >= WA_BD_FIRST ? now : 0);
     } else if (age >= WA_BD_FIRST && !mark.first) {
       ps = ps || getPeople();
       var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
-      n += waSendTo(waByWorker(ids).filter(function (p) { return p.role === 'repair'; }), 'breakdown', params);
+      var reps = waByWorker(ids).filter(function (p) { return p.role === 'repair'; });
+      n += waSendTo(reps, 'breakdown', params, null, { imageId: reps.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
       mark.first = now;
     }
     if (plain && age >= WA_BD_SUP && !mark.sup) {
-      n += waSendTo(waByRole(['supervisor']), 'breakdown', params);
+      var sups = waByRole(['supervisor']);
+      n += waSendTo(sups, 'breakdown', params, null, { imageId: sups.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
       mark.sup = now;
     }
     done[s.id] = mark;
@@ -4190,12 +4196,30 @@ function waBreakdowns(now, b, getPeople) {
   return n;
 }
 
+// The worker's breakdown photo, sent to Meta once per breakdown (version 44). It goes only inside
+// the 24 hours after a person last wrote: outside them the approved text-only template goes, until
+// the owner asks for photo templates to be sent to Meta.
+function waBdImage(s, mark) {
+  if (!s.photo) return '';
+  if (typeof mark.img === 'string') return mark.img;
+  var img = '';
+  try {
+    var path = 'salary/jacquard/breakdowns/' + s.id;
+    var d = ownRead(path);
+    if (d && d.photo && d.photo.id) img = waUpload(ourFile(d.photo.id, path).getBlob());
+  } catch (e) {
+    img = '';
+  }
+  mark.img = img;
+  return img;
+}
+
 function waBdPayloads(id) {
   return WA_BD_ACTS.map(function (a) { return 'bd:' + id + ':' + a; });
 }
 
 function waBdSay(p, key, loom) {
-  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  var lang = WA_LANGS[p.lang] ? p.lang : 'en';
   return waFill((WA_BD_SAY[lang] || WA_BD_SAY.en)[key], [loom || '']);
 }
 
@@ -4463,7 +4487,7 @@ function waIncoming(m) {
     return;
   }
   p.lastIn = now;
-  var lang = WA_LANGS[p.lang] ? p.lang : 'hi';
+  var lang = WA_LANGS[p.lang] ? p.lang : 'en';
   var reply = '';
   var consent = false;
   if (WA_STOP.test(text)) {
@@ -4632,7 +4656,7 @@ function waPeopleSave(req) {
       id: was.id || newId(),
       name: cleanName(x.name || '').slice(0, 40) || phone,
       phone: phone,
-      lang: WA_LANGS[x.lang] ? x.lang : 'hi',
+      lang: WA_LANGS[x.lang] ? x.lang : 'en',
       role: x.role,
       workerId: /^[A-Za-z0-9_-]{1,40}$/.test(String(x.workerId || '')) ? String(x.workerId) : '',
       noApp: x.role === 'repair' && !!x.noApp,
@@ -4659,9 +4683,14 @@ function waTemplates(req) {
   if (!c.wabaId) throw new Error('wa-no-account-id');
   var made = [];
   if (req.submit) {
+    // Version 44: only the messages Meta doesn't have yet (sending one again is refused).
+    var had = {};
+    var cur = waCall('get', c.wabaId + '/message_templates?fields=name,language&limit=100');
+    (cur.json.data || []).forEach(function (t) { had[t.name + ':' + t.language] = 1; });
     WA_FEATURES.forEach(function (f) {
       if (!f.template) return;
       ['en', 'hi'].forEach(function (lang) {
+        if (had[f.template + ':' + lang]) return;
         var r = waCall('post', c.wabaId + '/message_templates', {
           name: f.template, language: lang, category: 'UTILITY',
           components: [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }].concat(

@@ -322,7 +322,7 @@ function People({ st, busy, ask, workers }) {
   const [list, setList] = useState(() => (st.people || []).map((p) => ({ ...p })));
   const [editing, setEditing] = useState(-1); // which person's name, number and language are being changed
   const setAt = (i, patch) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'hi', workerId: '', inPerson: false, noApp: false });
+  const [add, setAdd] = useState({ name: '', phone: '', role: 'repair', lang: 'en', workerId: '', inPerson: false, noApp: false });
   const dirty = JSON.stringify(list.map(strip)) !== JSON.stringify((st.people || []).map(strip));
   function strip(p) {
     return { name: p.name, phone: p.phone, role: p.role, lang: p.lang, workerId: p.workerId || '', inPerson: p.inPerson === undefined ? p.consentHow === 'in person' : !!p.inPerson, noApp: p.role === 'repair' && !!p.noApp };

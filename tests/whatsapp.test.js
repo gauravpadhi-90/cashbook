@@ -1,4 +1,4 @@
-// The WhatsApp part of the Google script (drive-script/Code.gs, version 36), run in Node with
+// The WhatsApp part of the Google script (drive-script/Code.gs, version 44), run in Node with
 // stand-ins for Google's services and Meta's WhatsApp Cloud API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -236,6 +236,12 @@ test('WhatsApp: templates go to Meta for approval only when the master asks; the
   assert.equal(w.meta.length, n + 1, 'only a read');
   t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
   assert.equal(t.made.length, 12, '6 templates × English and Hindi');
+  // Ones Meta already has are not sent again (version 44).
+  const w2 = world();
+  connected(w2);
+  w2.state.templates = [{ name: 'tashi_breakdown', language: 'en', status: 'APPROVED' }, { name: 'tashi_daily', language: 'en', status: 'APPROVED' }];
+  assert.equal(w2.post({ action: 'waTemplates', token: 'MASTER', submit: true }).made.length, 11);
+  assert.ok(w.meta.some((m) => m.body && m.body.name === 'tashi_daily_report' && m.body.category === 'UTILITY'));
   const sent = w.meta.filter((m) => m.method === 'post' && m.url.includes('message_templates'));
   assert.ok(sent.every((m) => m.body.category === 'UTILITY'));
   const btn = sent.find((m) => m.body.name === 'tashi_breakdown_btn' && m.body.language === 'hi');
@@ -422,4 +428,46 @@ test('WhatsApp: a plain test text to a person who said Hi; a test of a message M
   const t = w.post({ action: 'waTest', token: 'MASTER', feature: 'breakdown' });
   assert.equal(t.why, 'waiting-meta', JSON.stringify(t));
   assert.equal(w.ctx.waMetaWhy('Some other problem'), 'Some other problem');
+});
+
+test('WhatsApp: the worker\'s breakdown photo goes on top inside the 24 hours; outside them the text template goes (version 44)', () => {
+  const w = world();
+  const r = connected(w);
+  const ps = JSON.parse(w.props['wa:people']);
+  ps.forEach((p) => (p.consent = 'yes'));
+  ps[2].noApp = true;
+  w.props['wa:people'] = JSON.stringify(ps);
+  const k = workshop(w);
+  w.ctx.ourFile = (id) => ({ getBlob: () => ({ getContentType: () => 'image/jpeg', id }) });
+  const now = Date.now();
+  k.add('bdphotoaaaaa1', now - 60000);
+  k.docs['salary/jacquard/breakdowns/bdphotoaaaaa1'].photo = { id: 'drive-photo', size: 10 };
+  w.board.open[w.board.open.length - 1].photo = true;
+  w.post({ action: 'waSetup', token: 'MASTER', on: true });
+  w.post({ action: 'waApprove', token: 'MASTER', feature: 'repairs', on: true });
+  // Outside the 24 hours: the approved text template, no photo upload.
+  let n0 = w.meta.length;
+  assert.equal(w.ctx.waBreakdowns(now, w.board, w.ctx.people), 1);
+  let sent = w.meta.slice(n0);
+  assert.equal(sent.find((m) => m.url.includes('/messages')).body.type, 'template');
+  assert.ok(!sent.some((m) => m.url.endsWith('/media')), 'no upload when nobody can see it');
+  // Inside the 24 hours (the master wrote): the buttons come with the photo on top.
+  delete w.props['wa:bd'];
+  w.hook(w.said('919000000001', 'ok', 'bdphotoaaaaa9'), r.hook);
+  n0 = w.meta.length;
+  assert.equal(w.ctx.waBreakdowns(now, w.board, w.ctx.people), 1);
+  sent = w.meta.slice(n0);
+  const m = sent.find((x) => x.url.includes('/messages') && x.body.type === 'interactive');
+  assert.ok(m, 'interactive message');
+  assert.deepEqual(m.body.interactive.header, { type: 'image', image: { id: 'UP1' } });
+  assert.equal(sent.filter((x) => x.url.endsWith('/media')).length, 1, 'the photo went to Meta once');
+  // A breakdown with no photo: buttons with no picture.
+  delete w.props['wa:bd'];
+  k.add('bdnophotoaaa1', now - 60000);
+  w.board.open = w.board.open.filter((s) => s.id === 'bdnophotoaaa1');
+  n0 = w.meta.length;
+  w.ctx.waBreakdowns(now, w.board, w.ctx.people);
+  const m2 = w.meta.slice(n0).find((x) => x.url.includes('/messages'));
+  assert.equal(m2.body.type, 'interactive');
+  assert.equal(m2.body.interactive.header, undefined);
 });
