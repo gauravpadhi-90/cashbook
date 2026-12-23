@@ -40,10 +40,11 @@ export function makeFileStore(backend) {
       return { id: r.id, size: r.size };
     },
     // size: the file's bytes when the record has them, so the download bar shows how much is left.
-    async open(url, { kind, path, id, size }) {
+    // hold: the breakdown is still open, so its photo and voice stay on the phone until it is closed.
+    async open(url, { kind, path, id, size, hold }) {
       const get = async () => call(url, { action: 'get', token: await token(), kind, path: path.join('/'), id }, { icon: iconOf(kind), size });
       // Photos and voice notes are kept on the phone for 7 days; bank papers and design files are not.
-      const r = KEEP_KINDS.includes(kind) ? await kept(['get', kind, path.join('/'), id].join('|'), get) : await get();
+      const r = KEEP_KINDS.includes(kind) ? await kept(['get', kind, path.join('/'), id].join('|'), get, hold) : await get();
       return { name: r.name, blob: base64ToBlob(r.data, r.mime) };
     },
     async bin(url, { kind, path, id }) {
@@ -59,11 +60,12 @@ export function makeFileStore(backend) {
     },
     // A photo, video or voice note on one of those tasks (script version 42).
     // quiet: fetched ahead in the background (a voice note), with no download bar.
+    // The supervisors' tasks shown are open ones, so their media stay until done.
     async supTaskMedia(url, id, n, kind, quiet) {
       const get = async () => call(url, { action: 'supTaskMedia', token: await token(), id, n }, quiet ? null : { icon: kind === 'voice' ? '🎙️' : kind === 'video' ? '🎬' : '📷', size: 0 });
       const key = ['supTaskMedia', id, n].join('|');
-      if (quiet) return kind === 'voice' && !trial && url ? soon(key, get) : undefined;
-      return kind === 'video' ? get() : kept(key, get);
+      if (quiet) return kind === 'voice' && !trial && url ? soon(key, get, true) : undefined;
+      return kind === 'video' ? get() : kept(key, get, true);
     },
     async supTaskDone(url, id) {
       return call(url, { action: 'supTaskDone', token: await token(), id });
@@ -136,10 +138,11 @@ export function makeFileStore(backend) {
     // The job card's repairs, saree faults and shift checks (the script checks the card itself).
     // size: for a photo or voice note, its bytes when known (the download bar).
     // quiet: a voice note fetched ahead in the background, with no download bar.
-    jobcard(url, body, size, quiet) {
+    // hold: the breakdown or task is still open (its photo and voice stay until it is closed).
+    jobcard(url, body, size, quiet, hold) {
       if (quiet) {
         if (trial || !url || !body || !['media', 'staffTaskMedia', 'designGet'].includes(body.action)) return undefined;
-        return soon(mediaKey(body), () => callScript(url, body, fetch, null));
+        return soon(mediaKey(body), () => callScript(url, body, fetch, null), hold);
       }
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
@@ -158,7 +161,7 @@ export function makeFileStore(backend) {
       // A photo or voice note opened once is kept on the phone for 7 days (not design files or videos).
       const keep = media && !(body.action === 'designGet' && body.what !== 'audio');
       if (!keep) return get();
-      return kept(mediaKey(body), get);
+      return kept(mediaKey(body), get, hold);
     },
     // The photo of a Beam passed report, from the job card without a login.
     async cardPhoto(url, report, blob) {

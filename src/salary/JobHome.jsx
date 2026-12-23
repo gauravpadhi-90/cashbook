@@ -1,5 +1,6 @@
 import { MachineBoard } from './MachineBoard.jsx';
 import { MyShifts } from './ShiftReport.jsx';
+import { setPart } from '../lib/readyState.js';
 import { SupReports } from './SupReports.jsx';
 import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -135,7 +136,7 @@ function StaffTasks({ t, drive, card }) {
     setBusy('v' + x.id);
     setErr('');
     try {
-      const r = await files.jobcard(drive, { action: 'staffTaskVoice', card, id: x.id });
+      const r = await files.jobcard(drive, { action: 'staffTaskVoice', card, id: x.id }, 0, false, x.state === 'open');
       setVoice((v) => ({ ...v, [x.id]: URL.createObjectURL(base64ToBlob(r.data, r.mime)) }));
     } catch (e) {
       setErr(errText(t, e));
@@ -165,7 +166,7 @@ function StaffTasks({ t, drive, card }) {
           {lang !== 'en' && textOf(x) !== x.en && <p class="small muted" style="white-space:pre-line">{t('jtEnglish')}: {x.en}</p>}
           {x.due && <p class="small">📅 {t('jtDue', { d: dueText(x.due) })}</p>}
           {x.media && x.media.length ? (
-            <TaskMedia t={t} kinds={x.media} VoiceEl={Voice} load={(n, kind, quiet) => files.jobcard(drive, { action: 'staffTaskMedia', card, id: x.id, n, what: kind === 'voice' ? 'voice' : '' }, 0, quiet)} />
+            <TaskMedia t={t} kinds={x.media} VoiceEl={Voice} load={(n, kind, quiet) => files.jobcard(drive, { action: 'staffTaskMedia', card, id: x.id, n, what: kind === 'voice' ? 'voice' : '' }, 0, quiet, x.state === 'open')} />
           ) : x.voice && (voice[x.id] ? <Voice t={t} src={voice[x.id]} autoplay /> : (
             <button class="btn alt" disabled={busy === 'v' + x.id} onClick={() => listen(x)}>▶️ {t('jtListen')}</button>
           ))}
@@ -225,13 +226,18 @@ export function useMe(drive, card) {
     let live = true;
     const old = savedMe(card);
     if (old) setMe({ ready: true, ...old });
+    setPart('script', false); // the Ready light waits for the script's fresh answer
     files
       .jobcard(drive, { action: 'me', card })
       .then((r) => {
         saveMe(card, r);
         if (live) setMe({ ready: true, ...r });
+        setPart('script', true);
       })
-      .catch((e) => live && !old && setMe({ ready: true, error: e.code || 'error' }));
+      .catch((e) => {
+        setPart('script', false);
+        if (live && !old) setMe({ ready: true, error: e.code || 'error' });
+      });
     return () => {
       live = false;
     };
@@ -392,14 +398,16 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
   const [why, setWhy] = useState('');
   // The voice note starts coming in the background as soon as the breakdown shows (owner's yes,
   // 23 Dec 2026), so it is usually ready by the time he taps play.
+  // Still open (not solved): its photo and voice stay on the phone until it is closed.
+  const hold = !['closed', 'done', 'confirmed', 'yes', 'no'].includes(String(item.state || ''));
   useEffect(() => {
-    if (item.audio && drive && (card || office)) files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what: 'audio' } : { action: 'media', card, of, id: item.id, what: 'audio' }, 0, true);
+    if (item.audio && drive && (card || office)) files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what: 'audio' } : { action: 'media', card, of, id: item.id, what: 'audio' }, 0, true, hold);
   }, [item.id, !!item.audio, drive, card, office]);
   async function open(what) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
     setWhy('');
     try {
-      const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what }, item.sizes && item.sizes[what]);
+      const r = await files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what } : { action: 'media', card, of, id: item.id, what }, item.sizes && item.sizes[what], false, hold);
       // Drive may call a voice note video/webm or give no type: a voice note is audio.
       let mime = String(r.mime || '');
       if (what === 'audio' && !/^audio\//.test(mime)) mime = /mp4|m4a|aac/.test(mime) ? 'audio/mp4' : /ogg/.test(mime) ? 'audio/ogg' : 'audio/webm';

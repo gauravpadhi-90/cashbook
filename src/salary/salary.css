@@ -627,3 +627,12 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .srw-g { background: var(--good); color: #fff; } .srw-h { background: #ffb400; color: #14161a; } .srw-r { background: var(--bad); color: #fff; }
 .srw-off { color: var(--muted); } .srw-wait { background: var(--line); }
 .srkey { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; } .srkey span span { padding: 0 6px; }
+
+/* The Ready light (23 Dec 2026): orange while loading, green when the newest version and data are in. */
+.readylight { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 600; background: #fff3e0; color: #b45309; cursor: default; }
+.readylight .rl-dot { width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; }
+.readylight.rl-ok { background: #e7f7ec; color: #15803d; }
+.readylight.rl-ok .rl-dot { background: #22c55e; }
+.readylight.rl-new { cursor: pointer; }
+.readylight.rl-off { background: #eceff3; color: #555; }
+.readylight.rl-off .rl-dot { background: #9ca3af; }

@@ -126,7 +126,7 @@ function DeskMedia({ w, item }) {
         ref = d && (what === 'audio' ? d.audio : d.photo);
       }
       if (!(ref && ref.id)) throw new Error('no-file');
-      const f = await files.open(url, { kind: what === 'audio' ? 'breakdownAudio' : 'breakdown', path: ['salary', 'jacquard', 'breakdowns', item.id], id: ref.id, size: ref.size });
+      const f = await files.open(url, { kind: what === 'audio' ? 'breakdownAudio' : 'breakdown', path: ['salary', 'jacquard', 'breakdowns', item.id], id: ref.id, size: ref.size, hold: item.state !== 'closed' });
       setShown((s) => ({ ...s, [what]: URL.createObjectURL(f.blob) }));
     } catch (e) {
       setShown((s) => ({ ...s, [what]: 'error' }));

@@ -1,4 +1,5 @@
 import { inDesk } from '../app/desk.js';
+import { ReadyLight } from '../app/ReadyLight.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { makeBeamStore } from '../store/beamActions.js';
@@ -451,7 +452,7 @@ function WorkerCard({ ids, onLeave, onMissing, viewer }) {
       <div class="sb-shim" />
       <div class="top">
         <div class="apptitle">{c.name}</div>
-        <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><span>Tashi Creation</span></div>
+        <div class="top-sub"><span>Job card · {KINDS[c.kind] || ''}</span><ReadyLight t={t} /><span>Tashi Creation</span></div>
       </div>
       <div class="page">
         <div class="langs">
@@ -966,7 +967,7 @@ function Office({ list, officeId, onLock }) {
       <div class="sb-shim" />
       <div class="top">
         <div class="apptitle">Job cards</div>
-        <div class="top-sub"><span>Office · {workers.length} workers</span><span>Tashi Creation</span></div>
+        <div class="top-sub"><span>Office · {workers.length} workers</span><ReadyLight /><span>Tashi Creation</span></div>
       </div>
       <div class="page">
         <div class="menubar">

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { ReadyLight } from '../app/ReadyLight.jsx';
 import { sal, beamStore, files } from './store.js';
 import { Loading, Sheet, useToast, useToday, storedName, storeName, NamePicker } from '../app/ui.jsx';
 import { Login } from '../app/Login.jsx';
@@ -370,6 +371,7 @@ function Main({ user, production }) {
         <div class="top-sub">
           <span>{prettyDay(today)}</span>
           <button class="langbtn" onClick={() => setLangOpen(true)} aria-label={t('language')}>🌐 {LANGS.find((l) => l.id === lang).name}</button>
+          {production && sal.mode !== 'local' && <ReadyLight t={t} />}
           <AppSwitch access={access} here={production ? 'production' : 'salary'} local={sal.mode === 'local'} />
           <span>{sal.mode === 'local' ? 'Trial' : name}</span>
         </div>

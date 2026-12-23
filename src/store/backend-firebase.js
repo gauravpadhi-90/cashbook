@@ -24,6 +24,7 @@ import {
   deleteField,
 } from 'firebase/firestore';
 import { NOW, DEL } from './now.js';
+import { trackListener } from '../lib/readyState.js';
 
 // Firestore times -> plain milliseconds.
 function plain(data) {
@@ -152,22 +153,57 @@ export function createFirebaseBackend(config) {
         (err) => cb({ ready: true, items: [], error: (err && err.code) || 'error' })
       );
     },
+    // Each listener also tells the Ready light whether Firebase itself has answered yet.
     watchCol(path, cb) {
-      return onSnapshot(
+      const tr = trackListener();
+      let had = false;
+      const un = onSnapshot(
         collection(db, ...path),
-        (snap) => cb({ ready: true, items: snap.docs.map((d) => ({ id: d.id, ...plain(d.data(est)) })) }),
-        (err) => cb({ ready: true, items: [], error: (err && err.code) || 'error' })
+        { includeMetadataChanges: true },
+        (snap) => {
+          tr.seen(snap.metadata.fromCache);
+          // A change of only "from the phone / from Firebase" needs no new list.
+          if (had && !snap.docChanges().length) return;
+          had = true;
+          cb({ ready: true, items: snap.docs.map((d) => ({ id: d.id, ...plain(d.data(est)) })) });
+        },
+        (err) => {
+          tr.done();
+          cb({ ready: true, items: [], error: (err && err.code) || 'error' });
+        }
       );
+      return () => {
+        tr.done();
+        un();
+      };
     },
     // fromCache: true until Firebase itself has answered (offline, the phone's copy answers first).
     // opts.server: also tell when Firebase's own answer arrives (it may not change the data).
     watchDoc(path, cb, opts = {}) {
-      return onSnapshot(
+      const tr = trackListener();
+      let last = null;
+      const un = onSnapshot(
         doc(db, ...path),
-        { includeMetadataChanges: !!opts.server },
-        (snap) => cb({ ready: true, data: snap.exists() ? plain(snap.data(est)) : null, fromCache: snap.metadata.fromCache }),
-        (err) => cb({ ready: true, data: null, error: (err && err.code) || 'error' })
+        { includeMetadataChanges: true },
+        (snap) => {
+          tr.seen(snap.metadata.fromCache);
+          // Without opts.server, a change of only "from the phone / from Firebase" is not passed on.
+          const key = (snap.exists() ? 1 : 0) + ':' + (opts.server ? snap.metadata.fromCache : '');
+          const data = snap.exists() ? plain(snap.data(est)) : null;
+          const sig = key + JSON.stringify(data);
+          if (sig === last) return;
+          last = sig;
+          cb({ ready: true, data, fromCache: snap.metadata.fromCache });
+        },
+        (err) => {
+          tr.done();
+          cb({ ready: true, data: null, error: (err && err.code) || 'error' });
+        }
       );
+      return () => {
+        tr.done();
+        un();
+      };
     },
     // Makes a new email + password login without signing the current person out.
     async createLogin(email, password) {

@@ -17,3 +17,20 @@ test('voice notes and photos are kept 7 days; videos and big files are not', asy
   assert.equal(n, 1);
   assert.equal(a.data, b.data);
 });
+
+test('an open breakdown or task keeps its voice note past 7 days (up to 60)', () => {
+  const now = Date.now();
+  assert.ok(!fresh(now - 10 * 86400000, now, false));
+  assert.ok(fresh(now - 10 * 86400000, now, true));
+  assert.ok(!fresh(now - 61 * 86400000, now, true));
+});
+
+import { scriptNames, setPart, summary } from '../src/lib/readyState.js';
+test('Ready light: green only when every part is up to date; new version seen from the page', () => {
+  setPart('a', false);
+  assert.equal(summary().ready, false);
+  setPart('a', true);
+  assert.equal(summary().ready, true);
+  const page = '<script type="module" crossorigin src="/cashbook/assets/production-AB.js"></script>';
+  assert.equal(scriptNames(page), 'production-AB.js');
+});
