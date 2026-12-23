@@ -742,6 +742,23 @@ function factory() {
 }
 const tokensTo = (w) => w.sent.map((x) => x.body.message.token.slice(0, 2));
 
+test('Part required: a worker asks, the supervisor marks Received (Ordered not needed), media for them only', () => {
+  const { w, phone } = factory();
+  for (const [pin, tag] of [['1111', 'r1'], ['3333', 's3']]) phone(pin, tag);
+  const photo = Buffer.from('jpeg').toString('base64');
+  assert.equal(w.post({ action: 'partAsk', card: cardOf('1111'), machineId: 'm3' }).error, 'bad-part');
+  const r = w.post({ action: 'partAsk', card: cardOf('1111'), machineId: 'm3', note: 'Pick spring', photo });
+  assert.ok(r.id);
+  assert.equal(r.parts[0].state, 'asked');
+  assert.ok(w.sent.some((x) => x.body.message.token.startsWith('s3')));
+  assert.equal(w.post({ action: 'partMark', card: cardOf('1111'), id: r.id, state: 'received' }).error, 'not-allowed');
+  const sup = w.post({ action: 'me', card: cardOf('3333') });
+  assert.equal(sup.parts.length, 1);
+  assert.equal(w.post({ action: 'partMark', card: cardOf('3333'), id: r.id, state: 'received' }).parts[0].state, 'received');
+  assert.equal(w.post({ action: 'media', card: cardOf('1111'), of: 'part', id: r.id, what: 'photo' }).data, photo);
+  assert.equal(w.post({ action: 'media', card: cardOf('4444'), of: 'part', id: r.id, what: 'photo' }).error, 'not-allowed');
+});
+
 test('breakdowns: who may report, who rings, repaired, confirmed or sent back', () => {
   const { w, phone } = factory();
   assert.equal(w.post({ action: 'me', card: 'x' }).error, 'bad-card');

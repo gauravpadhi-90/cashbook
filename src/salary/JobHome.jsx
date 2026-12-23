@@ -1,5 +1,6 @@
 import { MachineBoard } from './MachineBoard.jsx';
 import { MyShifts } from './ShiftReport.jsx';
+import { PartSheet, PartsList } from './Parts.jsx';
 import { setPart } from '../lib/readyState.js';
 import { SupReports } from './SupReports.jsx';
 import { previewOn } from '../lib/previewGate.js';
@@ -399,7 +400,7 @@ export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo
   // The voice note starts coming in the background as soon as the breakdown shows (owner's yes,
   // 23 Dec 2026), so it is usually ready by the time he taps play.
   // Still open (not solved): its photo and voice stay on the phone until it is closed.
-  const hold = !['closed', 'done', 'confirmed', 'yes', 'no'].includes(String(item.state || ''));
+  const hold = !['closed', 'done', 'confirmed', 'yes', 'no', 'received'].includes(String(item.state || ''));
   useEffect(() => {
     if (item.audio && drive && (card || office)) files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what: 'audio' } : { action: 'media', card, of, id: item.id, what: 'audio' }, 0, true, hold);
   }, [item.id, !!item.audio, drive, card, office]);
@@ -531,7 +532,8 @@ export function ProblemSheet({ t, drive, card, me, machines, startLoom, onClose 
 // Each loom: OK or Not OK (his words, Dec 21); Beam beran and Machine problem only on a loom that has one open.
 const SHIFT_ST = { running: ['ok', '✅', 'jcStWorking'], stopped: ['no', '⛔', 'jcStNotWorking'], beran: ['no', '🧵', 'beamFinished'], problem: ['no', '🔧', 'jcMachineProblem'] };
 
-export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, openBd = {}, biram = {} }) {
+// openParts: looms with a Part required still not received; onPart(loom): ask for a spare part.
+export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, onPart, openBd = {}, biram = {}, openParts = {} }) {
   // Only Shift end: it is also the next worker's shift start.
   const shift = 'end';
   const [marks, setMarks] = useState({});
@@ -563,6 +565,9 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, op
           {problems.map((m) => (
             <button key={m.id} class="btn bad" style="margin-bottom:8px" onClick={() => onProblem(m.id)}>🔧 {m.name}: {t('jcProblemNow')}</button>
           ))}
+          {onPart && looms.filter((m) => needWhy(m) && why[m.id] === 'spare').map((m) => (
+            <button key={'p' + m.id} class="btn warn" style="margin-bottom:8px" onClick={() => onPart(m.id)}>🔩 {m.name}: {t('jpPart')}</button>
+          ))}
           <button class="btn alt" onClick={onClose}>{t('done')}</button>
         </>
       ) : !looms.length ? (
@@ -587,8 +592,9 @@ export function ShiftSheet({ t, drive, card, looms, done, onClose, onProblem, op
                   {openBd[m.id] && openBd[m.id].typeName && <div class="small muted">{t('jcOpenSince', { t: clock(openBd[m.id].at), what: openBd[m.id].typeName })}</div>}
                   <p class="stepq">❓ {t('jcWhyToday')}</p>
                   <div class="kindgrid">
-                    {/* Same problem and Master didn't come only on a loom with an open ticket (owner, 23 Dec 2026). */}
-                    {(openBd[m.id] ? ['same', 'master', 'part', 'new'] : ['part', 'new']).map((k) => (
+                    {/* Same problem and Master didn't come only on a loom with an open ticket; Part not here only
+                        when a part was asked for on it, else Spare part required (owner, 23 Dec 2026). */}
+                    {(openBd[m.id] ? ['same', 'master'] : []).concat(openParts[m.id] ? ['part'] : ['spare'], ['new']).map((k) => (
                       <button key={k} class={why[m.id] === k ? 'on' : ''} onClick={() => setWhy({ ...why, [m.id]: k })}>{t('jcWhy_' + k)}</button>
                     ))}
                   </div>
@@ -976,6 +982,9 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         <button class="btn" onClick={() => setSheet('shift')} disabled={!me.ready}>
           <span class="bi">✅</span>{t('jcShiftCheck')}
         </button>
+        <button class="btn" onClick={() => { setStartLoom(''); setSheet('part'); }} disabled={!me.ready || !!me.error}>
+          <span class="bi">🔩</span>{t('jpPart')}
+        </button>
         <button class="btn" onClick={() => onBeam('finished')}><span class="bi">🧵</span>{t('beamFinished')}</button>
         <button class="btn" onClick={() => onBeam('passed')}><span class="bi">🛞</span>{t('beamPassed')}</button>
         {me.supervisor && (
@@ -1044,6 +1053,8 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
         </section>
       )}
 
+      <PartsList t={t} drive={drive} card={ids.cardId} parts={me.parts} supervisor={!!me.supervisor} onChanged={me.retry} />
+
       {me.worker && <JobDesigns t={t} drive={drive} card={ids.cardId} />}
 
       <BeamReports t={t} />
@@ -1066,7 +1077,12 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           done={check}
           onClose={() => setSheet('')}
           onProblem={(id) => { setStartLoom(id); setSheet('problem'); }}
+          onPart={(id) => { setStartLoom(id); setSheet('part'); }}
+          openParts={Object.fromEntries((me.parts || []).filter((p) => p.state !== 'received').map((p) => [p.machineId, true]))}
         />
+      )}
+      {sheet === 'part' && (
+        <PartSheet t={t} drive={drive} card={ids.cardId} machines={me.supervisor || !myLooms.length ? machines : myLooms} startLoom={startLoom} onSent={me.retry} onClose={() => setSheet('')} />
       )}
       {sheet === 'myshift' && <MyShiftSheet t={t} card={ids.cardId} c={c} name={me.worker && me.worker.name} onClose={() => setSheet('')} />}
       {sheet === 'reports' && <SupReports t={t} drive={drive} card={ids.cardId} onClose={() => setSheet('')} />}

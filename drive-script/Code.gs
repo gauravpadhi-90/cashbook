@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 44;
+var VERSION = 45;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -124,12 +124,14 @@ var ACTIONS = {
   waTest: waTest,
   waHello: waHello,
   waRegister: waRegister,
+  partAsk: partAsk,
+  partMark: partMark,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1, supTaskDone: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1, supTaskDone: 1, partAsk: 1, partMark: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -1691,6 +1693,8 @@ function me(req) {
     workers: w.supervisor ? Object.keys(ps.byId).map(function (id) { return { id: id, name: ps.byId[id].name }; }).sort(byName) : [],
     // ... and the loom first: its workers come ready ticked.
     machineWorkers: w.supervisor ? lastLoomWorkers() : {},
+    // Version 45: the parts asked for on his looms (all of them for a supervisor).
+    parts: partsForSafe(w),
   };
 }
 
@@ -2673,7 +2677,7 @@ function keepShiftEnd(w, now, items) {
   }
 }
 
-var SHIFT_WHY = { same: 'Same problem', master: "Master didn't come", part: 'Part not here', new: 'New problem' };
+var SHIFT_WHY = { same: 'Same problem', master: "Master didn't come", part: 'Part not here', spare: 'Spare part required', new: 'New problem' };
 
 // Each Shift end answer goes into the history of every problem still open on that loom, with its
 // voice note (kept once per loom) if he spoke one.
@@ -2726,12 +2730,127 @@ function isOffice(id) {
   return !!(o && o.office === true);
 }
 
+// ---- Part required (version 45, the owner's ask on 23 Dec 2026) ----
+//
+// A worker whose loom still runs but needs a part he can change himself asks for it from the job
+// card: the loom, a photo of the part and a voice note if he wants. The supervisors are told (a
+// notification, no ringing) and mark it Ordered, then Received; it stays listed on the job cards
+// of that loom's workers and the supervisors until 3 days after it was received.
+var PARTS = 'salary/jacquard/repairs/parts';
+var PART_STATES = ['asked', 'ordered', 'received'];
+
+function partsAll() {
+  var d = ownRead(PARTS) || {};
+  return d.list || [];
+}
+
+function partsSave(list) {
+  var now = Date.now();
+  list = list.filter(function (p) { return p.state !== 'received' || (p.doneAt || p.at) > now - 30 * 24 * HOUR; }).slice(-300);
+  ownWrite(PARTS, { at: now, list: list });
+}
+
+function partView(p) {
+  return {
+    id: p.id, machineId: p.machineId, machineName: p.machineName, workerId: p.workerId, worker: p.worker, at: p.at, note: p.note || '',
+    state: p.state, doneAt: p.doneAt || 0, photo: !!p.photo, audio: !!p.audio,
+    sizes: { photo: (p.photo && p.photo.size) || 0, audio: (p.audio && p.audio.size) || 0 },
+    history: (p.history || []).slice(-10),
+  };
+}
+
+function maySeePart(w, p) {
+  return w.supervisor || p.workerId === w.id || loomWorkersOf(p.machineId).indexOf(w.id) >= 0;
+}
+
+function partsFor(w) {
+  var now = Date.now();
+  return partsAll()
+    .filter(function (p) { return maySeePart(w, p) && (p.state !== 'received' || (p.doneAt || p.at) > now - 3 * 24 * HOUR); })
+    .sort(function (a, b) { return b.at - a.at; })
+    .slice(0, 40)
+    .map(partView);
+}
+
+function partsForSafe(w) {
+  try {
+    return partsFor(w);
+  } catch (e) {
+    return [];
+  }
+}
+
+function partAsk(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  var mid = String(req.machineId || '');
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(mid)) throw new Error('bad-machine');
+  var m = ownRead('salary/jacquard/machines/' + mid);
+  if (!m || m.active === false) throw new Error('bad-machine');
+  var id = newId();
+  var path = 'salary/jacquard/parts/' + id;
+  var now = Date.now();
+  var stamp = istDate(0) + ' ' + cleanName(m.name || 'Loom');
+  var p = {
+    id: id, machineId: mid, machineName: m.name || 'Loom', workerId: w.id, worker: w.name, at: now, note: cleanName(req.note || ''), state: 'asked',
+    photo: keepMedia(path, ['Parts', m.name || 'Loom'], stamp + ' part.jpg', req.photo, 'image/jpeg'),
+    audio: keepMedia(path, ['Parts', m.name || 'Loom'], stamp + ' voice', req.audio, req.audioMime || 'audio/webm'),
+    history: [{ at: now, what: 'asked', by: w.name }],
+  };
+  if (!p.photo && !p.audio && !p.note) throw new Error('bad-part');
+  var list = partsAll();
+  list.push(p);
+  partsSave(list);
+  var sups = supervisors(ps).filter(function (x) { return x !== w.id; });
+  try {
+    ring(sups, 'note', 'part' + id, '🔩 ' + p.machineName + ' · Part required', w.name + (p.note ? ': ' + p.note : ''), 'repairs');
+  } catch (e) {
+    // the part is saved; the supervisor sees it on his job card
+  }
+  return { id: id, parts: partsFor(w) };
+}
+
+function partMark(req) {
+  var ps = people();
+  var w = whoIs(req.card, ps);
+  if (!w.supervisor) throw new Error('not-allowed');
+  var state = String(req.state || '');
+  if (state !== 'ordered' && state !== 'received') throw new Error('bad-state');
+  var list = partsAll();
+  var p = list.filter(function (x) { return x.id === req.id; })[0];
+  if (!p) throw new Error('not-found');
+  if (PART_STATES.indexOf(p.state) > PART_STATES.indexOf(state)) return { parts: partsFor(w) };
+  var now = Date.now();
+  p.state = state;
+  if (state === 'received') p.doneAt = now;
+  p.history = (p.history || []).concat([{ at: now, what: state, by: w.name }]);
+  partsSave(list);
+  try {
+    if (p.workerId !== w.id) ring([p.workerId], 'note', 'part' + p.id, '🔩 ' + p.machineName + ' · ' + (state === 'received' ? 'Part received' : 'Part ordered'), w.name, 'repairs');
+  } catch (e) {
+    // saved; he sees it on his job card
+  }
+  return { parts: partsFor(w) };
+}
+
+// The photo or voice note of a part asked for.
+function partMedia(req, office, w) {
+  var p = partsAll().filter(function (x) { return x.id === req.id; })[0];
+  if (!p) throw new Error('not-found');
+  if (!office && !maySeePart(w, p)) throw new Error('not-allowed');
+  var ref = (req.what === 'audio' ? p.audio : p.photo) || {};
+  if (!ref.id) throw new Error('not-found');
+  var blob = ourFile(ref.id, 'salary/jacquard/parts/' + p.id).getBlob();
+  return { mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
 function media(req) {
   var office = req.office ? isOffice(req.office) : false;
   if (req.office && !office) throw new Error('not-allowed');
   var ps = office ? null : people();
   var w = office ? null : whoIs(req.card, ps);
   if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  if (req.of === 'part') return partMedia(req, office, w);
   var path = (req.of === 'fault' ? 'salary/jacquard/faults/' : 'salary/jacquard/breakdowns/') + req.id;
   var d = ownRead(path);
   if (!d) throw new Error('not-found');
