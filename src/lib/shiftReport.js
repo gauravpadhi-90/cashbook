@@ -1,20 +1,22 @@
 // The daily Shift end report (the owner's yes to the layout, 23 Dec 2026): for each loom, the day
-// shift's Shift end (sent from noon on the date) and the night shift's (sent before noon the next
-// morning), who sent it and when; a missed one shows who should have sent it. The same report is
+// shift's Shift end (7 AM to 7 PM; sent from 1 PM on the date) and the night shift's (7 PM to 7 AM;
+// sent before 1 PM the next day), who sent it and when; a missed one shows who should have sent it. The same report is
 // worked out in the Production app (from the shift checks) and on the supervisor's job card (from
 // what the Google script sends); each worker sees his own days on his job card.
 import { addDays } from './dates.js';
 import { meterValue } from './salary.js';
 
 const ist = (ms) => new Date(Number(ms) + 330 * 60000);
-const DAY_DUE = 'T21:00:00+05:30'; // the day shift's Shift end is due by 9 PM
-const NIGHT_DUE = 'T10:00:00+05:30'; // the night shift's by 10 AM the next morning
+// The owner, 23 Dec 2026: the shifts are "from 7 to 7" (7 AM to 7 PM and 7 PM to 7 AM).
+const DAY_DUE = 'T19:00:00+05:30'; // the day shift's Shift end is due by 7 PM
+const NIGHT_DUE = 'T07:00:00+05:30'; // the night shift's by 7 AM the next morning
+const SPLIT_HOUR = 13; // halfway between the two shift ends
 
-// The work date and shift of a Shift end sent at a time: before noon it ends the night before.
+// The work date and shift of a Shift end sent at a time: before 1 PM it ends the night before.
 export function shiftOf(at) {
   const t = ist(at);
   const d = t.toISOString().slice(0, 10);
-  return t.getUTCHours() < 12 ? { date: addDays(d, -1), slot: 'night' } : { date: d, slot: 'day' };
+  return t.getUTCHours() < SPLIT_HOUR ? { date: addDays(d, -1), slot: 'night' } : { date: d, slot: 'day' };
 }
 
 function slotsOn(entries, date) {

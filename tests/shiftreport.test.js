@@ -10,7 +10,7 @@ const days = {
   '2026-12-22': { stops: { m7: 'beam' } },
 };
 
-test('Shift end report: day shift from noon, night shift before noon the next day; missed names who should send', () => {
+test('Shift end report: day shift 7 AM to 7 PM, night shift 7 PM to 7 AM; missed names who should send', () => {
   assert.deepEqual(shiftOf(at('2026-12-23', '08:05')), { date: '2026-12-22', slot: 'night' });
   const entries = [
     { worker: 'Vishnu', workerId: 'w1', at: at('2026-12-22', '20:05'), items: { m10: 'running' } },
@@ -30,6 +30,11 @@ test('Shift end report: day shift from noon, night shift before noon the next da
   // Today, before the times are due: not yet, not missed.
   const early = shiftDay({ entries, days, names, machines, date: '2026-12-22', now: at('2026-12-22', '15:00') });
   assert.equal(early.rows.find((x) => x.id === 'm2').day.kind, 'wait');
+  // After 7 PM the day shift's Shift end is missed; a send at 12:30 PM still ends the night before.
+  const late = shiftDay({ entries, days, names, machines, date: '2026-12-22', now: at('2026-12-22', '19:30') });
+  assert.equal(late.rows.find((x) => x.id === 'm2').day.kind, 'miss');
+  assert.deepEqual(shiftOf(at('2026-12-23', '12:30')), { date: '2026-12-22', slot: 'night' });
+  assert.deepEqual(shiftOf(at('2026-12-23', '18:45')), { date: '2026-12-23', slot: 'day' });
   const w = shiftWeek({ entries, days, names, machines, date: '2026-12-22', now: at('2026-12-23', '12:00') });
   assert.equal(w.dates.length, 7);
   assert.equal(w.rows.find((x) => x.id === 'm10').cells[6].n, 2);
