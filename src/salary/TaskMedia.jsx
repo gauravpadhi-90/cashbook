@@ -1,8 +1,9 @@
 // The photos, videos and voice notes the owner put on a My Tasks task (script version 42): one
 // button each, in the worker's language; tapped, it comes through the script and shows in place.
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { base64ToBlob } from '../lib/files.js';
 import { PhotoViewer } from '../app/ui.jsx';
+import { Voice } from './Voice.jsx';
 
 const ICON = { photo: '📷', video: '🎬', voice: '▶️' };
 const WORD = { photo: 'jtPhoto', video: 'jtVideo', voice: 'jtListen' };
@@ -12,6 +13,13 @@ const WORD = { photo: 'jtPhoto', video: 'jtVideo', voice: 'jtListen' };
 export function TaskMedia({ t, kinds, load, VoiceEl }) {
   const [got, setGot] = useState({});
   const [big, setBig] = useState('');
+  // Voice notes start coming in the background when the task shows (owner's yes, 23 Dec 2026).
+  const sig = (kinds || []).join(',');
+  useEffect(() => {
+    (kinds || []).forEach((k, n) => {
+      if (k === 'voice') load(n, k, true);
+    });
+  }, [sig]);
   if (!kinds || !kinds.length) return null;
   async function show(n) {
     const kind = kinds[n];
@@ -36,7 +44,7 @@ export function TaskMedia({ t, kinds, load, VoiceEl }) {
         if (s && s !== 'loading' && s !== 'error') {
           if (k === 'photo') return <img key={n} src={s} alt="" style="max-width:100%;max-height:60vh;border-radius:8px;object-fit:contain" onClick={() => setBig(s)} />;
           if (k === 'video') return <video key={n} src={s} controls playsInline autoPlay style="width:100%;max-height:60vh;border-radius:8px;background:#000" />;
-          return VoiceEl ? <VoiceEl key={n} t={t} src={s} autoplay /> : <audio key={n} controls autoPlay src={s} style="width:100%" />;
+          return VoiceEl ? <VoiceEl key={n} t={t} src={s} autoplay /> : <Voice key={n} t={t} src={s} autoplay />;
         }
         const num = total[k] > 1 ? ' ' + seen[k] : '';
         return (

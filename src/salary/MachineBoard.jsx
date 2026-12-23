@@ -11,6 +11,7 @@ import { machineStatus, boardRows, pendingFor, rowsFor } from '../lib/machineBoa
 import { words } from '../lib/i18n.js';
 import { Sheet } from '../app/ui.jsx';
 import { useBoard, MediaBtns } from './JobHome.jsx';
+import { Voice } from './Voice.jsx';
 
 const S = (...r) => ['salary', 'jacquard', ...r];
 const LOOK = {
@@ -104,7 +105,7 @@ function ShiftVoice({ w, drive, card, office, id, n }) {
       setV('error');
     }
   }
-  if (v && v !== 'loading' && v !== 'error') return <audio src={v} controls autoplay />;
+  if (v && v !== 'loading' && v !== 'error') return <Voice t={w} src={v} autoplay />;
   return (
     <button class="chipbtn" disabled={v === 'loading'} onClick={open}>{v === 'loading' ? '…' : (v === 'error' ? '⚠️ ' : '') + '▶ ' + w('jcPlay')}</button>
   );
@@ -150,7 +151,7 @@ function DeskMedia({ w, item }) {
         {has('audio') && btn('audio', '▶ ' + w('jcPlay'))}
       </div>
       {done(shown.photo) && <img class="cartphoto" src={shown.photo} alt="" />}
-      {done(shown.audio) && <audio src={shown.audio} controls autoplay />}
+      {done(shown.audio) && <Voice t={w} src={shown.audio} autoplay />}
     </div>
   );
 }

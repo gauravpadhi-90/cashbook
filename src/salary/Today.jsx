@@ -68,7 +68,7 @@ function SupTasks({ t, toast }) {
           <span class="grow">
             <b>{text(x)}</b>
             <small>{many ? x.worker + ' · ' : ''}{x.due ? t('jtDue', { d: shortDate(x.due) }) : shortDate(new Date(x.at + 330 * 60000).toISOString().slice(0, 10))}</small>
-            <TaskMedia t={t} kinds={x.media} load={(n, kind) => files.supTaskMedia(url, x.id, n, kind)} />
+            <TaskMedia t={t} kinds={x.media} load={(n, kind, quiet) => files.supTaskMedia(url, x.id, n, kind, quiet)} />
           </span>
           <button class="btn small good" disabled={busy === x.id} onClick={() => finish(x)}>{busy === x.id ? '…' : '✔️ ' + t('done')}</button>
         </div>

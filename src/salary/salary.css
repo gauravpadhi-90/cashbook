@@ -357,6 +357,12 @@ html.desk .ohviews { grid-template-columns: repeat(6, 1fr); }
 .media .chips { margin-bottom: 6px; }
 .chipbtn { border: 1px solid var(--line); background: var(--soft); color: var(--primary); padding: 8px 14px; border-radius: 10px; font-weight: 800; font-size: 15px; }
 audio.voice { display: block; width: 100%; margin: 0 0 8px; }
+/* The voice note player (23 Dec 2026): big play button, bar across the whole width, time played and left. */
+.vplayer { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; padding: 8px 10px; border-radius: 12px; background: var(--card, #f3f4f6); box-sizing: border-box; }
+.vplay { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--accent, #2563eb); color: #fff; font-size: 20px; line-height: 48px; padding: 0; cursor: pointer; }
+.vbar { flex: 1; min-width: 0; }
+.vbar input[type='range'] { width: 100%; height: 28px; margin: 0; accent-color: var(--accent, #2563eb); }
+.vtimes { display: flex; justify-content: space-between; font-size: 13px; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .loomstatus { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .loomst { border: 2px solid var(--line); background: var(--card); border-radius: 14px; padding: 10px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ink); }
 .loomst b { font-size: 17px; }

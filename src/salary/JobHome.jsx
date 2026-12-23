@@ -165,7 +165,7 @@ function StaffTasks({ t, drive, card }) {
           {lang !== 'en' && textOf(x) !== x.en && <p class="small muted" style="white-space:pre-line">{t('jtEnglish')}: {x.en}</p>}
           {x.due && <p class="small">📅 {t('jtDue', { d: dueText(x.due) })}</p>}
           {x.media && x.media.length ? (
-            <TaskMedia t={t} kinds={x.media} VoiceEl={Voice} load={(n, kind) => files.jobcard(drive, { action: 'staffTaskMedia', card, id: x.id, n, what: kind === 'voice' ? 'voice' : '' })} />
+            <TaskMedia t={t} kinds={x.media} VoiceEl={Voice} load={(n, kind, quiet) => files.jobcard(drive, { action: 'staffTaskMedia', card, id: x.id, n, what: kind === 'voice' ? 'voice' : '' }, 0, quiet)} />
           ) : x.voice && (voice[x.id] ? <Voice t={t} src={voice[x.id]} autoplay /> : (
             <button class="btn alt" disabled={busy === 'v' + x.id} onClick={() => listen(x)}>▶️ {t('jtListen')}</button>
           ))}
@@ -195,16 +195,43 @@ function StaffTasks({ t, drive, card }) {
 }
 
 // Who this card is to the repairs: his name and id, the repair kinds he does, supervisor or not.
+// The last answer is kept on the phone, so the job card shows its whole screen at once when opened
+// and quietly brings it up to date from the script (owner's yes, 23 Dec 2026).
+const ME_KEY = 'jc-me:';
+function savedMe(card) {
+  try {
+    const x = JSON.parse(localStorage.getItem(ME_KEY + card) || 'null');
+    return x && typeof x === 'object' && !x.error ? x : null;
+  } catch (e) {
+    return null;
+  }
+}
+function saveMe(card, r) {
+  try {
+    if (r && !r.error) localStorage.setItem(ME_KEY + card, JSON.stringify(r));
+  } catch (e) {
+    // a full phone only means the next open waits for the script again
+  }
+}
+
 export function useMe(drive, card) {
-  const [me, setMe] = useState({ ready: false });
+  const [me, setMe] = useState(() => {
+    const old = card ? savedMe(card) : null;
+    return old ? { ready: true, ...old } : { ready: false };
+  });
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!drive || !card) return undefined;
     let live = true;
+    const old = savedMe(card);
+    if (old) setMe({ ready: true, ...old });
     files
       .jobcard(drive, { action: 'me', card })
-      .then((r) => live && setMe({ ready: true, ...r }))
-      .catch((e) => live && setMe({ ready: true, error: e.code || 'error' }));
+      .then((r) => {
+        saveMe(card, r);
+        if (live) setMe({ ready: true, ...r });
+      })
+      .catch((e) => live && !old && setMe({ ready: true, error: e.code || 'error' }));
     return () => {
       live = false;
     };
@@ -276,45 +303,9 @@ export function PhotoPick({ t, photo, onPhoto }) {
   );
 }
 
-// A voice note. Phones record WebM without a length, and some Android phones then show 0:00 and
-// will not play it: asking for a far-off time makes the player work the length out first.
-export function Voice({ t, src, autoplay }) {
-  const [bad, setBad] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    const a = ref.current;
-    if (!a) return undefined;
-    setBad(false);
-    let fixing = false;
-    const meta = () => {
-      if (a.duration === Infinity || isNaN(a.duration)) {
-        fixing = true;
-        a.currentTime = 1e7;
-      } else if (autoplay) a.play().catch(() => {});
-    };
-    const time = () => {
-      if (!fixing) return;
-      fixing = false;
-      a.currentTime = 0;
-      if (autoplay) a.play().catch(() => {});
-    };
-    const fail = () => setBad(true);
-    a.addEventListener('loadedmetadata', meta);
-    a.addEventListener('timeupdate', time);
-    a.addEventListener('error', fail);
-    return () => {
-      a.removeEventListener('loadedmetadata', meta);
-      a.removeEventListener('timeupdate', time);
-      a.removeEventListener('error', fail);
-    };
-  }, [src]);
-  return (
-    <>
-      <audio ref={ref} class="voice" controls preload="auto" src={src} />
-      {bad && <p class="small out">⚠️ {t('jcVoiceNoPlay')}</p>}
-    </>
-  );
-}
+// The voice note player (its own file since 23 Dec 2026).
+export { Voice } from './Voice.jsx';
+import { Voice } from './Voice.jsx';
 
 export function VoiceRec({ t, voice, onVoice }) {
   const [rec, setRec] = useState(null); // { mr, stream, start }
@@ -399,6 +390,11 @@ export function VoiceRec({ t, voice, onVoice }) {
 export function MediaBtns({ t, drive, card, office, of, item, photoWhat = 'photo' }) {
   const [shown, setShown] = useState({}); // what -> url | 'loading' | 'error'
   const [why, setWhy] = useState('');
+  // The voice note starts coming in the background as soon as the breakdown shows (owner's yes,
+  // 23 Dec 2026), so it is usually ready by the time he taps play.
+  useEffect(() => {
+    if (item.audio && drive && (card || office)) files.jobcard(drive, office ? { action: 'media', office, of, id: item.id, what: 'audio' } : { action: 'media', card, of, id: item.id, what: 'audio' }, 0, true);
+  }, [item.id, !!item.audio, drive, card, office]);
   async function open(what) {
     setShown((s) => ({ ...s, [what]: 'loading' }));
     setWhy('');
