@@ -20,9 +20,12 @@ export function appList(access) {
   ].filter(Boolean);
 }
 
+// Turned off (owner, 23 Dec 2026: "I don't want it"): each app opens from its own icon.
+const SHOW_SWITCH = false;
+
 export function AppSwitch({ access, here, local }) {
   const [open, setOpen] = useState(false);
-  if (inDesk || !access || !access.ready) return null;
+  if (!SHOW_SWITCH || inDesk || !access || !access.ready) return null;
   const apps = appList(access).filter((a) => a.id !== here);
   if (!apps.length) return null;
   // The trial copy keeps its ?as= / ?role= so the other app opens as the same trial login.
