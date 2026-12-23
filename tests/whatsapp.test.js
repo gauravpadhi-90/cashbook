@@ -235,16 +235,17 @@ test('WhatsApp: templates go to Meta for approval only when the master asks; the
   let t = w.post({ action: 'waTemplates', token: 'MASTER' });
   assert.equal(w.meta.length, n + 1, 'only a read');
   t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
-  assert.equal(t.made.length, 12, '6 templates × English and Hindi');
+  assert.equal(t.made.length, 16, '8 templates (2 with a photo) × English and Hindi');
+  assert.equal(t.made.filter((m) => !m.ok).length, 4, 'photo ones need the sample photo (none in this test)');
   // Ones Meta already has are not sent again (version 44).
   const w2 = world();
   connected(w2);
-  w2.state.templates = [{ name: 'tashi_breakdown', language: 'en', status: 'APPROVED' }, { name: 'tashi_daily', language: 'en', status: 'APPROVED' }];
-  assert.equal(w2.post({ action: 'waTemplates', token: 'MASTER', submit: true }).made.length, 11);
+  w2.state.templates = [{ name: 'tashi_breakdown_v2', language: 'en', status: 'APPROVED' }, { name: 'tashi_daily_report', language: 'en', status: 'APPROVED' }];
+  assert.equal(w2.post({ action: 'waTemplates', token: 'MASTER', submit: true }).made.length, 14);
   assert.ok(w.meta.some((m) => m.body && m.body.name === 'tashi_daily_report' && m.body.category === 'UTILITY'));
   const sent = w.meta.filter((m) => m.method === 'post' && m.url.includes('message_templates'));
   assert.ok(sent.every((m) => m.body.category === 'UTILITY'));
-  const btn = sent.find((m) => m.body.name === 'tashi_breakdown_btn' && m.body.language === 'hi');
+  const btn = sent.find((m) => m.body.name === 'tashi_breakdown_btn_v2' && m.body.language === 'hi');
   assert.deepEqual(btn.body.components[1].buttons.map((b) => b.text), ['ठीक हो गया', 'पार्ट चाहिए', 'मेरा नहीं']);
   assert.ok(sent.every((m) => !/\{\{\d\}\}$/.test(m.body.components[0].text.trim()) && !/^\{\{/.test(m.body.components[0].text)), 'no template starts or ends with a blank');
   assert.equal(w.triggers.length, 0);
@@ -552,4 +553,43 @@ test('WhatsApp: a test goes to the person picked, with a real past breakdown and
   assert.equal(m.template.components[0].parameters[0].text, 'M7');
   assert.equal(m.template.components[1].parameters[0].payload, 'bd:TEST:done');
   assert.equal(w.post({ action: 'waTest', token: 'MASTER', feature: 'breakdown', person: 'nobody' }).error, 'wa-no-owner');
+});
+
+test('WhatsApp: breakdown messages end with the facts; the photo versions go to Meta with a sample photo; the first version goes until the new one is approved (version 48)', () => {
+  const w = world();
+  connected(w);
+  const f0 = w.ctx.UrlFetchApp.fetch;
+  const up = [];
+  w.ctx.UrlFetchApp.fetch = (url, opts = {}) => {
+    if (url === 'https://graph.facebook.com/v24.0/app') return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'APP1' }) };
+    if (url.endsWith('icon-512.png')) return { getResponseCode: () => 200, getContent: () => [1, 2, 3] };
+    if (url.includes('/APP1/uploads')) return (up.push(url), { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'upload:1' }) });
+    if (url.endsWith('/upload:1')) return (up.push(opts.headers.Authorization), { getResponseCode: () => 200, getContentText: () => JSON.stringify({ h: 'HANDLE1' }) });
+    return f0(url, opts);
+  };
+  const t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
+  assert.equal(t.made.filter((m) => m.ok).length, 16);
+  const photo = w.meta.find((m) => m.body && m.body.name === 'tashi_breakdown_btn_photo' && m.body.language === 'en').body;
+  assert.deepEqual(photo.components[0], { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['HANDLE1'] } });
+  assert.equal(photo.components[1].text, 'Loom {{1}}: {{2}} breakdown. {{3}} reported it at {{4}} on the Job card app.');
+  assert.equal(photo.components[2].type, 'BUTTONS');
+  assert.equal(up.length, 2, 'the sample photo went up once');
+  // Until Meta approves the new ones, the first version goes.
+  const ps = JSON.parse(w.props['wa:people']);
+  ps.forEach((p) => (p.consent = 'yes'));
+  w.props['wa:people'] = JSON.stringify(ps);
+  w.post({ action: 'waSetup', token: 'MASTER', on: true });
+  w.post({ action: 'waApprove', token: 'MASTER', feature: 'breakdown', on: true });
+  const p0 = JSON.parse(w.props['wa:people'])[0];
+  let r = w.ctx.waDeliver(p0, 'breakdown', ['M5', 'Jacquard', 'Ramesh', '10:40 AM'], null, {});
+  assert.equal(w.meta.filter((m) => m.url.includes('/messages')).at(-1).body.template.name, 'tashi_breakdown');
+  // Approved: the new one, and the photo one when there is a photo.
+  w.state.templates = [{ name: 'tashi_breakdown_v2', language: 'en', status: 'APPROVED' }, { name: 'tashi_breakdown_photo', language: 'en', status: 'APPROVED' }];
+  delete w.props['wa:tpl'];
+  w.ctx.waDeliver(p0, 'breakdown', ['M5', 'Jacquard', 'Ramesh', '10:40 AM'], null, {});
+  assert.equal(w.meta.filter((m) => m.url.includes('/messages')).at(-1).body.template.name, 'tashi_breakdown_v2');
+  w.ctx.waDeliver(p0, 'breakdown', ['M5', 'Jacquard', 'Ramesh', '10:40 AM'], null, { imageId: 'IMG9' });
+  const last = w.meta.filter((m) => m.url.includes('/messages')).at(-1).body.template;
+  assert.equal(last.name, 'tashi_breakdown_photo');
+  assert.deepEqual(last.components[0], { type: 'header', parameters: [{ type: 'image', image: { id: 'IMG9' } }] });
 });

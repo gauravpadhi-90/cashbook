@@ -5,7 +5,7 @@
 
 import { dlStart, fileBytes } from './dlProgress.js';
 
-export const SCRIPT_VERSION = 47;
+export const SCRIPT_VERSION = 48;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {

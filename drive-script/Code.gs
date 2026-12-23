@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 47;
+var VERSION = 48;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -3987,21 +3987,23 @@ var WA_FEATURES = [
   {
     id: 'breakdown', name: 'Breakdown backup', who: 'Repair people, then supervisors',
     what: 'A breakdown nobody has started in 10 minutes goes to the repair people on WhatsApp; after 30 minutes to the supervisors too. The Job card app keeps ringing as now.',
-    template: 'tashi_breakdown', example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    // Version 48 (owner, 23 Dec 2026): the message ends with the facts, no line on what to do; a
+    // version with the worker's photo on top too. The first ones go until Meta approves these.
+    template: 'tashi_breakdown_v2', oldTemplate: 'tashi_breakdown', photoTemplate: 'tashi_breakdown_photo', example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
     words: {
-      en: 'Loom {{1}}: {{2}} breakdown reported by {{3}} at {{4}}. Nobody has started the repair yet. Please open the Job card app.',
-      hi: 'लूम {{1}}: {{2}} की खराबी, {{3}} ने {{4}} बजे बताई। अभी तक किसी ने मरम्मत शुरू नहीं की। कृपया जॉब कार्ड ऐप खोलें।',
-      or: 'ଲୁମ୍ {{1}}: {{2}} ଖରାପ, {{3}} {{4}} ରେ ଜଣାଇଲେ। ଏପର୍ଯ୍ୟନ୍ତ କେହି ମରାମତି ଆରମ୍ଭ କରିନାହାନ୍ତି। ଦୟାକରି ଜବ କାର୍ଡ ଆପ ଖୋଲନ୍ତୁ।',
+      en: 'Loom {{1}}: {{2}} breakdown. {{3}} reported it at {{4}} on the Job card app.',
+      hi: 'लूम {{1}}: {{2}} ब्रेकडाउन। {{3}} ने {{4}} बजे जॉब कार्ड ऐप पर बताया।',
+      or: 'ଲୁମ୍ {{1}}: {{2}} ବ୍ରେକଡାଉନ୍। {{3}} {{4}}ରେ ଜବ କାର୍ଡ ଆପରେ ଜଣାଇଲେ।',
     },
   },
   {
     id: 'repairs', name: 'Masters answer on WhatsApp', who: 'Repair masters',
     what: 'The breakdown message to the masters comes with three buttons. Repaired: one tap, no photo; the worker checks it as today. Need a part: the master must send a photo of the part, which goes to the supervisors, and the breakdown waits for the part. Not mine: it goes to the back-up master and the supervisors. Masters ticked "No Job card app" get it at once, the others after 10 minutes.',
-    template: 'tashi_breakdown_btn', buttons: true, example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
+    template: 'tashi_breakdown_btn_v2', oldTemplate: 'tashi_breakdown_btn', photoTemplate: 'tashi_breakdown_btn_photo', buttons: true, example: ['M5', 'Jacquard', 'Ramesh', '10:40 AM'],
     words: {
-      en: 'Loom {{1}}: {{2}} breakdown reported by {{3}} at {{4}}. Tap Repaired when it runs, Need a part if you need one, or Not mine.',
-      hi: 'लूम {{1}}: {{2}} ब्रेकडाउन, {{3}} ने {{4}} बजे बताया। चलने पर "ठीक हो गया" दबाएँ, पार्ट चाहिए तो "पार्ट चाहिए", या "मेरा नहीं"।',
-      or: 'ଲୁମ୍ {{1}}: {{2}} ବ୍ରେକଡାଉନ୍, {{3}} {{4}}ରେ ଜଣାଇଲେ। ଚାଲିଲେ "ଠିକ୍ ହେଲା" ଦବାନ୍ତୁ, ପାର୍ଟ ଦରକାର ହେଲେ "ପାର୍ଟ ଦରକାର", ନହେଲେ "ମୋର ନୁହେଁ"।',
+      en: 'Loom {{1}}: {{2}} breakdown. {{3}} reported it at {{4}} on the Job card app.',
+      hi: 'लूम {{1}}: {{2}} ब्रेकडाउन। {{3}} ने {{4}} बजे जॉब कार्ड ऐप पर बताया।',
+      or: 'ଲୁମ୍ {{1}}: {{2}} ବ୍ରେକଡାଉନ୍। {{3}} {{4}}ରେ ଜବ କାର୍ଡ ଆପରେ ଜଣାଇଲେ।',
     },
   },
   {
@@ -4229,11 +4231,18 @@ function waDeliver(p, featureId, params, fullText, opts) {
       body = { messaging_product: 'whatsapp', to: to, type: 'image', image: { id: opts.imageId, caption: text.slice(0, 1024) } };
     } else body = { messaging_product: 'whatsapp', to: to, type: 'text', text: { body: text } };
   } else if (f.template) {
+    var tl = lang === 'en' ? 'en' : 'hi';
+    var tname = f.template;
     var comps = [{ type: 'body', parameters: params.map(function (v) { return { type: 'text', text: waClean(v) }; }) }];
+    // Version 48: the photo version once Meta approves it; the first version until the new one is.
+    if (opts.imageId && f.photoTemplate && waTplOk(f.photoTemplate, tl)) {
+      tname = f.photoTemplate;
+      comps.unshift({ type: 'header', parameters: [{ type: 'image', image: { id: opts.imageId } }] });
+    } else if (f.oldTemplate && !waTplOk(f.template, tl)) tname = f.oldTemplate;
     if (payloads) payloads.forEach(function (id, i) { comps.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: id }] }); });
     body = {
       messaging_product: 'whatsapp', to: to, type: 'template',
-      template: { name: f.template, language: { code: lang === 'en' ? 'en' : 'hi' }, components: comps },
+      template: { name: tname, language: { code: tl }, components: comps },
     };
   } else return { sent: false, why: 'needs-their-message-first' };
   var r = waCall('post', c.phoneId + '/messages', body);
@@ -4297,7 +4306,7 @@ function waBreakdowns(now, b, getPeople) {
         masters.filter(function (p) { return mine.indexOf(p.workerId) >= 0; }).forEach(function (p) {
           mark.to[p.id] = now;
           var inWin = waOpen(p, now);
-          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: inWin ? waBdImage(s, mark) : '' }).sent) {
+          if (waDeliver(p, 'repairs', params, null, { payloads: waBdPayloads(s.id), imageId: waBdWantsImg(p, 'repairs', now) ? waBdImage(s, mark) : '' }).sent) {
             n++;
             if (inWin) waBdMediaDone(p, s, mark, 'repairs', true);
           }
@@ -4308,13 +4317,13 @@ function waBreakdowns(now, b, getPeople) {
       ps = ps || getPeople();
       var ids = repairers(ps, s.type, s.reporterId, 'first').concat(backupPeople(ps, s.type, s.reporterId));
       var reps = waByWorker(ids).filter(function (p) { return p.role === 'repair'; });
-      n += waSendTo(reps, 'breakdown', params, null, { imageId: reps.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
+      n += waSendTo(reps, 'breakdown', params, null, { imageId: reps.some(function (p) { return waBdWantsImg(p, 'breakdown', now); }) ? waBdImage(s, mark) : '' });
       reps.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
       mark.first = now;
     }
     if (plain && age >= WA_BD_SUP && !mark.sup) {
       var sups = waByRole(['supervisor']);
-      n += waSendTo(sups, 'breakdown', params, null, { imageId: sups.some(function (p) { return waOpen(p, now); }) ? waBdImage(s, mark) : '' });
+      n += waSendTo(sups, 'breakdown', params, null, { imageId: sups.some(function (p) { return waBdWantsImg(p, 'breakdown', now); }) ? waBdImage(s, mark) : '' });
       sups.filter(function (p) { return waOpen(p, now); }).forEach(function (p) { waBdMediaDone(p, s, mark, 'breakdown', true); });
       mark.sup = now;
     }
@@ -4323,6 +4332,40 @@ function waBreakdowns(now, b, getPeople) {
   for (var id in done) if (!openIds[id]) delete done[id];
   waPut('wa:bd', done);
   return n;
+}
+
+// Which messages Meta has approved, read again every 3 hours (version 48).
+function waTplOk(name, lang) {
+  var t = waGet('wa:tpl', {});
+  if (!t.at || Date.now() - t.at > 3 * 3600 * 1000) {
+    try {
+      var c = waCfg();
+      if (c.wabaId && waToken()) {
+        var r = waCall('get', c.wabaId + '/message_templates?fields=name,status,language&limit=100');
+        if (r.code === 200) t = waTplStore(r.json.data || []);
+      }
+    } catch (e) {
+      // keep what we had
+    }
+  }
+  return !!(t.ok || {})[name + ':' + lang];
+}
+
+function waTplStore(list) {
+  var t = { at: Date.now(), ok: {} };
+  list.forEach(function (x) {
+    if (x.status === 'APPROVED') t.ok[x.name + ':' + x.language] = 1;
+  });
+  waPut('wa:tpl', t);
+  return t;
+}
+
+// Whether a person's breakdown message can carry the photo: inside the 24 hours, or with the
+// approved photo version (version 48).
+function waBdWantsImg(p, featureId, now) {
+  if (waOpen(p, now)) return true;
+  var f = waFeature(featureId);
+  return !!(f && f.photoTemplate && waTplOk(f.photoTemplate, WA_LANGS[p.lang] && p.lang === 'en' ? 'en' : 'hi'));
 }
 
 // The worker's breakdown photo, sent to Meta once per breakdown (version 44). It goes only inside
@@ -4997,22 +5040,64 @@ function waTemplates(req) {
     var had = {};
     var cur = waCall('get', c.wabaId + '/message_templates?fields=name,language&limit=100');
     (cur.json.data || []).forEach(function (t) { had[t.name + ':' + t.language] = 1; });
+    var jobs = [];
     WA_FEATURES.forEach(function (f) {
       if (!f.template) return;
       ['en', 'hi'].forEach(function (lang) {
-        if (had[f.template + ':' + lang]) return;
-        var r = waCall('post', c.wabaId + '/message_templates', {
-          name: f.template, language: lang, category: 'UTILITY',
-          components: [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }].concat(
-            f.buttons ? [{ type: 'BUTTONS', buttons: WA_BD_BUTTONS[lang].map(function (t) { return { type: 'QUICK_REPLY', text: t }; }) }] : []),
-        });
-        made.push({ name: f.template, lang: lang, ok: r.code === 200, err: r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 160) });
+        jobs.push({ f: f, name: f.template, lang: lang, photo: false });
+        if (f.photoTemplate) jobs.push({ f: f, name: f.photoTemplate, lang: lang, photo: true });
       });
+    });
+    var exImg = '';
+    jobs.forEach(function (j) {
+      var f = j.f;
+      var lang = j.lang;
+      if (had[j.name + ':' + lang]) return;
+      if (j.photo && !exImg) exImg = waExampleImage();
+      if (j.photo && !exImg) {
+        made.push({ name: j.name, lang: lang, ok: false, err: 'no example photo for Meta' });
+        return;
+      }
+      var comps = [{ type: 'BODY', text: f.words[lang], example: { body_text: [f.example] } }];
+      if (j.photo) comps.unshift({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [exImg] } });
+      if (f.buttons) comps.push({ type: 'BUTTONS', buttons: WA_BD_BUTTONS[lang].map(function (t) { return { type: 'QUICK_REPLY', text: t }; }) });
+      var r = waCall('post', c.wabaId + '/message_templates', { name: j.name, language: lang, category: 'UTILITY', components: comps });
+      made.push({ name: j.name, lang: lang, ok: r.code === 200, err: r.code === 200 ? '' : String((r.json.error && (r.json.error.error_user_msg || r.json.error.message)) || r.code).slice(0, 160) });
     });
   }
   var r = waCall('get', c.wabaId + '/message_templates?fields=name,status,language,category,rejected_reason&limit=100');
+  if (r.code === 200) waTplStore(r.json.data || []);
   var list = (r.json.data || []).map(function (t) { return { name: t.name, lang: t.language, status: t.status, category: t.category, why: t.rejected_reason || '' }; });
   return { templates: list, made: made, error: r.code === 200 ? '' : String((r.json.error && r.json.error.message) || r.code).slice(0, 160) };
+}
+
+// The sample photo Meta needs with a photo message: the app's icon, sent with Meta's upload for
+// the app this token belongs to (version 48). Kept, so it goes once.
+function waExampleImage() {
+  var kept = waGet('wa:exImg', '');
+  if (kept) return kept;
+  try {
+    var app = waCall('get', 'app');
+    var appId = app.json && app.json.id;
+    if (!appId) return '';
+    var img = UrlFetchApp.fetch(APP + 'icon-512.png', { muteHttpExceptions: true });
+    if (img.getResponseCode() !== 200) return '';
+    var bytes = img.getContent();
+    var token = waToken();
+    var s = UrlFetchApp.fetch(WA_API + appId + '/uploads?file_name=example.png&file_length=' + bytes.length + '&file_type=image/png', {
+      method: 'post', headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true,
+    });
+    var sid = JSON.parse(s.getContentText() || '{}').id;
+    if (!sid) return '';
+    var u = UrlFetchApp.fetch(WA_API + sid, {
+      method: 'post', headers: { Authorization: 'OAuth ' + token, file_offset: '0' }, contentType: 'application/octet-stream', payload: bytes, muteHttpExceptions: true,
+    });
+    var h = JSON.parse(u.getContentText() || '{}').h || '';
+    if (h) waPut('wa:exImg', h);
+    return h;
+  } catch (e) {
+    return '';
+  }
 }
 
 // A test of one feature to the master's own WhatsApp (the person with role owner), before approving it.
