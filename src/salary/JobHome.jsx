@@ -1,10 +1,11 @@
 import { MachineBoard } from './MachineBoard.jsx';
+import { MyShifts } from './ShiftReport.jsx';
 import { SupReports } from './SupReports.jsx';
 import { previewOn } from '../lib/previewGate.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { backend, files } from '../store/index.js';
 import { Sheet, PhotoViewer } from '../app/ui.jsx';
-import { boardId, faultsId, tasksId } from '../lib/salary.js';
+import { boardId, faultsId, tasksId, shiftsId } from '../lib/salary.js';
 import { storedLang } from '../lib/i18n.js';
 import { shrinkPhoto } from '../lib/photo.js';
 import { blobToBase64, base64ToBlob } from '../lib/files.js';
@@ -73,6 +74,20 @@ export function useBoard() {
   const d = b.data || {};
   // old: written by an old copy of the Google script (no version on it), which leaves things out.
   return { ready: b.ready, open: d.open || [], faults: d.faults || [], checks: d.checks || {}, types: d.types || [], biram: d.biram || {}, handover: d.handover || {}, old: !!(d.board && !d.ver), at: d.at || 0 };
+}
+
+// His own Shift ends (My Shift end), kept by the Google script (version 42).
+function MyShiftSheet({ t, card, c, name, onClose }) {
+  const [id, setId] = useState('');
+  useEffect(() => {
+    if (card) shiftsId(card).then(setId);
+  }, [card]);
+  const f = useWatch(id ? S('cards', id) : null);
+  return (
+    <Sheet title={'🌙 ' + t('srMy')} onClose={onClose}>
+      {!f.ready ? <p class="muted small">…</p> : <MyShifts t={t} sends={(f.data && f.data.sends) || []} cardDays={(c && c.days) || {}} today={todayIST()} name={name} />}
+    </Sheet>
+  );
 }
 
 // This card's own saree faults (sent to him, or sent by him as supervisor).
@@ -1029,6 +1044,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
       <BeamReports t={t} />
 
       <button class="btn mycard" onClick={onMyCard}>📋 {t('jcMyCard')}</button>
+      {me.worker && <button class="btn alt mycard" onClick={() => setSheet('myshift')}>🌙 {t('srMy')}</button>}
       {!previewOn() && <button class="btn alt" onClick={onLeave}>Not you? Use another PIN</button>}
 
       {sheet === 'problem' && (
@@ -1047,6 +1063,7 @@ export function JobHome({ t, ids, c, looms, onBeam, onMyCard, onLeave }) {
           onProblem={(id) => { setStartLoom(id); setSheet('problem'); }}
         />
       )}
+      {sheet === 'myshift' && <MyShiftSheet t={t} card={ids.cardId} c={c} name={me.worker && me.worker.name} onClose={() => setSheet('')} />}
       {sheet === 'reports' && <SupReports t={t} drive={drive} card={ids.cardId} onClose={() => setSheet('')} />}
       {sheet === 'fault' && <FaultSheet t={t} drive={drive} card={ids.cardId} me={me} machines={machines} onClose={() => setSheet('')} />}
     </>

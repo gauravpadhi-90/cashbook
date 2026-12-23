@@ -1063,6 +1063,18 @@ test("the supervisors' My Tasks show in the Production app's Today, and Done the
   assert.equal(w.post({ action: 'supTasks', token: SEE }).tasks[0].state, 'done');
 });
 
+test('Shift end report: each Shift end goes into the 12-day log and the worker\'s own list', () => {
+  const { w } = factory();
+  assert.ok(w.post({ action: 'shiftCheck', card: cardOf('1111'), shift: 'end', items: { m3: 'running' } }).saved);
+  const log = w.docs['salary/jacquard/repairs/shiftLog'];
+  assert.equal(log.list.length, 1);
+  assert.equal(log.list[0].worker, 'Ramesh');
+  const mine = w.docs['salary/jacquard/cards/' + sha('cashbook-shifts:' + cardOf('1111'))];
+  assert.deepEqual(mine.sends[0].mids, ['m3']);
+  const r = w.post({ action: 'supReports', card: cardOf('3333') });
+  assert.equal(r.shiftLog.length, 1);
+});
+
 test('a breakdown photo or voice opens in the office apps by the safety rules', () => {
   const { w } = factory();
   const r = w.post({ action: 'bdReport', card: cardOf('1111'), machineId: 'm3', type: 'loom', audio: Buffer.from('v').toString('base64') });

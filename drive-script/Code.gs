@@ -2582,7 +2582,8 @@ function supReports(req) {
   var cfg = ownRead('salary/jacquard') || {};
   var dn = cfg.designNames || {};
   for (var id in dn) names[id] = { name: String((dn[id] && dn[id].name) || '') };
-  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names };
+  var log = ownRead(SHIFT_LOG) || {};
+  return { today: today, from: from, machines: machines, beams: beams, days: days, workers: workers, designNames: names, shiftLog: log.list || [] };
 }
 
 // At the start and end of a shift the worker marks each of his looms OK or Problem.
@@ -2613,6 +2614,7 @@ function shiftCheck(req) {
   ownWrite('salary/jacquard/shiftChecks/' + date + '_' + w.id + '_' + shift, { date: date, workerId: w.id, worker: w.name, shift: shift, at: now, items: items, why: whyKinds });
   var b = readBoard();
   shiftWhyToTickets(b, w, why, now);
+  if (shift === 'end') keepShiftEnd(w, now, items);
   var c = b.checks[w.id] && b.checks[w.id].date === date ? b.checks[w.id] : { date: date, name: w.name };
   c[shift] = now;
   b.checks[w.id] = c;
@@ -2646,6 +2648,29 @@ function boardFix(req) {
   }
   writeBoard(b, ps);
   return { fixed: true };
+}
+
+// Version 42: the Shift end report. Every Shift end goes into a log of the last 12 days (for the
+// supervisor's report on his job card), and into the worker's own list of 70 days (My Shift end),
+// a record his job card finds by its address.
+var SHIFT_LOG = 'salary/jacquard/repairs/shiftLog';
+
+function keepShiftEnd(w, now, items) {
+  try {
+    var from = istDate(-12);
+    var log = ownRead(SHIFT_LOG) || {};
+    var list = (log.list || []).filter(function (e) { return e && e.at >= Date.parse(from + 'T00:00:00+05:30'); });
+    list.push({ workerId: w.id, worker: w.name, at: now, items: items });
+    ownWrite(SHIFT_LOG, { at: now, list: list.slice(-1500) });
+    var mine = 'salary/jacquard/cards/' + sha256hex('cashbook-shifts:' + w.card);
+    var cur = ownRead(mine) || {};
+    var keep = now - 70 * 24 * HOUR;
+    var sends = (cur.sends || []).filter(function (x) { return x && x.at >= keep; });
+    sends.push({ at: now, mids: Object.keys(items).slice(0, 20) });
+    ownWrite(mine, { shifts: true, at: now, sends: sends.slice(-200) });
+  } catch (e) {
+    // the Shift end itself is saved; the report catches up at the next one
+  }
 }
 
 var SHIFT_WHY = { same: 'Same problem', master: "Master didn't come", part: 'Part not here', new: 'New problem' };

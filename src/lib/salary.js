@@ -770,6 +770,11 @@ export function ticketsId() {
 }
 
 // A worker's own saree faults (and the ones a supervisor sent), kept by the Google script.
+// A worker's own Shift ends (kept by the Google script for My Shift end on his job card).
+export function shiftsId(cardId) {
+  return sha256hex('cashbook-shifts:' + cardId);
+}
+
 export function faultsId(cardId) {
   return sha256hex('cashbook-faults:' + cardId);
 }

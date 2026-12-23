@@ -6,11 +6,12 @@ import { sal } from './store.js';
 import { files } from '../store/index.js';
 import { useDriveUrl } from '../app/OneTap.jsx';
 import { storedLang } from '../lib/i18n.js';
-import { errorText } from '../app/ui.jsx';
+import { errorText, Sheet } from '../app/ui.jsx';
 import { addDays, prettyDay, shortDate } from '../lib/dates.js';
 import { todayJobs, checkPatch, sheetDueUpTo } from '../lib/today.js';
 import { DEL } from '../store/now.js';
 import { SheetEntries } from './SheetEntries.jsx';
+import { ShiftReport } from './ShiftReport.jsx';
 import { TaskMedia } from './TaskMedia.jsx';
 
 const TITLE = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
@@ -76,10 +77,31 @@ function SupTasks({ t, toast }) {
   );
 }
 
+// The Shift end report, opened from Today: the checks of the last 10 days, read when it opens.
+function ShiftReportSheet({ ctx, onClose }) {
+  const { data, today, t } = ctx;
+  const [st, setSt] = useState({ ready: false, list: [], error: '' });
+  useEffect(() => {
+    sal
+      .shiftChecksSince(addDays(today, -10))
+      .then((list) => setSt({ ready: true, list, error: '' }))
+      .catch((e) => setSt({ ready: true, list: [], error: errorText(e) }));
+  }, [today]);
+  const names = useMemo(() => Object.fromEntries((data.workerList || []).map((w) => [w.id, w.name])), [data.workerList]);
+  return (
+    <Sheet title={'🌙 ' + t('srTitle')} onClose={onClose}>
+      {!st.ready && <p class="muted small">…</p>}
+      {st.error && <p class="small out">⚠️ {st.error}</p>}
+      {st.ready && !st.error && <ShiftReport t={t} entries={st.list} days={data.days} names={names} machines={data.machineList || []} today={today} />}
+    </Sheet>
+  );
+}
+
 export function TodayView({ ctx }) {
   const { data, today, t, toast, name } = ctx;
   const [date, setDate] = useState(today);
   const [busy, setBusy] = useState(false);
+  const [shiftRep, setShiftRep] = useState(false);
   const mayMark = ctx.canChange('sal_sheet');
   const seesBeams = ctx.can('sal_beam');
   const seesChallans = ctx.can('sal_challan') || ctx.billing;
@@ -157,6 +179,12 @@ export function TodayView({ ctx }) {
       </div>
 
       <SupTasks t={t} toast={toast} />
+
+      <button class="card linkrow" onClick={() => setShiftRep(true)}>
+        <span>🌙 {t('srTitle')}</span>
+        <span>›</span>
+      </button>
+      {shiftRep && <ShiftReportSheet ctx={ctx} onClose={() => setShiftRep(false)} />}
 
     </div>
   );

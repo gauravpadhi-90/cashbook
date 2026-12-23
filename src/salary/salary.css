@@ -604,3 +604,20 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 /* The time the DGVCL meter was read (22 Dec 2026). */
 .padtime { display: inline-flex; align-items: center; gap: 4px; }
 .padtime input { font: inherit; font-size: 15px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; min-height: 32px; }
+
+/* The Shift end report (23 Dec 2026). */
+.shiftrep .srnav { align-items: center; gap: 8px; margin-bottom: 8px; }
+.shiftrep .srnav b { text-align: center; font-size: 17px; }
+.shiftrep .srsum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.shiftrep .srsum div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; text-align: center; font-size: 13px; }
+.shiftrep .srsum b { display: block; font-size: 24px; line-height: 1.1; }
+.shiftrep .srsum b.good { color: var(--good); } .shiftrep .srsum b.bad { color: var(--bad); }
+.srtable td small { display: block; font-size: 12px; color: var(--muted); }
+.srtable .srok { font-weight: 600; }
+.srtable .srbad { color: var(--bad); font-weight: 700; }
+.srtable tr.srmiss td { background: #fff1f1; }
+.shiftrep .srweek { display: grid; gap: 4px; font-size: 13px; text-align: center; }
+.shiftrep .srweek span, .srkey span span { padding: 5px 0; border-radius: 6px; }
+.srw-g { background: var(--good); color: #fff; } .srw-h { background: #ffb400; color: #14161a; } .srw-r { background: var(--bad); color: #fff; }
+.srw-off { color: var(--muted); } .srw-wait { background: var(--line); }
+.srkey { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; } .srkey span span { padding: 0 6px; }

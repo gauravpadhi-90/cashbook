@@ -127,6 +127,8 @@ export function makeSalaryStore(backend) {
     readDoc: (path) => backend.read(S(...path)),
     // The change history since a time (newest first), read once: for the sheet entries card.
     recentLog: (sinceMs) => backend.recent(S('log'), sinceMs, 1500),
+    // The Shift end checks saved by the Google script from a date on (the Shift end report).
+    shiftChecksSince: (date) => backend.since(S('shiftChecks'), 'date', date, 2000),
 
     // The unit's salary settings document (holds the supervisors' emails).
     ensureConfig() {

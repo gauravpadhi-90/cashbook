@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { files } from '../store/index.js';
 import { Sheet } from '../app/ui.jsx';
+import { ShiftReport } from './ShiftReport.jsx';
 import { addDays, dayShort, shortDate, monthKey, shiftMonth, monthLabel, lastDayOfMonth } from '../lib/dates.js';
 import { fmtInt } from '../lib/beams.js';
 import { stopIcon } from '../lib/today.js';
@@ -16,6 +17,7 @@ const KINDS = [
   ['workers', '🏅', 'jrWorkers'],
   ['beams', '⏳', 'jrBeams'],
   ['cards', '🗂', 'jrCards'],
+  ['shift', '🌙', 'srTitle'],
 ];
 
 function Change({ t, now, before, label }) {
@@ -201,6 +203,13 @@ function JobCards({ t, d }) {
   );
 }
 
+// The Shift end report from what the Google script sends (version 42): its Shift end log of the
+// last 10 days, the day sheets' meters and stop reasons, the workers and the looms.
+function SupShift({ t, d }) {
+  const names = useMemo(() => Object.fromEntries((d.workers || []).map((w) => [w.id, w.name])), [d.workers]);
+  return <ShiftReport t={t} entries={d.shiftLog} days={d.days || {}} names={names} machines={d.machines || []} today={d.today} />;
+}
+
 export function SupReports({ t, drive, card, onClose }) {
   const [kind, setKind] = useState('week');
   const [d, setD] = useState(null);
@@ -226,7 +235,8 @@ export function SupReports({ t, drive, card, onClose }) {
           {kind === 'workers' && <Workers t={t} d={d} />}
           {kind === 'beams' && <Beams t={t} d={d} />}
           {kind === 'cards' && <JobCards t={t} d={d} />}
-          <p class="small muted">{t('jrMetersHelp')}</p>
+          {kind === 'shift' && (d.shiftLog ? <SupShift t={t} d={d} /> : <p class="small out">⚠️ {t('jcNeedScript')}</p>)}
+          {kind !== 'shift' && <p class="small muted">{t('jrMetersHelp')}</p>}
         </div>
       )}
     </Sheet>
