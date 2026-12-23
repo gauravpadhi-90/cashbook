@@ -1,5 +1,5 @@
-// The supervisor's daily checklist: one big row per job, each ticking itself from what was saved
-// that day, then the looms that made much less than usual. (No "Looms with no meters" card: meters
+// The supervisor's daily checklist: one row per job, each ticking itself from what was saved that
+// day, then the supervisor's open tasks. (No "Looms with no meters" card: meters
 // are typed every 1 or 2 days, his choice, 18 Dec.) Words come in the phone's language; icons and numbers carry the meaning.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { sal } from './store.js';
@@ -8,7 +8,7 @@ import { useDriveUrl } from '../app/OneTap.jsx';
 import { storedLang } from '../lib/i18n.js';
 import { errorText } from '../app/ui.jsx';
 import { addDays, prettyDay, shortDate } from '../lib/dates.js';
-import { todayJobs, looms, checkPatch, sheetDueUpTo } from '../lib/today.js';
+import { todayJobs, checkPatch, sheetDueUpTo } from '../lib/today.js';
 import { DEL } from '../store/now.js';
 import { SheetEntries } from './SheetEntries.jsx';
 import { TaskMedia } from './TaskMedia.jsx';
@@ -20,6 +20,7 @@ function jobHelp(job, t) {
   if (job.id === 'meters') return t('jobMetersHelp', job.of);
   if (job.id === 'attendance') return t('jobAttendanceHelp', job.of);
   if (job.id === 'beams') return job.n ? t('jobBeamsHelp', { n: job.n }) : t('jobBeamsNone');
+  if (job.id === 'design' && job.n) return t('jobDesignWaiting', { n: job.n });
   if (job.id === 'design') return job.auto ? t('changedDone') : job.done ? t('noChange') : t('jobDesignHelp');
   return job.auto ? t('writtenDone') : job.done ? t('none') : t('jobChallanHelp');
 }
@@ -40,11 +41,11 @@ function SupTasks({ t, toast }) {
   }, [url]);
   if (!list) return null;
   const open = list.filter((x) => x.state === 'open');
-  const done = list.filter((x) => x.state === 'done');
-  if (!open.length && !done.length) return null;
+  // A task the supervisor finished leaves Home at once (23 Dec 2026).
+  if (!open.length) return null;
   const lang = storedLang();
   const text = (x) => (lang !== 'en' && x[lang]) || x.en;
-  const many = new Set(list.map((x) => x.worker)).size > 1;
+  const many = new Set(open.map((x) => x.worker)).size > 1;
   async function finish(x) {
     setBusy(x.id);
     try {
@@ -71,12 +72,6 @@ function SupTasks({ t, toast }) {
           <button class="btn small good" disabled={busy === x.id} onClick={() => finish(x)}>{busy === x.id ? '…' : '✔️ ' + t('done')}</button>
         </div>
       ))}
-      {done.map((x) => (
-        <div class="suptask done" key={x.id}>
-          <span class="grow"><b>{text(x)}</b>{many ? <small>{x.worker}</small> : null}</span>
-          <span class="job-tick">✅</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -91,12 +86,18 @@ export function TodayView({ ctx }) {
 
   // Meters come days late: the sheet due on this date is the one 3 days before it.
   const sheetDate = sheetDueUpTo(date);
+  // The owner's choice (23 Dec 2026): Home keeps the meter reading and attendance; meters of every
+  // loom, beam reports and challans are off; Design changes shows only while a design sent to a loom
+  // waits to be loaded and approved.
+  const designJobs = (ctx.designData && ctx.designData.jobs) || [];
+  const waitingDesigns = designJobs.filter((j) => j.state === 'sent' || j.state === 'checking').length;
   const jobs = useMemo(
-    () => todayJobs({ days: data.days, date, sheetDate, machineList: data.machineList, workerList: data.workerList, beamReports: data.beamReports, challans: data.challans, seesBeams, seesChallans }),
-    [data, date, sheetDate, seesBeams, seesChallans],
+    () =>
+      todayJobs({ days: data.days, date, sheetDate, machineList: data.machineList, workerList: data.workerList, beamReports: data.beamReports, challans: data.challans, seesBeams, seesChallans })
+        .filter((j) => !['meters', 'beams', 'challan', 'design'].includes(j.id))
+        .concat(waitingDesigns ? [{ id: 'design', icon: '🎨', done: false, n: waitingDesigns, tab: 'designs' }] : []),
+    [data, date, sheetDate, seesBeams, seesChallans, waitingDesigns],
   );
-  const ls = useMemo(() => looms(data.days, data.machineList, sheetDate), [data, sheetDate]);
-  const low = ls.filter((l) => l.low);
   const left = jobs.filter((j) => !j.done).length;
   const doneCount = jobs.length - left;
 
@@ -156,21 +157,6 @@ export function TodayView({ ctx }) {
       </div>
 
       <SupTasks t={t} toast={toast} />
-
-      {low.length > 0 && (
-        <div class="card">
-          <h2>📉 {t('lowMeters')} · {shortDate(sheetDate)}</h2>
-          <p class="muted small" style="margin-top:0">{t('lowMetersHelp')}</p>
-          {low.map((l) => (
-            <div key={l.id} class="low-row">
-              <b>{l.name}</b>
-              <span class="grow" />
-              <span class="chip warn">{l.meters} m</span>
-              <span class="muted small">{t('usual', { m: l.usual })}</span>
-            </div>
-          ))}
-        </div>
-      )}
 
     </div>
   );

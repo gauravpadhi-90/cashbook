@@ -376,7 +376,7 @@ export function SheetView({ ctx, mode }) {
     if (v && i >= 0 && i < cols.length - 1) openCell(sel.date, cols[i + 1].key);
   }
 
-  // On the web app (a computer) the keyboard works like the number pad: numbers, + and . type,
+  // A keyboard (the web app on a computer, or one plugged into a phone) works like the number pad: numbers, + and . type,
   // Backspace deletes, Enter or ↓ goes down, Tab or → goes right (on to the next loom), ↑ and ←
   // go back, Esc closes the box; on the staff page P, H and A mark.
   function back(dir) {
@@ -412,8 +412,9 @@ export function SheetView({ ctx, mode }) {
     else used = false;
     if (used) e.preventDefault();
   };
+  // On phones too, for a keyboard plugged in by OTG (23 Dec 2026): the sheet has no typing box of
+  // its own, so the keys come here.
   useEffect(() => {
-    if (!inDesk) return undefined;
     const h = (e) => keyRef.current && keyRef.current(e);
     addEventListener('keydown', h);
     return () => removeEventListener('keydown', h);
