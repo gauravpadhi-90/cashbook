@@ -49,6 +49,10 @@ export function makeFileStore(backend) {
     async supTasks(url) {
       return call(url, { action: 'supTasks', token: await token() });
     },
+    // A photo, video or voice note on one of those tasks (script version 42).
+    async supTaskMedia(url, id, n, kind) {
+      return call(url, { action: 'supTaskMedia', token: await token(), id, n }, { icon: kind === 'voice' ? '🎙️' : kind === 'video' ? '🎬' : '📷', size: 0 });
+    },
     async supTaskDone(url, id) {
       return call(url, { action: 'supTaskDone', token: await token(), id });
     },
@@ -122,7 +126,7 @@ export function makeFileStore(backend) {
     jobcard(url, body, size) {
       // Open as a worker: reading is fine, his phone is never set to ring, sends only when allowed.
       if (body && body.action === 'phoneOn' && previewOn()) return Promise.resolve({ skipped: true });
-      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto', 'cardOpen'];
+      const reads = ['me', 'media', 'repairReport', 'designs', 'designGet', 'designJobPhoto', 'cardOpen', 'staffTaskMedia'];
       if (!body || !reads.includes(body.action)) {
         const no = guardSend();
         if (no) return Promise.reject(no);
@@ -132,7 +136,7 @@ export function makeFileStore(backend) {
         return backend.recent(['salary', 'jacquard', 'workerPay'], 0, 1000).then((list) => pinAnswer(list, body)).then((r) => (r ? { ok: true, ...r } : Promise.reject(codeError('wrong-pin'))));
       }
       if (!url) return Promise.reject(codeError(trial ? 'trial' : 'no-drive'));
-      const media = ['media', 'staffTaskVoice', 'designGet', 'designJobPhoto'].includes(body.action);
+      const media = ['media', 'staffTaskVoice', 'staffTaskMedia', 'designGet', 'designJobPhoto'].includes(body.action);
       return callScript(url, body, fetch, media ? { icon: iconOf(body.action, body.what), size } : null);
     },
     // The photo of a Beam passed report, from the job card without a login.

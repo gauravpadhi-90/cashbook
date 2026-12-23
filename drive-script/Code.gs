@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 41;
+var VERSION = 42;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -110,6 +110,11 @@ var ACTIONS = {
   supTaskDone: supTaskDone,
   staffTaskDone: staffTaskDone,
   staffTaskVoice: staffTaskVoice,
+  staffTaskMedia: staffTaskMedia,
+  supTaskMedia: supTaskMedia,
+  taskVideoPut: taskVideoPut,
+  taskVideoGet: taskVideoGet,
+  taskVideoBin: taskVideoBin,
   sharedNotify: sharedNotify,
   waStatus: waStatus,
   waSetup: waSetup,
@@ -3525,6 +3530,7 @@ function syncStaff(now) {
       due: String(t.due || ''),
       at: Number(t.createdAt) || 0,
       voice: hasVoice(t),
+      media: taskKinds(t),
       state: open ? 'open' : 'done',
       doneAt: open ? 0 : Number(t.doneAt) || 0,
     });
@@ -3578,6 +3584,7 @@ function supTasks(req) {
     out.push({
       id: t.id, worker: ps.byId[wid].name, en: st.en || staffText(t), hi: st.hi || '', or: st.or || '',
       due: String(t.due || ''), at: Number(t.createdAt) || 0, state: open ? 'open' : 'done', doneAt: open ? 0 : Number(t.doneAt) || 0,
+      media: taskKinds(t),
     });
   });
   out.sort(function (a, b) { return a.state === b.state ? a.at - b.at : a.state === 'open' ? -1 : 1; });
@@ -3675,6 +3682,110 @@ function staffTaskVoice(req) {
   var hit = /^data:([a-z0-9.+\/-]{3,40})(;[^,]*)?;base64,/i.exec(data);
   if (!hit) throw new Error('no-voice');
   return { mime: hit[1], data: data.slice(hit[0].length) };
+}
+
+// ---- Photos, videos and voice notes on My Tasks tasks (version 42) ----
+//
+// Photos and voice notes are small and kept in Firebase (mytasks/{list}/media/{id}). A video is too
+// big for that: the app sends it here and it is kept in this Gmail's Drive (Tashi files › My Tasks ›
+// Videos); its Firebase media record keeps the file's id. A video is opened only for a login that
+// Firebase lets read that record, so the safety rules decide who sees it, as for the photos.
+// Factory staff never log in: a worker opens the photos, videos and voice notes of a task given to
+// him (his job card), a supervisor's Production app those of the tasks given to the supervisors.
+
+var VIDEO_BYTES = 20 * 1024 * 1024;
+var TASK_KINDS = { photo: 1, video: 1, voice: 1 };
+
+// The kinds of a task's photos, videos and voice notes, in their order (what the apps show).
+function taskShown(t) {
+  return (t.media || []).filter(function (m) { return m && TASK_KINDS[m.kind] && RID.test(String(m.id || '')); });
+}
+function taskKinds(t) {
+  return taskShown(t).map(function (m) { return m.kind; }).slice(0, 12);
+}
+
+function taskVideoPut(req) {
+  var sp = taskSpace(req.token);
+  var mime = String(req.mime || '').toLowerCase().split(';')[0];
+  if (!/^video\/[a-z0-9.+-]{2,30}$/.test(mime)) throw new Error('bad-type');
+  var bytes = Utilities.base64Decode(String(req.data || ''));
+  if (!bytes.length || bytes.length > VIDEO_BYTES) throw new Error('bad-size');
+  var ext = mime.indexOf('mp4') >= 0 ? '.mp4' : mime.indexOf('quicktime') >= 0 ? '.mov' : mime.indexOf('webm') >= 0 ? '.webm' : '';
+  var file = folderFor(['My Tasks', 'Videos']).createFile(Utilities.newBlob(bytes, mime, cleanName(istDate(0) + ' video ' + newId().slice(0, 6)) + ext));
+  file.setDescription('tashi:mytasks/' + sp);
+  return { id: file.getId(), size: bytes.length };
+}
+
+function taskVideoFile(id) {
+  var file;
+  try {
+    file = DriveApp.getFileById(String(id || ''));
+  } catch (x) {
+    throw new Error('not-found');
+  }
+  if (String(file.getDescription() || '').indexOf('tashi:mytasks/') !== 0 || file.isTrashed && file.isTrashed()) throw new Error('not-found');
+  return file;
+}
+
+// A video for a family login: its media record (its own list's or a shared task's) must be one
+// Firebase lets this login read, and must point to this file.
+function taskVideoGet(req) {
+  var sp = taskSpace(req.token);
+  var mid = String(req.mid || '');
+  if (!RID.test(mid)) throw new Error('bad-id');
+  var d = readDoc((req.shared ? 'mytasks/_shared/media/' : 'mytasks/' + sp + '/media/') + mid, req.token);
+  if (!d || d.kind !== 'video' || !d.drive || d.drive !== req.id) throw new Error('not-found');
+  var blob = taskVideoFile(d.drive).getBlob();
+  return { mime: blob.getContentType() || String(d.mime || 'video/mp4'), data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// To the bin: only this login's own video, once no media record (its own or a shared copy) keeps it.
+function taskVideoBin(req) {
+  var sp = taskSpace(req.token);
+  var mid = String(req.mid || '');
+  if (!RID.test(mid)) throw new Error('bad-id');
+  var mine = ownRead('mytasks/' + sp + '/media/' + mid);
+  var shared = ownRead('mytasks/_shared/media/' + mid);
+  if ((mine && mine.drive === req.id) || (shared && shared.drive === req.id)) throw new Error('in-use');
+  var file = taskVideoFile(req.id);
+  if (file.getDescription() !== 'tashi:mytasks/' + sp) throw new Error('not-ours');
+  file.setTrashed(true);
+  return { binned: true };
+}
+
+// The n-th photo, video or voice note of one of the master's tasks.
+function taskMediaOut(t, n) {
+  var m = taskShown(t)[Number(n)];
+  if (!m) throw new Error('not-found');
+  var d = ownRead('mytasks/me/media/' + m.id);
+  if (!d || d.kind !== m.kind) throw new Error('not-found');
+  if (d.kind === 'video') {
+    var f = taskVideoFile(d.drive);
+    if (f.getDescription() !== 'tashi:mytasks/me') throw new Error('not-found');
+    var b = f.getBlob();
+    return { kind: 'video', mime: b.getContentType() || String(d.mime || 'video/mp4'), data: Utilities.base64Encode(b.getBytes()) };
+  }
+  var data = String(d.data || '');
+  var hit = /^data:([a-z0-9.+\/-]{3,40})(;[^,]*)?;base64,/i.exec(data);
+  if (!hit) throw new Error('not-found');
+  return { kind: d.kind, mime: hit[1], data: data.slice(hit[0].length) };
+}
+
+// A worker's job card: only the tasks given to him.
+function staffTaskMedia(req) {
+  var w = whoIs(req.card, people());
+  var t = staffTask(req.id);
+  if (staffWorker(t) !== w.id) throw new Error('not-yours');
+  return taskMediaOut(t, req.n);
+}
+
+// The Production app's Today: only the tasks given to a supervisor, for a login that sees the day sheets.
+function supTaskMedia(req) {
+  supLogin(req.token);
+  var t = staffTask(req.id);
+  var wid = staffWorker(t);
+  if (!wid || supervisors(people()).indexOf(wid) < 0) throw new Error('not-yours');
+  return taskMediaOut(t, req.n);
 }
 
 // A task one family member gave another: the other's phones hear of it (new, done or a chase).

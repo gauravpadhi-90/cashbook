@@ -11,6 +11,7 @@ import { addDays, prettyDay, shortDate } from '../lib/dates.js';
 import { todayJobs, looms, checkPatch, sheetDueUpTo } from '../lib/today.js';
 import { DEL } from '../store/now.js';
 import { SheetEntries } from './SheetEntries.jsx';
+import { TaskMedia } from './TaskMedia.jsx';
 
 const TITLE = { reading: 'jobReading', meters: 'jobMeters', attendance: 'jobAttendance', beams: 'jobBeams', design: 'jobDesign', challan: 'jobChallan' };
 
@@ -65,6 +66,7 @@ function SupTasks({ t, toast }) {
           <span class="grow">
             <b>{text(x)}</b>
             <small>{many ? x.worker + ' · ' : ''}{x.due ? t('jtDue', { d: shortDate(x.due) }) : shortDate(new Date(x.at + 330 * 60000).toISOString().slice(0, 10))}</small>
+            <TaskMedia t={t} kinds={x.media} load={(n, kind) => files.supTaskMedia(url, x.id, n, kind)} />
           </span>
           <button class="btn small good" disabled={busy === x.id} onClick={() => finish(x)}>{busy === x.id ? '…' : '✔️ ' + t('done')}</button>
         </div>

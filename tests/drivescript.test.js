@@ -53,6 +53,7 @@ function world(source) {
     if (path.startsWith('salary/jacquard/challans/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('salary/jacquard/days/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('bank/personal/')) return false;
+    if (path === 'mytasks/me' || path.startsWith('mytasks/me/')) return email === 'me@example.com';
     if (/^salary\/jacquard\/design(Lib|Files|Jobs)\//.test(path)) return ['sup@example.com', 'see@example.com'].includes(email);
     return false;
   };
@@ -168,7 +169,9 @@ function world(source) {
     // My Tasks: a family login reads its own list and the tasks between it and someone else.
     const famRead = () => {
       if (!uid) return false;
-      if (path === 'mytasks/' + uid) return true;
+      if (path === 'mytasks/' + uid || path.startsWith('mytasks/' + uid + '/')) return true;
+      // Shared photos, videos and voice notes: any listed family login.
+      if (path.startsWith('mytasks/_shared/media/')) return ((docs['mytasks/_people'] || {}).uids || []).includes(uid);
       const sh = path.match(/^mytasks\/_shared\/tasks\/(.+)$/);
       return !!(sh && docs[path] && (docs[path].giver === uid || docs[path].taker === uid));
     };
@@ -1427,6 +1430,68 @@ test('my tasks to staff: translated, sounded once, done from the job card closes
   w.docs['mytasks/me/tasks/taskDDDD11112222'] = { title: 'Sweep', owner: 'w:w2', status: 'open', createdAt: 9 };
   w.ctx.ringDue();
   assert.equal(w.docs['mytasks/me/tasks/taskDDDD11112222'].staff.hi, 'Sweep');
+});
+
+test('my tasks photos, videos and voice notes: kept and opened only for whom they belong to', () => {
+  const { w } = factory();
+  const famToken = (uid) => 'h.' + b64url(JSON.stringify({ email: uid + '@example.com', user_id: uid })) + '.sig';
+  const DAD = famToken('dadUid123456');
+  const WIFE = famToken('wifeUid12345');
+  const STRANGER = famToken('strangerUid1');
+  w.docs['mytasks/_people'] = { master: { uid: 'masterUid123', name: 'Gaurav' }, people: [{ uid: 'dadUid123456', name: 'Dad' }, { uid: 'wifeUid12345', name: 'Wife' }], uids: ['masterUid123', 'dadUid123456', 'wifeUid12345'] };
+  const clip = Buffer.from('mp4 video bytes').toString('base64');
+  // Only My Tasks logins send a video, only a video, and not too big.
+  assert.equal(w.post({ action: 'taskVideoPut', token: STRANGER, mime: 'video/mp4', data: clip }).error, 'not-family');
+  assert.equal(w.post({ action: 'taskVideoPut', token: MASTER, mime: 'text/html', data: clip }).error, 'bad-type');
+  assert.equal(w.post({ action: 'taskVideoPut', token: MASTER, mime: 'video/mp4', data: '' }).error, 'bad-size');
+  const up = w.post({ action: 'taskVideoPut', token: MASTER, mime: 'video/mp4;codecs=avc1', data: clip });
+  assert.ok(up.id);
+  assert.equal(w.filesById[up.id].desc, 'tashi:mytasks/me');
+  assert.equal(w.filesById[up.id].folder.name, 'Videos');
+  // Opened through its media record: the master's own; Dad can't read the master's record.
+  w.docs['mytasks/me/media/videoAAAA1111'] = { kind: 'video', drive: up.id, mime: 'video/mp4', at: 1 };
+  const got = w.post({ action: 'taskVideoGet', token: MASTER, mid: 'videoAAAA1111', id: up.id });
+  assert.equal(Buffer.from(got.data, 'base64').toString(), 'mp4 video bytes');
+  assert.equal(w.post({ action: 'taskVideoGet', token: MASTER, mid: 'videoAAAA1111', id: 'file999' }).error, 'not-found');
+  assert.equal(w.post({ action: 'taskVideoGet', token: DAD, mid: 'videoAAAA1111', id: up.id }).error, 'not-found');
+  // On a task given to Dad: the shared copy of the record opens it for him.
+  w.docs['mytasks/_shared/media/videoAAAA1111'] = { kind: 'video', drive: up.id, mime: 'video/mp4', at: 1 };
+  assert.equal(Buffer.from(w.post({ action: 'taskVideoGet', token: DAD, mid: 'videoAAAA1111', id: up.id, shared: true }).data, 'base64').toString(), 'mp4 video bytes');
+  assert.equal(w.post({ action: 'taskVideoGet', token: STRANGER, mid: 'videoAAAA1111', id: up.id, shared: true }).error, 'not-family');
+  // The bin: not while a record keeps it, and only the one who sent it.
+  assert.equal(w.post({ action: 'taskVideoBin', token: MASTER, mid: 'videoAAAA1111', id: up.id }).error, 'in-use');
+  delete w.docs['mytasks/me/media/videoAAAA1111'];
+  delete w.docs['mytasks/_shared/media/videoAAAA1111'];
+  assert.equal(w.post({ action: 'taskVideoBin', token: WIFE, mid: 'videoAAAA1111', id: up.id }).error, 'not-ours');
+  assert.equal(w.post({ action: 'taskVideoBin', token: MASTER, mid: 'videoAAAA1111', id: up.id }).binned, true);
+  assert.equal(w.filesById[up.id].trashed, true);
+
+  // A task for the supervisor (w3) with a photo, a video and a voice note.
+  const v2 = w.post({ action: 'taskVideoPut', token: MASTER, mime: 'video/mp4', data: clip }).id;
+  w.docs['mytasks/me/media/photoAAAA1111'] = { kind: 'photo', data: 'data:image/jpeg;base64,' + Buffer.from('jpeg').toString('base64'), at: 1 };
+  w.docs['mytasks/me/media/videoBBBB1111'] = { kind: 'video', drive: v2, mime: 'video/mp4', at: 1 };
+  w.docs['mytasks/me/media/voiceAAAA1111'] = { kind: 'voice', data: 'data:audio/mp4;base64,' + Buffer.from('hello').toString('base64'), at: 1 };
+  const media = [{ id: 'photoAAAA1111', kind: 'photo' }, { id: 'videoBBBB1111', kind: 'video', drive: v2 }, { id: 'voiceAAAA1111', kind: 'voice' }];
+  w.docs['mytasks/me/tasks/taskSSSS11112222'] = { title: 'Check weft stock', note: '', owner: 'w:w3', status: 'open', repeat: null, deletedAt: 0, createdAt: 5, media };
+  w.docs['mytasks/me/tasks/taskWWWW11112222'] = { title: 'Clean loom 3', note: '', owner: 'w:w1', status: 'open', repeat: null, deletedAt: 0, createdAt: 6, media };
+  // The Production app's Today lists the kinds, and opens each for a login that sees the day sheets.
+  assert.deepEqual(w.post({ action: 'supTasks', token: SEE }).tasks[0].media, ['photo', 'video', 'voice']);
+  const sp = w.post({ action: 'supTaskMedia', token: SEE, id: 'taskSSSS11112222', n: 0 });
+  assert.deepEqual([sp.kind, sp.mime, Buffer.from(sp.data, 'base64').toString()], ['photo', 'image/jpeg', 'jpeg']);
+  assert.equal(Buffer.from(w.post({ action: 'supTaskMedia', token: SEE, id: 'taskSSSS11112222', n: 1 }).data, 'base64').toString(), 'mp4 video bytes');
+  assert.equal(w.post({ action: 'supTaskMedia', token: SEE, id: 'taskSSSS11112222', n: 2 }).kind, 'voice');
+  assert.equal(w.post({ action: 'supTaskMedia', token: SEE, id: 'taskSSSS11112222', n: 3 }).error, 'not-found');
+  assert.equal(w.post({ action: 'supTaskMedia', token: NOBODY, id: 'taskSSSS11112222', n: 0 }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'supTaskMedia', token: SEE, id: 'taskWWWW11112222', n: 0 }).error, 'not-yours');
+  // The job card: the worker's own tasks only, the kinds in his list.
+  w.ctx.ringDue();
+  assert.deepEqual(w.docs[TASKS_OF('1111')].tasks[0].media, ['photo', 'video', 'voice']);
+  assert.equal(w.post({ action: 'staffTaskMedia', card: cardOf('1111'), id: 'taskWWWW11112222', n: 1 }).kind, 'video');
+  assert.equal(w.post({ action: 'staffTaskMedia', card: cardOf('1111'), id: 'taskSSSS11112222', n: 0 }).error, 'not-yours');
+  // A video kept for someone else's list is never sent from the master's task.
+  const dadClip = w.post({ action: 'taskVideoPut', token: DAD, mime: 'video/mp4', data: clip }).id;
+  w.docs['mytasks/me/media/videoBBBB1111'].drive = dadClip;
+  assert.equal(w.post({ action: 'staffTaskMedia', card: cardOf('1111'), id: 'taskWWWW11112222', n: 1 }).error, 'not-found');
 });
 
 test('my tasks family: each login has its own alerts; a shared task tells the other person', () => {

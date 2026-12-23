@@ -12,6 +12,7 @@ import { todayIST } from '../lib/dates.js';
 import { shareOrDownload } from '../lib/share.js';
 import { readDesign, writeEp, writeBmp, loomName, jacquardOf, FEEDER_COLOURS, LoomFileError } from '../lib/loomfile.js';
 import { pendriveName, feedersList } from '../lib/designs.js';
+import { TaskMedia } from './TaskMedia.jsx';
 
 // The job card's home page: the looms and beam reports of this worker, his repairs and saree
 // faults, and the shift check. Everything that rings goes through the Google script, which checks
@@ -148,7 +149,9 @@ function StaffTasks({ t, drive, card }) {
           <p style="white-space:pre-line;font-size:1.1em"><b>{textOf(x)}</b></p>
           {lang !== 'en' && textOf(x) !== x.en && <p class="small muted" style="white-space:pre-line">{t('jtEnglish')}: {x.en}</p>}
           {x.due && <p class="small">📅 {t('jtDue', { d: dueText(x.due) })}</p>}
-          {x.voice && (voice[x.id] ? <Voice t={t} src={voice[x.id]} autoplay /> : (
+          {x.media && x.media.length ? (
+            <TaskMedia t={t} kinds={x.media} VoiceEl={Voice} load={(n, kind) => files.jobcard(drive, { action: 'staffTaskMedia', card, id: x.id, n, what: kind === 'voice' ? 'voice' : '' })} />
+          ) : x.voice && (voice[x.id] ? <Voice t={t} src={voice[x.id]} autoplay /> : (
             <button class="btn alt" disabled={busy === 'v' + x.id} onClick={() => listen(x)}>▶️ {t('jtListen')}</button>
           ))}
           {doing === x.id ? (
