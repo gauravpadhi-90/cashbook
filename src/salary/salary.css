@@ -636,3 +636,15 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .readylight.rl-new { cursor: pointer; }
 .readylight.rl-off { background: #eceff3; color: #555; }
 .readylight.rl-off .rl-dot { background: #9ca3af; }
+
+/* Bottom tabs as buttons: each tab a rounded button with a little space between, the open one filled.
+   Room for six on the Production link (Today, Sheet, Beams, Beran, Challan, More). */
+.tabs.btnbar { gap: 4px; padding: 6px 5px calc(6px + env(safe-area-inset-bottom)); }
+.tabs.btnbar button {
+  min-width: 0; padding: 6px 1px 5px; border-radius: 12px; font-size: 11px; line-height: 1.15;
+  background: var(--bg); border: 1px solid var(--line); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .10);
+}
+.tabs.btnbar button .ic { font-size: 19px; }
+.tabs.btnbar button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tabs.btnbar button:active { transform: translateY(1px); box-shadow: none; }
+.tabs.btnbar .tabbadge { top: -2px; right: 2px; }

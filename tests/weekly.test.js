@@ -22,22 +22,49 @@ function sheet(from, n, perDay) {
 
 test('beam forecast: meters left over the loom\'s usual day', () => {
   const days = sheet('2026-12-01', 10, 50); // 1 to 10 Dec, 50 m a day: 500 woven
-  const beam = { id: 'b1', machineId: 'm1', slot: 1, date: '2026-12-01', meters: 800 };
+  const beam = { id: 'b1', machineId: 'm1', slot: 1, date: '2026-12-01', meters: 1000 };
   const f = beamLeft({ beam, days, today: '2026-12-10' });
   assert.equal(f.woven, 500);
-  assert.equal(f.left, 300);
+  assert.equal(f.usable, 850); // 15% shortage: a 1000 m beam weaves about 850 m
+  assert.equal(f.left, 350);
   assert.equal(f.perDay, 50);
-  assert.equal(f.daysLeft, 6);
-  assert.equal(f.finish, '2026-12-16');
+  assert.equal(f.guessDays, 0);
+  assert.equal(f.daysLeft, 7);
+  assert.equal(f.finish, '2026-12-17');
   assert.equal(f.level, 'week');
-  assert.equal(forecastText(f), 'about 6 days left (by 2026-12-16)');
+  assert.equal(forecastText(f), 'about 7 days left (by 2026-12-17)');
+});
+
+test('beam forecast: days not typed yet count as the loom\'s usual day', () => {
+  // Typed 1 to 7 Dec at 50 m; 8 and 9 Dec not typed yet; today the 10th.
+  const days = sheet('2026-12-01', 7, 50);
+  const beam = { machineId: 'm1', date: '2026-12-01', meters: 1000 };
+  const f = beamLeft({ beam, days, today: '2026-12-10' });
+  assert.equal(f.woven, 350);
+  assert.equal(f.guessDays, 2);
+  assert.equal(f.guessed, 100);
+  assert.equal(f.left, 400); // 850 − 350 − 100
+  // A stop reason on the 8th counts as zero; the 9th is still a guess.
+  days['2026-12-08'] = { meters: {}, stops: { m1: 'repair' } };
+  assert.equal(beamLeft({ beam, days, today: '2026-12-10' }).guessDays, 1);
+  // Another loom typed on the 9th but not this one: still a guess. A day nothing was typed, with typed
+  // days after it, is a holiday.
+  days['2026-12-09'] = { meters: { m2: { w2: 30 } } };
+  assert.equal(beamLeft({ beam, days, today: '2026-12-10' }).guessDays, 1);
+  delete days['2026-12-05'];
+  assert.equal(beamLeft({ beam, days, today: '2026-12-10' }).guessDays, 1);
+  // When the meters are typed, they replace the guess.
+  days['2026-12-09'].meters.m1 = { w1: 60 };
+  const typed = beamLeft({ beam, days, today: '2026-12-10' });
+  assert.equal(typed.guessDays, 0);
+  assert.equal(typed.left, 850 - 300 - 60);
 });
 
 test('beam forecast: levels, few days, no meters typed', () => {
   const days = sheet('2026-12-08', 3, 40);
   const soon = beamLeft({ beam: { machineId: 'm1', date: '2026-12-08', meters: 200 }, days, today: '2026-12-10' });
   assert.equal(soon.perDay, 40);
-  assert.equal(soon.left, 80);
+  assert.equal(soon.left, 50); // 85% of 200 m − 120 m
   assert.equal(soon.level, 'soon');
   const due = beamLeft({ beam: { machineId: 'm1', date: '2026-12-08', meters: 100 }, days, today: '2026-12-10' });
   assert.equal(due.level, 'due');
@@ -58,7 +85,7 @@ test('beam forecast list: running beams on active looms, soonest first', () => {
   for (const d of Object.values(days)) d.meters.m2 = { w2: 100 };
   const beams = [
     { id: 'a', machineId: 'm1', slot: 1, date: '2026-12-01', meters: 2000 },
-    { id: 'b', machineId: 'm2', slot: 1, date: '2026-12-01', meters: 1100 },
+    { id: 'b', machineId: 'm2', slot: 1, date: '2026-12-01', meters: 1300 },
     { id: 'old', machineId: 'm2', slot: 1, date: '2026-11-01', meters: 900, finished: { date: '2026-11-30' } },
     { id: 'c', machineId: 'm9', slot: 1, date: '2026-12-01', meters: 600 },
   ];

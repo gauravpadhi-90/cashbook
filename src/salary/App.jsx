@@ -9,6 +9,7 @@ import { publicMachines, openReports } from '../lib/beams.js';
 import { waitingPasrami, purpleNow } from '../lib/machineBoard.js';
 import { boardGroups, boardMachines, noRepairKinds } from '../lib/machineBoard.js';
 import { BeamsView, ReportPopup, PUSH_KEY } from './Beams.jsx';
+import { BeranView } from './Beran.jsx';
 import { SheetView } from './Sheet.jsx';
 import { PayView } from './Pay.jsx';
 import { UpadView } from './Upad.jsx';
@@ -59,6 +60,7 @@ const TAB = {
   sheet: { id: 'sheet', icon: '📒', word: 'tabSheet' },
   meter: { id: 'meter', icon: '⚡', word: 'tabMeter' },
   beams: { id: 'beams', icon: '🧵', word: 'tabBeams' },
+  beran: { id: 'beran', icon: '⏳', word: 'tabBeran' },
   challan: { id: 'challan', icon: '🚚', word: 'tabChallan' },
   designs: { id: 'designs', icon: '🎨', word: 'tabDesigns' },
   pay: { id: 'pay', icon: '💰', word: 'tabPay' },
@@ -328,18 +330,18 @@ function Main({ user, production }) {
   const seesSheet = access.can('sal_sheet');
   const toCheck = access.can('sal_beam', 'edit') ? openReports(beamReports.items).length : 0;
   // Every page this login may open (a notification's link or the web app's menu can open any), and
-  // at most five tabs at the bottom. Today (the daily checklist) is for whoever fills the sheet
+  // five or six tabs at the bottom. Today (the daily checklist) is for whoever fills the sheet
   // without seeing money: the supervisor. The Salary app: Sheet, Pay, Upad, Production (meter
-  // reading, beams, challans) and More. The Production link: Today, Sheet, Beams, Challan and More;
+  // reading, beams, challans) and More. The Production link: Today, Sheet, Beams, Beran, Challan and More (six);
   // the meter reading opens from Today's first row, and Designs (and anything else) from More.
-  const pages = { today: seesSheet && !seesPay, sheet: seesSheet, meter: seesSheet, beams: seesBeams, challan: seesChallans, designs: seesDesigns, pay: seesPay, upad: seesPay, more: true };
+  const pages = { today: seesSheet && !seesPay, sheet: seesSheet, meter: seesSheet, beams: seesBeams, beran: seesBeams, challan: seesChallans, designs: seesDesigns, pay: seesPay, upad: seesPay, more: true };
   const hubIds = HUB.map((h) => h.id).filter((id) => pages[id]);
   let tabs;
   if (seesPay) {
     pages.prod = hubIds.length > 0;
     tabs = [pages.sheet && TAB.sheet, TAB.pay, TAB.upad, pages.prod && { ...TAB.prod, badge: toCheck }, TAB.more].filter(Boolean);
   } else {
-    tabs = [pages.today && TAB.today, pages.sheet && TAB.sheet, pages.beams && { ...TAB.beams, badge: toCheck }, pages.challan && TAB.challan, pages.designs && TAB.designs, pages.meter && TAB.meter].filter(Boolean).slice(0, 4).concat(TAB.more);
+    tabs = [pages.today && TAB.today, pages.sheet && TAB.sheet, pages.beams && { ...TAB.beams, badge: toCheck }, pages.beran && TAB.beran, pages.challan && TAB.challan, pages.designs && TAB.designs, pages.meter && TAB.meter].filter(Boolean).slice(0, 5).concat(TAB.more);
   }
   const inBar = (id) => tabs.some((x) => x.id === id);
   // Pages without a tab of their own: Production's (Salary app) or More's (Production link).
@@ -356,6 +358,7 @@ function Main({ user, production }) {
   else if (current === 'sheet') body = <SheetView key="sheet" ctx={ctx} />;
   else if (current === 'meter') body = <SheetView key="meter" ctx={ctx} mode="meter" />;
   else if (current === 'beams') body = <BeamsView ctx={ctx} />;
+  else if (current === 'beran') body = <BeranView ctx={ctx} />;
   else if (current === 'challan') body = <ChallanView ctx={ctx} />;
   else if (current === 'designs') body = <DesignsView ctx={ctx} />;
   else if (current === 'pay') body = <PayView ctx={ctx} />;
@@ -377,7 +380,7 @@ function Main({ user, production }) {
         </div>
       </div>
       {body}
-      <div class="tabs">
+      <div class="tabs btnbar">
         {tabs.map((tb) => (
           <button key={tb.id} class={lit === tb.id ? 'on' : ''} onClick={() => setTab(tb.id)}>
             <span class="ic">{tb.icon}</span>

@@ -60,7 +60,7 @@ test('beams: running, beran and replaced', () => {
   const run = beamTable({ beams, days, today: '2026-12-03', workerList, machineList, state: 'running' });
   assert.deepEqual(run.map((r) => r.id), ['b1']);
   assert.equal(run[0].woven, 122);
-  assert.equal(run[0].left, 78);
+  assert.equal(run[0].left, 48); // 85% of 200 m (the shortage) − 122 m woven
   assert.equal(run[0].pct, 61);
   const all = beamTable({ beams, days, today: '2026-12-03', workerList, machineList, state: 'all' });
   assert.equal(all.find((r) => r.id === 'b0').level, 'replaced');

@@ -1612,9 +1612,10 @@ test('evening reminders (cash count, beams, Monday bank statements) and the Satu
   w.docs['salary/jacquard/pays/p1'] = pays[0];
   const advances = [{ workerId: 'w1', amount: 2000 }, { workerId: 'h1', amount: 1000 }, { workerId: 'h1', amount: 700, deleted: true }];
   advances.forEach((a, i) => (w.docs['salary/jacquard/advances/a' + i] = a));
-  // Beams: M1's Gada beam (260 m, put on 5 Dec) has 20 m left at 20 m a day; an older one is replaced.
+  // Beams: M1's Gada beam (353 m, 300 m after the 15% shortage, put on 5 Dec): 240 m typed to 16 Dec and
+  // 17-18 Dec not typed yet (2 days at 20 m), so 20 m left at 20 m a day; an older one is replaced.
   w.docs['salary/jacquard/beams/bm0'] = { machineId: 'm1', slot: 1, date: '2026-11-20', meters: 900, at: 1, passerId: 'b1', ends: 4000 };
-  w.docs['salary/jacquard/beams/bm1'] = { machineId: 'm1', slot: 1, date: day(5), meters: 260, at: 2, passerId: 'b1', ends: 4000 };
+  w.docs['salary/jacquard/beams/bm1'] = { machineId: 'm1', slot: 1, date: day(5), meters: 353, at: 2, passerId: 'b1', ends: 4000 };
   // The cash books: Jacquard counted on 17 Dec (in use), Viscose never counted.
   w.docs['books/jacquard'] = { settings: { startDate: '2026-12-01', openingBalance: 1000 } };
   w.docs['books/jacquard/days/2026-12-17'] = { countedAt: 1765960000000, difference: 0 };

@@ -4,6 +4,7 @@
 export const HUB = [
   { id: 'meter', icon: '⚡', word: 'tabMeter', sub: 'hubMeter' },
   { id: 'beams', icon: '🧵', word: 'tabBeams', sub: 'hubBeams' },
+  { id: 'beran', icon: '⏳', word: 'tabBeran', sub: 'hubBeran' },
   { id: 'challan', icon: '🚚', word: 'tabChallan', sub: 'hubChallan' },
   { id: 'designs', icon: '🎨', word: 'tabDesigns', sub: 'hubDesigns' },
 ];

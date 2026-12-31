@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 50;
+var VERSION = 51;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1016,6 +1016,29 @@ function usualDay(days, machineId, date) {
   return Math.round(runs.reduce(function (a, b) { return a + b; }, 0) / runs.length);
 }
 
+function typedAnyDay(day) {
+  var by = (day && day.meters) || {};
+  for (var mid in by) if (loomMeters(day, mid) > 0) return true;
+  return false;
+}
+
+// How many days after `from` and before `today` this loom's meters aren't typed yet (src/lib/forecast.js
+// untypedDays): no meters and no stop reason, on a day typed for other looms or after the last typed day.
+function untypedDays(days, machineId, from, today) {
+  var last = '';
+  var d = addDay(today, -1);
+  for (var k = 0; k < 62 && !last; k++, d = addDay(d, -1)) if (typedAnyDay(days[d])) last = d;
+  var n = 0;
+  d = addDay(from, 1);
+  for (var i = 0; i < 200 && d < today; i++, d = addDay(d, 1)) {
+    var day = days[d];
+    if (loomMeters(day, machineId) > 0) continue;
+    if (day && day.stops && day.stops[machineId]) continue;
+    if (typedAnyDay(day) || !last || d > last) n += 1;
+  }
+  return n;
+}
+
 // What is left on a beam (src/lib/forecast.js beamLeft): level due, soon (3 days or less), week, ok.
 function beamLeft(beam, days, today) {
   var woven = 0;
@@ -1034,7 +1057,8 @@ function beamLeft(beam, days, today) {
   var total = Math.round(Number(beam.meters) || 0);
   var perDay = usualDay(days, beam.machineId, addDay(today, 1)) || (ran ? Math.round(sum / ran) : 0);
   if (!total) return { level: 'unknown', left: null, daysLeft: null };
-  var left = Math.max(0, Math.round(total - woven));
+  var guessed = perDay && beam.date ? untypedDays(days, beam.machineId, beam.date, today) * perDay : 0;
+  var left = Math.max(0, Math.round(total * 0.85 - woven - guessed)); // 15% shortage on every beam
   if (left === 0) return { level: 'due', left: 0, daysLeft: 0 };
   if (!perDay) return { level: 'unknown', left: left, daysLeft: null };
   var daysLeft = Math.ceil(left / perDay);
