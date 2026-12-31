@@ -15,8 +15,23 @@ export const DENOMS = [500, 200, 100, 50, 20, 10];
 
 export const CATEGORIES = {
   in: ['Cash sales', 'Party payment', 'Bank withdrawal', 'Scrap sale', 'Other income'],
-  out: ['Salary', 'Wages', 'Tea & food', 'Transport', 'Repairs', 'Electricity', 'Bank deposit', 'Party payment', 'Other'],
+  out: ['Salary', 'Wages', 'Tea & food', 'Transport', 'Repairs', 'Electricity', 'Bank deposit', 'Party payment', 'Given to supervisor', 'Other'],
 };
+
+// Cash handed to the supervisor (the owner's ask, 31 Dec 2026): it leaves the cash in hand like any
+// cash out, but it isn't an expense. What he spends from it is typed from his notebook into the
+// supervisor cash book (books/{unit}/supCash), and only those spends count in the P&L.
+export const SUP_GIVE = 'Given to supervisor';
+export const isSupGive = (e) => !!e && e.type === 'out' && !e.transferId && String(e.category || '').trim().toLowerCase() === SUP_GIVE.toLowerCase();
+
+// Given (cash outs with that category), spent (his spends) and what he should still have, in paise.
+export function supCash(entries, spends) {
+  let given = 0;
+  let spent = 0;
+  for (const e of entries || []) if (!e.deleted && isSupGive(e)) given += toPaise(e.amount);
+  for (const s of spends || []) if (!s.deleted) spent += toPaise(s.amount);
+  return { given, spent, left: given - spent };
+}
 
 export function toPaise(rupees) {
   const n = Number(rupees);

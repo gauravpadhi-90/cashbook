@@ -136,6 +136,26 @@ export function makeStore(backend) {
       return backend.commit(writes);
     },
 
+    // The supervisor's cash book: what he spent from the cash given to him, typed from his notebook.
+    // draft: { date, amount, category, note }.
+    watchSupCash(unit, cb) {
+      return backend.watchCol(P(unit, 'supCash'), cb);
+    },
+    addSupSpend(unit, draft, by) {
+      const id = backend.newId();
+      const data = { date: draft.date, amount: Number(draft.amount), category: String(draft.category || '').trim().slice(0, 40), note: String(draft.note || '').trim().slice(0, 200), deleted: false, by, addedAt: NOW };
+      return backend.commit([
+        { path: P(unit, 'supCash', id), mode: 'set', data },
+        log(unit, { action: 'sup-spend', after: data.date + ' · ₹' + data.amount + ' · ' + data.category + (data.note ? ' · ' + data.note : ''), by }),
+      ]);
+    },
+    binSupSpend(unit, spend, by) {
+      return backend.commit([
+        { path: P(unit, 'supCash', spend.id), mode: 'update', data: { deleted: true, deletedBy: by, deletedAt: NOW } },
+        log(unit, { action: 'sup-spend-delete', before: spend.date + ' · ₹' + spend.amount + ' · ' + (spend.category || ''), by }),
+      ]);
+    },
+
     restoreEntry(unit, entry, by) {
       const data = { deleted: false, restoredBy: by, restoredAt: NOW };
       const writes = [

@@ -1,6 +1,6 @@
 // Category lists per unit: { in: [{ name, active }], out: [...] }, kept on the unit's book.
 // Off (inactive) categories stay in the list, but are not offered in the drop-down.
-import { CATEGORIES } from './ledger.js';
+import { CATEGORIES, SUP_GIVE } from './ledger.js';
 
 const key = (s) => String(s || '').trim().toLowerCase();
 
@@ -22,6 +22,8 @@ export function categoryLists(saved, entries = []) {
       if (e.type === type && !e.transferId && !e.fix && e.category) add(e.category, true);
     }
   }
+  // Cash given to the supervisor is always offered (his cash book counts from it).
+  if (!lists.out.some((c) => key(c.name) === key(SUP_GIVE))) lists.out.push({ name: SUP_GIVE, active: true });
   return lists;
 }
 

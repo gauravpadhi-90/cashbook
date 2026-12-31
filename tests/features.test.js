@@ -258,8 +258,9 @@ test('category lists start with the usual ones plus categories already used', ()
 test('saved lists keep their order and switched-off categories', () => {
   const saved = { in: [{ name: 'Cash sales', active: true }], out: [{ name: 'Tea & food', active: false }, { name: 'Wages', active: true }] };
   const l = categoryLists(saved, [{ type: 'out', category: 'Tea & food' }]);
-  assert.deepEqual(l.out.map((c) => c.name), ['Tea & food', 'Wages']);
-  assert.deepEqual(activeNames(l, 'out'), ['Wages']);
+  // Given to supervisor is always offered (the supervisor cash book counts from it).
+  assert.deepEqual(l.out.map((c) => c.name), ['Tea & food', 'Wages', 'Given to supervisor']);
+  assert.deepEqual(activeNames(l, 'out'), ['Wages', 'Given to supervisor']);
   assert.deepEqual(l.in.map((c) => c.name), ['Cash sales']);
 });
 
@@ -267,14 +268,14 @@ test('add and switch categories on and off', () => {
   const l = categoryLists({ in: [], out: [{ name: 'Wages', active: true }, { name: 'Tea & food', active: false }] });
   let r = withCategory(l, 'out', '  Diesel ');
   assert.deepEqual(r.change, { type: 'out', name: 'Diesel', change: 'added' });
-  assert.deepEqual(activeNames(r.lists, 'out'), ['Wages', 'Diesel']);
-  assert.equal(activeNames(l, 'out').length, 1); // the original list is not changed
+  assert.deepEqual(activeNames(r.lists, 'out'), ['Wages', 'Given to supervisor', 'Diesel']);
+  assert.equal(activeNames(l, 'out').length, 2); // the original list is not changed
   r = withCategory(l, 'out', 'tea & FOOD');
   assert.deepEqual(r.change, { type: 'out', name: 'Tea & food', change: 'on' });
   assert.equal(withCategory(l, 'out', 'wages').change, null);
   r = setActive(l, 'out', 'Wages', false);
   assert.deepEqual(r.change, { type: 'out', name: 'Wages', change: 'off' });
-  assert.deepEqual(activeNames(r.lists, 'out'), []);
+  assert.deepEqual(activeNames(r.lists, 'out'), ['Given to supervisor']);
   assert.equal(setActive(l, 'out', 'Wages', true).change, null);
   assert.equal(describeLog({ action: 'category', type: 'out', name: 'Diesel', change: 'added', by: 'Dad' }), 'Dad added the category Diesel (cash out)');
   assert.equal(describeLog({ action: 'category', type: 'in', name: 'Scrap sale', change: 'off', by: 'Gaurav' }), 'Gaurav switched off the category Scrap sale (cash in)');
@@ -391,4 +392,17 @@ test('entries deleted to the bin count nowhere (the web app\'s Cash book page co
   assert.equal(list.rows.length, 2);
   // What the page showed before: the deleted entry in the list and the balance.
   assert.equal(ledgerList(book, settings, { from: '2026-12-01', to: '2026-12-31' }).closing, -20000);
+});
+
+test('supervisor cash: given minus spent', async () => {
+  const { supCash, isSupGive } = await import('../src/lib/ledger.js');
+  const entries = [
+    { type: 'out', amount: 2000, category: 'Given to supervisor' },
+    { type: 'out', amount: 500, category: 'given to Supervisor ' },
+    { type: 'out', amount: 900, category: 'Given to supervisor', deleted: true },
+    { type: 'out', amount: 100, category: 'Tea & food' },
+  ];
+  const s = supCash(entries, [{ amount: 300 }, { amount: 50.5 }, { amount: 10, deleted: true }]);
+  assert.deepEqual(s, { given: 250000, spent: 35050, left: 214950 });
+  assert.equal(isSupGive({ type: 'out', category: 'Given to supervisor', transferId: 't' }), false);
 });

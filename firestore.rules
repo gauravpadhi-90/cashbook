@@ -149,6 +149,22 @@ service cloud.firestore {
           && (isMe() || (!lockedMonth(unit, request.resource.data.date) && !lockedMonth(unit, resource.data.date)));
         allow delete: if false;
       }
+      // The supervisor's cash book: what he spent from the cash given to him (typed from his
+      // notebook). Never wiped: a wrong one is binned (deleted: true) by a login with Delete.
+      match /supCash/{item} {
+        allow read: if readBook(unit);
+        allow create: if okUnit(unit) && can(cash(unit), 'add')
+          && request.resource.data.keys().hasOnly(['date', 'amount', 'category', 'note', 'deleted', 'by', 'addedAt'])
+          && request.resource.data.amount is number && request.resource.data.amount > 0
+          && request.resource.data.date is string && request.resource.data.date.size() == 10
+          && request.resource.data.category is string && request.resource.data.category.size() <= 40
+          && request.resource.data.get('note', '') is string && request.resource.data.get('note', '').size() <= 200
+          && request.resource.data.deleted == false
+          && request.resource.data.addedAt == request.time;
+        allow update: if okUnit(unit) && can(cash(unit), 'delete')
+          && changed().hasOnly(['deleted', 'deletedBy', 'deletedAt']) && request.resource.data.deleted == true;
+        allow delete: if false;
+      }
       match /days/{day} {
         allow read: if readBook(unit);
         allow create: if okUnit(unit) && can(cash(unit), 'add')

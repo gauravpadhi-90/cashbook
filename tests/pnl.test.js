@@ -359,3 +359,18 @@ test('which loom and which design makes money, and the meters a day to break eve
   assert.equal(rich.breakEven.need, Math.round(fixed / 2 / margin));
   assert.equal(profitRanking(inp, '2026-12-20', '2026-12-31').rows.length, 0); // nothing due yet
 });
+
+test('supervisor cash: cash given to him is not an expense, what he spent is', () => {
+  const plain = pnlDay(input, '2026-12-02');
+  const more = {
+    ...input,
+    entries: [...input.entries, { id: 'g1', type: 'out', date: '2026-12-02', amount: 5000, category: 'Given to supervisor' }],
+    supSpends: [
+      { id: 's1', date: '2026-12-02', amount: 300, category: 'Transport', note: 'auto' },
+      { id: 's2', date: '2026-12-02', amount: 999, category: 'Transport', deleted: true },
+    ],
+  };
+  const d = pnlDay(more, '2026-12-02');
+  assert.deepEqual(group(d, 'Cash expenses').items.map((x) => [x.name, x.amount]), [['Tea & food', 20000], ['Transport', 30000]]);
+  assert.equal(d.cost, plain.cost + 30000);
+});

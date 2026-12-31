@@ -18,7 +18,8 @@ const MADE_BY = {
   pasrami: 'a beam pasrami payment in the Salary app',
 };
 
-export function EntryForm({ ctx, entry, date, onClose, inline }) {
+// preset: { category } for a new entry (the supervisor cash book's Give cash).
+export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
   const { unit, data, today, toast, name } = ctx;
   const { entries, settings, days } = data;
   const locks = data.locks || {};
@@ -38,7 +39,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline }) {
   const [kind, setKind] = useState(editing ? (entry.transferId ? 'transfer' : entry.type) : 'out');
   const [direction, setDirection] = useState('to');
   const [amount, setAmount] = useState(editing ? String(entry.amount) : '');
-  const [category, setCategory] = useState(editing ? entry.category : '');
+  const [category, setCategory] = useState(editing ? entry.category : (preset && preset.category) || '');
   const [note, setNote] = useState(editing ? entry.note || '' : '');
   const [when, setWhen] = useState(editing ? entry.date : date);
   const [photo, setPhoto] = useState({ data: null, changed: false, loading: !!(editing && entry.photo) });

@@ -7,6 +7,7 @@ import { Login } from './Login.jsx';
 import { Book } from './Book.jsx';
 import { Close } from './Close.jsx';
 import { Habit } from './Habit.jsx';
+import { SupCashView } from './SupCash.jsx';
 import { Report } from './Report.jsx';
 import { More, Setup } from './More.jsx';
 import { Bank } from './Bank.jsx';
@@ -79,6 +80,8 @@ const TABS = [
 ];
 // Five tabs at the bottom: the counting habit opens from Count (and from the web app's menu).
 const HABIT = { id: 'habit', book: true, under: 'close' };
+// The supervisor's cash book opens from the Book page.
+const SUP = { id: 'sup', book: true, under: 'book' };
 
 // A login the master hasn't ticked anything in the cashbook for.
 function NothingHere() {
@@ -162,9 +165,9 @@ function Books({ user, access, units }) {
   // The bank tab shows when any bank account (or, for the master, the personal ones) can be seen.
   const seesBank = access.master || access.can('bank_jacquard') || access.can('bank_viscose');
   const tabs = TABS.filter((t) => (t.book ? seesBook : t.id === 'bank' ? seesBank : true));
-  const pages = seesBook ? tabs.concat(HABIT) : tabs;
+  const pages = seesBook ? tabs.concat(HABIT, SUP) : tabs;
   const current = pages.some((t) => t.id === tab) ? tab : tabs[0].id;
-  const lit = current === 'habit' ? HABIT.under : current;
+  const lit = current === 'habit' ? HABIT.under : current === 'sup' ? SUP.under : current;
 
   let body;
   if (data.error) body = <NoAccess code={data.error} />;
@@ -174,6 +177,7 @@ function Books({ user, access, units }) {
   else if (current === 'bank') body = <Bank ctx={ctx} />;
   else if (current === 'close') body = <Close ctx={ctx} />;
   else if (current === 'habit') body = <Habit ctx={ctx} />;
+  else if (current === 'sup') body = <SupCashView ctx={ctx} />;
   else if (current === 'report') body = <Report ctx={ctx} />;
   else body = <More ctx={ctx} />;
 

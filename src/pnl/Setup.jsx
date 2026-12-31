@@ -5,6 +5,7 @@ import {
 } from '../lib/pnl.js';
 import { sortByName } from '../lib/salary.js';
 import { categoryLists } from '../lib/categories.js';
+import { SUP_GIVE } from '../lib/ledger.js';
 import { allCats } from '../lib/statement.js';
 import { bankCatOn } from '../lib/passbook.js';
 import { describeSalaryLog } from '../store/salaryActions.js';
@@ -477,11 +478,14 @@ function CategoriesSheet({ ctx, onClose }) {
   const entries = book.entries || [];
   const names = new Set(categoryLists(book.categories, entries).out.map((c) => c.name));
   for (const e of entries) if (e.type === 'out' && !e.transferId && e.category) names.add(e.category);
+  for (const sp of book.supSpends || []) if (!sp.deleted && sp.category) names.add(sp.category);
+  // Cash given to the supervisor never counts: only what he spent from it (typed in his cash book).
+  for (const n of [...names]) if (n.trim().toLowerCase() === SUP_GIVE.toLowerCase()) names.delete(n);
   const list = [...names].sort((a, b) => a.localeCompare(b));
   const cats = pd.settings.categories || {};
   return (
     <Sheet title="Cashbook categories" onClose={onClose}>
-      <p class="small muted" style="margin-top:0">The jacquard unit's cash-outs that count as a P&L expense. Wages, Salary and Advance are off because the Salary app counts them; electricity, rent and EMIs are off because the meter reading and the expense list count them. Transfers to Viscose never count.</p>
+      <p class="small muted" style="margin-top:0">The jacquard unit's cash-outs that count as a P&L expense. Wages, Salary and Advance are off because the Salary app counts them; electricity, rent and EMIs are off because the meter reading and the expense list count them. Transfers to Viscose and cash given to the supervisor never count; what the supervisor spent (his cash book) counts by its category.</p>
       <div class="card">
         {list.map((c) => {
           const on = categoryCounts(cats, c);

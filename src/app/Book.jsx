@@ -6,6 +6,7 @@ import { EntryForm } from './EntryForm.jsx';
 import { Search } from './Search.jsx';
 import { BookList } from './BookList.jsx';
 import { inDesk } from './desk.js';
+import { SupCashCard } from './SupCash.jsx';
 
 export function Book({ ctx }) {
   const { data, today } = ctx;
@@ -128,6 +129,7 @@ export function Book({ ctx }) {
         {list.map((e) => <EntryRow key={e.id} e={e} onOpen={(x) => setForm({ entry: x })} />)}
         {recorded && recorded.noExpense && <div class="small muted" style="padding-top:8px">No cash expense that day (confirmed).</div>}
       </div>
+      <SupCashCard ctx={ctx} />
       </div>
 
       {sheets}

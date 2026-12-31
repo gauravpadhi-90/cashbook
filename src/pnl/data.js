@@ -96,8 +96,11 @@ function usePassbook(on, from, to) {
 
 function useBook(on) {
   const [st, setSt] = useState({ ready: !on, entries: [], categories: null });
+  // The supervisor's spends (his cash book): until the safety rules allow it, read as none.
+  const [sup, setSup] = useState([]);
   useEffect(() => (on ? backend.watchBook('jacquard', setSt) : undefined), [on]);
-  return st;
+  useEffect(() => (on ? backend.watchCol(['books', 'jacquard', 'supCash'], (s) => setSup(s.error ? [] : s.items)) : undefined), [on]);
+  return useMemo(() => ({ ...st, supSpends: sup }), [st, sup]);
 }
 
 // The P&L three ways (No loans · Interest · Interest + principal), remembered on this device.
@@ -171,6 +174,7 @@ export function usePnlInput(on, today, loanView) {
       powerRates: pd.settings.power || [],
       categories: pd.settings.categories || {},
       entries: book.entries || [],
+      supSpends: book.supSpends || [],
       loans: pd.loans,
       loanView,
     }),

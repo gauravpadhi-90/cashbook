@@ -6,7 +6,7 @@
 // Money is kept in paise while calculating, like the salary maths; people type rupees.
 import { addDays, daysBetween, monthDays, monthKey, shiftMonth, shortDate } from './dates.js';
 import { designOn, rateOn, meterValue, datesIn } from './salary.js';
-import { toPaise } from './ledger.js';
+import { toPaise, isSupGive } from './ledger.js';
 import { loanFigures, loanDay, dueSoon } from './loans.js';
 import { emiSeen } from './passbook.js';
 import { passingOn, pasramiPaysOn, fmtInt, beamName } from './beams.js';
@@ -197,8 +197,13 @@ function prepare(input) {
   for (const w of workers) workerById[w.id] = w;
   const cash = {};
   for (const e of input.entries || []) {
-    if (e.type !== 'out' || e.deleted || e.transferId || !e.date) continue;
+    if (e.type !== 'out' || e.deleted || e.transferId || !e.date || isSupGive(e)) continue;
     (cash[e.date] = cash[e.date] || []).push(e);
+  }
+  // Cash given to the supervisor isn't an expense; what he spent from it is.
+  for (const sp of input.supSpends || []) {
+    if (sp.deleted || !sp.date || !(Number(sp.amount) > 0)) continue;
+    (cash[sp.date] = cash[sp.date] || []).push({ ...sp, type: 'out' });
   }
   const bank = {};
   for (const b of input.bank || []) if (b && b.date) (bank[b.date] = bank[b.date] || []).push(b);
