@@ -307,8 +307,11 @@ export function SheetView({ ctx, mode }) {
     if (!mid) return out;
     for (const b of data.beams || []) {
       if (b.machineId !== mid || !b.date) continue;
-      const o = (out[b.date] = out[b.date] || { pess: true, old: null });
-      if (b.cut && Array.isArray(b.cut.workers)) o.old = new Set([...(o.old || []), ...b.cut.workers]);
+      const o = (out[b.date] = out[b.date] || { pess: true, old: null, gada: false });
+      if (b.cut && Array.isArray(b.cut.workers)) {
+        o.old = new Set([...(o.old || []), ...b.cut.workers]);
+        if (Number(b.slot) === 1) o.gada = true; // the Gada beam is slot 1, the Pattern beam slot 2
+      }
     }
     return out;
   }, [data.beams, mid]);
@@ -650,9 +653,10 @@ export function SheetView({ ctx, mode }) {
     if (isSel) cls += ' sel';
     // The day of a beam change: the old beam's boxes get a light green border, the new beam's dark green.
     // The day of a beam change: each box gets a three-sided border like a bracket (the owner's ask,
-    // 31 Dec 2026): the old beam's boxes a light green [, the new beam's a dark green ].
+    // 31 Dec 2026): the old beam's boxes a light [, the new beam's a dark ]; green for the Pattern
+    // beam, blue for the Gada beam.
     const ch = mid && col.kind === 'm' ? changes[date] : null;
-    if (ch && ch.old) cls += ch.old.has(col.workerId) ? ' oldb' : ' newb';
+    if (ch && ch.old) cls += (ch.old.has(col.workerId) ? ' oldb' : ' newb') + (ch.gada ? ' gada' : '');
     if (pending[boxKey(date, boxOf(col, mid))]) cls += ' up'; // still uploading
     return (
       <td key={col.key} class={cls} data-cell={date + '|' + col.key} onClick={() => !future && tapCell(date, col)}>
