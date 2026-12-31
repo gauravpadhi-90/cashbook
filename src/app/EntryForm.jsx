@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { store } from '../store/index.js';
 import {
-  UNITS, OTHER_UNIT, rupees, toPaise, fromPaise, validateEntry, amountInWords, lowestBalance, isCounted,
+  UNITS, OTHER_UNIT, rupees, toPaise, fromPaise, validateEntry, amountInWords, lowestBalance, isCounted, SUP_GIVE, isSupGive,
 } from '../lib/ledger.js';
 import { categoryLists, activeNames, withCategory } from '../lib/categories.js';
 import { addDays, dayShort, monthLabel, shortDate, stampIST, timeIST } from '../lib/dates.js';
@@ -37,9 +37,11 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
   const canBin = editing && both('delete') && !madeBy && !lockedOld;
   const canTransfer = ctx.can('add', 'cash_' + other);
   const [kind, setKind] = useState(editing ? (entry.transferId ? 'transfer' : entry.type) : 'out');
+  // Cash handed to the supervisor: a cash out inside this book, to his cash book (not an expense).
+  const [sup, setSup] = useState(editing ? isSupGive(entry) : !!(preset && preset.sup));
   const [direction, setDirection] = useState('to');
   const [amount, setAmount] = useState(editing ? String(entry.amount) : '');
-  const [category, setCategory] = useState(editing ? entry.category : (preset && preset.category) || '');
+  const [category, setCategory] = useState(editing ? entry.category : preset && preset.sup ? SUP_GIVE : '');
   const [note, setNote] = useState(editing ? entry.note || '' : '');
   const [when, setWhen] = useState(editing ? entry.date : date);
   const [photo, setPhoto] = useState({ data: null, changed: false, loading: !!(editing && entry.photo) });
@@ -78,6 +80,17 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
       .catch(() => setOtherStart(''));
   }, [kind]);
 
+  const pickKind = (k) => {
+    if (k === 'sup') {
+      setKind('out');
+      setSup(true);
+      setCategory(SUP_GIVE);
+      return;
+    }
+    if (sup && category === SUP_GIVE) setCategory('');
+    setSup(false);
+    setKind(k);
+  };
   const type = kind === 'transfer' ? (editing ? entry.type : direction === 'to' ? 'out' : 'in') : kind;
   const paise = toPaise(amount);
   const catType = kind === 'in' ? 'in' : 'out';
@@ -267,7 +280,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
 
   return (
     <Sheet
-      title={(readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry') + ' · ' + short}
+      title={(sup ? '👷 Cash to the supervisor' : readOnly ? 'Entry' : editing ? 'Edit entry' : 'New entry') + ' · ' + short}
       onClose={inline && !editing ? null : onClose}
       inline={inline}
       onKeyDown={(e) => {
@@ -280,9 +293,10 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
     >
       {!editing && (
         <div class="seg">
-          <button class={kind === 'in' ? 'on in' : ''} onClick={() => setKind('in')}>Cash in</button>
-          <button class={kind === 'out' ? 'on out' : ''} onClick={() => setKind('out')}>Cash out</button>
-          {canTransfer && <button class={kind === 'transfer' ? 'on tr' : ''} onClick={() => setKind('transfer')}>Transfer</button>}
+          <button class={kind === 'in' ? 'on in' : ''} onClick={() => pickKind('in')}>Cash in</button>
+          <button class={kind === 'out' && !sup ? 'on out' : ''} onClick={() => pickKind('out')}>Cash out</button>
+          <button class={sup ? 'on tr' : ''} onClick={() => pickKind('sup')}>👷 Supervisor</button>
+          {canTransfer && <button class={kind === 'transfer' ? 'on tr' : ''} onClick={() => pickKind('transfer')}>⇄ {UNITS[other].short}</button>}
         </div>
       )}
       {madeBy && <p class="small muted" style="margin-top:-6px">This is {MADE_BY[madeBy]}. Change or remove it there, so both stay the same.</p>}
@@ -291,9 +305,13 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
       <fieldset class="plainset" disabled={readOnly}>
       {editing && kind !== 'transfer' && (
         <div class="seg">
-          <button class={kind === 'in' ? 'on in' : ''} onClick={() => setKind('in')}>Cash in</button>
-          <button class={kind === 'out' ? 'on out' : ''} onClick={() => setKind('out')}>Cash out</button>
+          <button class={kind === 'in' ? 'on in' : ''} onClick={() => pickKind('in')}>Cash in</button>
+          <button class={kind === 'out' && !sup ? 'on out' : ''} onClick={() => pickKind('out')}>Cash out</button>
+          <button class={sup ? 'on tr' : ''} onClick={() => pickKind('sup')}>👷 Supervisor</button>
         </div>
+      )}
+      {sup && (
+        <p class="small" style="margin-top:-4px">💵 {short} cash in hand → 👷 the supervisor's cash book. It leaves your cash, but it is not an expense: only what he spends counts.</p>
       )}
       {kind === 'transfer' && !editing && (
         <div class="seg">
@@ -318,7 +336,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
         </div>
       )}
 
-      {kind !== 'transfer' && (
+      {kind !== 'transfer' && !sup && (
         <div class="f">
           <span>Category</span>
           {top.length > 0 && (
@@ -339,7 +357,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
           )}
         </div>
       )}
-      {kind !== 'transfer' && adding && (
+      {kind !== 'transfer' && !sup && adding && (
         <div class="row" style="gap:8px;margin:-4px 0 12px">
           <input class="grow plain" placeholder={'New ' + (catType === 'in' ? 'cash in' : 'cash out') + ' category'} value={newCat} onInput={(e) => setNewCat(e.target.value)} maxLength={40} autofocus />
           <button class="btn small" disabled={!newCat.trim()} onClick={addCategory}>Add</button>

@@ -10,7 +10,7 @@ export const PAY_CAT = /^\s*(salary|wages)\s*$/i;
 // "Other" needs a note saying what it was.
 export const OTHER_CAT = /^\s*others?(\s+income)?\s*$/i;
 // Cash-outs that have no shop bill: bank, transfers, pay and upad, a count's short or extra.
-const NO_BILL_CAT = /bank|deposit|withdraw|transfer|salary|wage|upad|advance|cash short|cash extra/i;
+const NO_BILL_CAT = /bank|deposit|withdraw|transfer|salary|wage|upad|advance|cash short|cash extra|supervisor/i; // cash handed to the supervisor has no bill
 
 export const DEFAULT_BILL_LIMIT = 2000;
 export const TWIN_MINUTES = 15;

@@ -97,7 +97,7 @@ export function SupCashView({ ctx }) {
         <button class="linkbtn" style="margin:4px 0 12px" onClick={() => setTicking(true)}>☑ Old cash outs that were given to the supervisor</button>
       )}
 
-      {giving && <EntryForm ctx={ctx} date={today} preset={{ category: SUP_GIVE }} onClose={() => setGiving(false)} />}
+      {giving && <EntryForm ctx={ctx} date={today} preset={{ sup: true }} onClose={() => setGiving(false)} />}
       {spending && <SpendForm ctx={ctx} onClose={() => setSpending(false)} />}
       {ticking && <TickOld ctx={ctx} onClose={() => setTicking(false)} />}
       {open && open.kind === 'give' && <EntryForm ctx={ctx} entry={open.entry} date={open.entry.date} onClose={() => setOpen(null)} />}
