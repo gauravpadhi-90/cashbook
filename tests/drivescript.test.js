@@ -1816,3 +1816,24 @@ test('safe job cards: with the secret the addresses change, and only they work f
   w.docs['salary/jacquard/workerPay/_secret'] = { key: 'short' };
   assert.equal(w.post({ action: 'cardOpen', pin: '1111' }).cardId, cardOf('1111'));
 });
+
+test('warper: beams under the days limit, by quality, each told once', () => {
+  const w = world();
+  const day = (n) => '2026-12-' + String(n).padStart(2, '0');
+  w.docs['salary/jacquard/machines/m1'] = { name: 'M1', beams: ['q1', 'q2'] };
+  w.docs['salary/jacquard/machines/m2'] = { name: 'M2', beams: ['q1'] };
+  w.docs['salary/jacquard/machines/m3'] = { name: 'M3', beams: ['q1'], active: false };
+  for (let n = 1; n <= 10; n++) w.docs['salary/jacquard/days/' + day(n)] = { meters: { m1: { a: 50 }, m2: { a: 50 }, m3: { a: 50 } } };
+  // 85% of the beam less the meters since: M1 front 600 m → 510 − 500 = 10 m (1 day); M1 back
+  // 1000 m → 850 − 500 = 350 m (7 days); M2 700 m → 595 − 500 = 95 m (2 days).
+  w.docs['salary/jacquard/beams/b1'] = { machineId: 'm1', slot: 1, date: day(1), meters: 600, qualityName: 'Kota zari' };
+  w.docs['salary/jacquard/beams/b2'] = { machineId: 'm1', slot: 2, date: day(1), meters: 1000, qualityName: 'Banarasi' };
+  w.docs['salary/jacquard/beams/b3'] = { machineId: 'm2', slot: 1, date: day(1), meters: 700, qualityName: 'Kota zari' };
+  w.docs['salary/jacquard/beams/b4'] = { machineId: 'm3', slot: 1, date: day(1), meters: 600, qualityName: 'Kota zari' };
+  const f = w.ctx.factoryNow();
+  const list = JSON.parse(JSON.stringify(w.ctx.beamsNeeded(day(10), f.days, f.machines, 5)));
+  assert.deepEqual(list.map((b) => [b.id, b.daysLeft]), [['b1', 1], ['b3', 2]]);
+  assert.deepEqual(Array.from(w.ctx.warperWords(list)), ['Kota zari: 2 beams in 1 day']);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.ctx.beamsNeeded(day(10), f.days, f.machines, 8).map((b) => b.id))), ['b1', 'b3', 'b2']);
+  assert.ok(w.ctx.WA_FEATURES.some((x) => x.id === 'warper' && x.template === 'tashi_beams_needed'));
+});

@@ -235,13 +235,13 @@ test('WhatsApp: templates go to Meta for approval only when the master asks; the
   let t = w.post({ action: 'waTemplates', token: 'MASTER' });
   assert.equal(w.meta.length, n + 1, 'only a read');
   t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
-  assert.equal(t.made.length, 20, '10 templates (2 with a photo, 2 with a video) × English and Hindi');
+  assert.equal(t.made.length, 22, '11 templates (2 with a photo, 2 with a video) × English and Hindi');
   assert.equal(t.made.filter((m) => !m.ok).length, 8, 'photo and video ones need the sample (none in this test)');
   // Ones Meta already has are not sent again (version 44).
   const w2 = world();
   connected(w2);
   w2.state.templates = [{ name: 'tashi_breakdown_v2', language: 'en', status: 'APPROVED' }, { name: 'tashi_daily_report', language: 'en', status: 'APPROVED' }];
-  assert.equal(w2.post({ action: 'waTemplates', token: 'MASTER', submit: true }).made.length, 18);
+  assert.equal(w2.post({ action: 'waTemplates', token: 'MASTER', submit: true }).made.length, 20);
   assert.ok(w.meta.some((m) => m.body && m.body.name === 'tashi_daily_report' && m.body.category === 'UTILITY'));
   const sent = w.meta.filter((m) => m.method === 'post' && m.url.includes('message_templates'));
   assert.ok(sent.every((m) => m.body.category === 'UTILITY'));
@@ -568,7 +568,7 @@ test('WhatsApp: breakdown messages end with the facts; the photo versions go to 
     return f0(url, opts);
   };
   const t = w.post({ action: 'waTemplates', token: 'MASTER', submit: true });
-  assert.equal(t.made.filter((m) => m.ok).length, 20);
+  assert.equal(t.made.filter((m) => m.ok).length, 22);
   const vid = w.meta.find((m) => m.body && m.body.name === 'tashi_breakdown_video' && m.body.language === 'hi').body;
   assert.deepEqual(vid.components[0], { type: 'HEADER', format: 'VIDEO', example: { header_handle: ['HANDLE1'] } });
   const photo = w.meta.find((m) => m.body && m.body.name === 'tashi_breakdown_btn_photo' && m.body.language === 'en').body;

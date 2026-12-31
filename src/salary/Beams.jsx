@@ -1112,7 +1112,7 @@ export function BeamsView({ ctx }) {
       )}
       {withBeams.length > 0 && narrow && (
         <div class="card tablecard">
-          <table class="ctable btable bnarrow">
+          <table class="ctable btable bnarrow xl">
             <thead>
               <tr>
                 <SortTh k="machine" label={t('Loom')} sort={sortB} onSort={onSortB} />
@@ -1142,7 +1142,7 @@ export function BeamsView({ ctx }) {
       )}
       {withBeams.length > 0 && !narrow && (
         <div class="card tablecard tscroll">
-          <table class="ctable btable">
+          <table class="ctable btable xl">
             <thead>
               <tr>
                 <SortTh k="machine" label={t('Machine')} sort={sortB} onSort={onSortB} />

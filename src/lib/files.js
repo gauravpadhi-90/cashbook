@@ -5,7 +5,7 @@
 
 import { dlStart, fileBytes } from './dlProgress.js';
 
-export const SCRIPT_VERSION = 51;
+export const SCRIPT_VERSION = 52;
 
 // The script's text with this app's Firebase project and address filled in.
 export function scriptText(code, { project, app }) {
@@ -253,6 +253,7 @@ export async function trialScript(body) {
       if (body.phoneId !== undefined) wa.phoneId = body.phoneId;
       if (body.wabaId !== undefined) wa.wabaId = body.wabaId;
       if (body.accessToken) wa.hasToken = true;
+      if (body.warperDays !== undefined) wa.warperDays = Number(body.warperDays) || 5;
       if (body.on !== undefined) {
         if (body.on && !(wa.hasToken && wa.phoneId)) throw codeError('wa-not-connected');
         wa.on = !!body.on;

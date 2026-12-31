@@ -648,3 +648,16 @@ input.search { width: 100%; box-sizing: border-box; padding: 12px; border: 1px s
 .tabs.btnbar button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
 .tabs.btnbar button:active { transform: translateY(1px); box-shadow: none; }
 .tabs.btnbar .tabbadge { top: -2px; right: 2px; }
+
+/* Excel-style grid (the owner's ask, 31 Dec 2026): every cell boxed, a coloured header row. */
+table.xl { border-collapse: collapse; width: 100%; background: var(--card); font-size: 14px; }
+table.xl th, table.xl td { border: 1px solid var(--line) !important; padding: 7px 5px; vertical-align: middle; }
+table.xl th { background: var(--bg); color: var(--primary); font-size: 12px; font-weight: 800; border-bottom: 2px solid var(--primary) !important; text-align: left; }
+table.xl td.num, table.xl th.num { text-align: right; }
+table.xl td.c { text-align: center; }
+table.xl td small { display: block; color: var(--muted); font-size: 11px; line-height: 1.2; }
+table.xl tr.late td { background: #fde8ea; color: var(--bad); font-weight: 700; }
+table.xl tr.soon td { background: #fff1f1; }
+table.xl tr.week td { background: #fff8e8; }
+table.xl tr.nobeam td { background: #f1f1f1; color: var(--ink); }
+table.xl td.guess { color: #9a6200; }

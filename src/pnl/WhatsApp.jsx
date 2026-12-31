@@ -16,6 +16,7 @@ const ROLES = [
   ['supervisor', 'Supervisor'],
   ['repair', 'Repair person'],
   ['office', 'Office'],
+  ['warper', 'Warper (outside)'],
 ];
 const LANGS = [
   ['en', 'English'],
@@ -374,7 +375,7 @@ function People({ st, busy, ask, workers }) {
       <h3 style="margin-bottom:4px">Add a person</h3>
       <input value={add.name} onInput={(e) => setAdd({ ...add, name: e.target.value })} placeholder="Name" />
       <input inputMode="tel" value={add.phone} onInput={(e) => setAdd({ ...add, phone: e.target.value })} placeholder="WhatsApp mobile, 10 digits" />
-      <div class="chips">
+      <div class="chips" style="flex-wrap:wrap">
         {ROLES.map(([k, v]) => (
           <button key={k} class={add.role === k ? 'on' : ''} onClick={() => setAdd({ ...add, role: k })}>{v}</button>
         ))}
@@ -461,11 +462,30 @@ function Feature({ f, st, busy, ask, toast, tplList }) {
           ))}
         </select>
       </div>
+      {f.id === 'warper' && <WarperDays st={st} busy={busy} ask={ask} toast={toast} />}
       <label class="row" style="margin-top:8px;gap:8px">
         <input type="checkbox" checked={ok} disabled={!!busy} onChange={(e) => ask('waApprove', { feature: f.id, on: e.target.checked }, 'ok-' + f.id).then((r) => r && toast(e.target.checked ? f.name + ' approved.' : f.name + ' stopped.'))} />
         <b>{ok ? 'Approved: this one may send' : 'I approve this feature'}</b>
       </label>
       {ok && st.approved[f.id].at && <p class="small muted" style="margin:2px 0 0">Approved {new Date(st.approved[f.id].at).toLocaleDateString('en-IN')}.</p>}
+    </div>
+  );
+}
+
+// The warper's days limit: a beam with fewer days left than this is told to him (5 to start).
+function WarperDays({ st, busy, ask, toast }) {
+  const [days, setDays] = useState(String(st.warperDays || 5));
+  const save = () => {
+    const n = Math.round(Number(days));
+    if (!(n >= 1 && n <= 30)) return toast('Type a number of days from 1 to 30.');
+    ask('waSetup', { warperDays: n }, 'warper-days').then((r) => r && toast('The warper is told when a beam has fewer than ' + n + ' days left.'));
+  };
+  return (
+    <div class="row" style="gap:8px;margin-top:8px;align-items:center">
+      <span class="small">Tell him when a beam has fewer than</span>
+      <input type="number" inputMode="numeric" min="1" max="30" value={days} style="width:64px" onInput={(e) => setDays(e.target.value)} />
+      <span class="small">days left</span>
+      <button class="btn small alt" disabled={!!busy} onClick={save}>{busy === 'warper-days' ? 'Saving…' : 'Save'}</button>
     </div>
   );
 }

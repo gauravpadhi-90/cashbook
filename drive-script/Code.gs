@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 51;
+var VERSION = 52;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -4042,7 +4042,7 @@ var WA_WINDOW = 23.5 * HOUR;
 var WA_CAP = 200; // messages a day at most, so a mistake can't send hundreds
 var WA_LOG = 60;
 var WA_DAILY_FN = 'waDaily';
-var WA_ROLES = { owner: 1, supervisor: 1, repair: 1, office: 1 };
+var WA_ROLES = { owner: 1, supervisor: 1, repair: 1, office: 1, warper: 1 };
 var WA_LANGS = { en: 1, hi: 1, or: 1 };
 var WA_PEOPLE_MAX = 40;
 var WA_BD_FIRST = 10 * 60 * 1000; // a breakdown nobody started in 10 minutes: WhatsApp to the repair people
@@ -4113,6 +4113,19 @@ var WA_FEATURES = [
       en: 'Production report for week {{1}}: {{2}} woven.',
       hi: 'सप्ताह {{1}} की प्रोडक्शन रिपोर्ट: {{2}} बुनाई हुई।',
       or: 'ସପ୍ତାହ {{1}} ର ପ୍ରଡକ୍ସନ ରିପୋର୍ଟ: {{2}} ବୁଣା ହେଲା।',
+    },
+  },
+  {
+    // Version 52 (owner, 31 Dec 2026): the warper (an outside unit, no app) is told which beams are
+    // needed soon, from the beran forecast, once a day at 8 PM: only beams newly under the days limit
+    // he set (P&L › Setup › WhatsApp, 5 to start), grouped by beam quality.
+    id: 'warper', name: 'Beams needed, to the warper', who: 'Warper',
+    what: 'At 8 PM, when a beam has fewer days left than your limit, the warper gets one WhatsApp with the beams needed, by beam quality. Each beam is told once. Add him in People with the role Warper; he sends Hi to the factory number once.',
+    template: 'tashi_beams_needed', example: ['Kota zari: 2 beams in 4 days; Banarasi: 1 beam in 5 days'],
+    words: {
+      en: 'Hello, Tashi Creation needs these beams soon: {{1}}. Please plan the warping and reply OK once started.',
+      hi: 'नमस्ते, ताशी क्रिएशन को ये बीम जल्दी चाहिए: {{1}}। कृपया वार्पिंग की योजना बनाएँ और शुरू होने पर OK लिखें।',
+      or: 'ନମସ୍କାର, ତାଶୀ କ୍ରିଏସନ୍‌କୁ ଏହି ବିମ୍ ଶୀଘ୍ର ଦରକାର: {{1}}। ଦୟାକରି ୱାର୍ପିଂ ଯୋଜନା କରନ୍ତୁ ଓ ଆରମ୍ଭ ହେଲେ OK ଲେଖନ୍ତୁ।',
     },
   },
   {
@@ -4841,8 +4854,83 @@ function waDaily() {
     var w = waWeekMeters(date, factoryNow());
     out.weekly = waSendTo(waByRole(['supervisor']), 'weekly', [w.range, w.meters], w.text);
   }
-  waPut('wa:dailyLast', { date: date, at: Date.now(), daily: out.daily, weekly: out.weekly });
+  out.warper = 0;
+  if (waReady('warper')) {
+    try {
+      out.warper = waWarper(date);
+    } catch (e) {
+      // the beams can't be read: try again tomorrow
+    }
+  }
+  waPut('wa:dailyLast', { date: date, at: Date.now(), daily: out.daily, weekly: out.weekly, warper: out.warper });
   return out;
+}
+
+var WA_WARPER_DAYS = 5;
+
+// The running beams on the active looms with fewer than `limit` days left (or due now), from the
+// beran forecast: [{ id, quality, daysLeft }], soonest first.
+function beamsNeeded(date, days, machines, limit) {
+  var cur = {};
+  listDocs('salary/jacquard/beams').forEach(function (b) {
+    if (!b.machineId) return;
+    var k = b.machineId + ':' + b.slot;
+    var c = cur[k];
+    if (!c || b.date > c.date || (b.date === c.date && (b.at || 0) > (c.at || 0))) cur[k] = b;
+  });
+  var out = [];
+  machines.forEach(function (m) {
+    if (m.active === false) return;
+    (m.beams || []).forEach(function (q, i) {
+      if (!q) return;
+      var b = cur[m.id + ':' + (i + 1)];
+      if (!b || (b.finished && b.finished.date)) return;
+      var f = beamLeft(b, days, date);
+      if (f.daysLeft === null || f.daysLeft === undefined || f.daysLeft >= limit) return;
+      out.push({ id: b.id, quality: String(b.qualityName || 'Beam').trim(), daysLeft: f.daysLeft });
+    });
+  });
+  return out.sort(function (a, b) { return a.daysLeft - b.daysLeft; });
+}
+
+// "Kota zari: 2 beams in 4 days; Banarasi: 1 beam in 5 days" (by quality, the soonest day of each).
+function warperWords(list) {
+  var by = {};
+  var order = [];
+  list.forEach(function (b) {
+    if (!by[b.quality]) {
+      by[b.quality] = { n: 0, days: b.daysLeft };
+      order.push(b.quality);
+    }
+    by[b.quality].n += 1;
+    by[b.quality].days = Math.min(by[b.quality].days, b.daysLeft);
+  });
+  return order.map(function (q) {
+    var g = by[q];
+    return q + ': ' + g.n + (g.n === 1 ? ' beam' : ' beams') + (g.days <= 0 ? ' now' : ' in ' + g.days + (g.days === 1 ? ' day' : ' days'));
+  });
+}
+
+// Once a day: the beams newly under the limit go to the warper (each beam once; a beam that is taken
+// off and a new one put on is a new beam).
+function waWarper(date) {
+  var c = waCfg();
+  var limit = c.warperDays || WA_WARPER_DAYS;
+  var f = factoryNow();
+  var list = beamsNeeded(date, f.days, f.machines, limit);
+  var told = waGet('wa:warperTold', {});
+  var fresh = list.filter(function (b) { return !told[b.id]; });
+  if (!fresh.length) return 0;
+  var lines = warperWords(fresh);
+  var n = waSendTo(waByRole(['warper']), 'warper', [lines.join('; ')], 'Hello, Tashi Creation needs these beams soon:\n• ' + lines.join('\n• ') + '\nPlease plan the warping and reply OK once started.');
+  if (n) {
+    var keep = {};
+    var old = addDay(date, -90);
+    for (var id in told) if (told[id] >= old) keep[id] = told[id];
+    fresh.forEach(function (b) { keep[b.id] = date; });
+    waPut('wa:warperTold', keep);
+  }
+  return n;
 }
 
 function waWeekMeters(date, f) {
@@ -5048,6 +5136,7 @@ function waView(c, extra) {
     today: waCountToday(),
     cap: WA_CAP,
     dailyLast: waGet('wa:dailyLast', null),
+    warperDays: c.warperDays || WA_WARPER_DAYS,
     hookError: PropertiesService.getScriptProperties().getProperty('wa:hookError') || '',
   };
   for (var k in extra || {}) out[k] = extra[k];
@@ -5080,12 +5169,17 @@ function waSetup(req) {
     PropertiesService.getScriptProperties().setProperty('wa:token', tok);
   }
   if (req.forget) PropertiesService.getScriptProperties().deleteProperty('wa:token');
+  if (req.warperDays !== undefined) {
+    var wd = Math.round(Number(req.warperDays));
+    if (!(wd >= 1 && wd <= 30)) throw new Error('bad-days');
+    c.warperDays = wd;
+  }
   if (req.on !== undefined) {
     if (req.on && !(waToken() && c.phoneId)) throw new Error('wa-not-connected');
     c.on = !!req.on;
   }
   waPut('wa:cfg', c);
-  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly)));
+  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly || c.approved.warper)));
   var check = '';
   if (req.accessToken || req.phoneId) {
     try {
@@ -5107,7 +5201,7 @@ function waApprove(req) {
   if (req.on) c.approved[f.id] = { at: Date.now(), by: email };
   else delete c.approved[f.id];
   waPut('wa:cfg', c);
-  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly)));
+  waEnsureDaily(!!(c.on && (c.approved.daily || c.approved.weekly || c.approved.warper)));
   return waView(c);
 }
 

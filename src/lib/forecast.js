@@ -77,7 +77,7 @@ export function beamForecast({ beams, days, machineList, beamQualities, today })
     for (const s of machineBeams(m, beamQualities)) {
       const b = cur[s.slot];
       if (!b || (b.finished && b.finished.date)) continue;
-      out.push({ beamId: b.id, machineId: m.id, machineName: m.name, slot: s.slot, name: s.name, beamNo: b.beamNo || '', ...beamLeft({ beam: b, days, today }) });
+      out.push({ beamId: b.id, machineId: m.id, machineName: m.name, slot: s.slot, name: s.name, beamNo: b.beamNo || '', quality: b.qualityName || (s.quality && s.quality.name) || '', ...beamLeft({ beam: b, days, today }) });
     }
   }
   return out.sort((a, b) => ORDER[a.level] - ORDER[b.level] || (a.daysLeft ?? 999) - (b.daysLeft ?? 999) || a.machineName.localeCompare(b.machineName, 'en', { numeric: true }));
