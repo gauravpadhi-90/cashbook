@@ -649,6 +649,8 @@ export function SheetView({ ctx, mode }) {
     if (col.kind === 'att' && raw) cls += ' at' + raw;
     if (isSel) cls += ' sel';
     // The day of a beam change: the old beam's boxes get a light green border, the new beam's dark green.
+    // The day of a beam change: each box gets a three-sided border like a bracket (the owner's ask,
+    // 31 Dec 2026): the old beam's boxes a light green [, the new beam's a dark green ].
     const ch = mid && col.kind === 'm' ? changes[date] : null;
     if (ch && ch.old) cls += ch.old.has(col.workerId) ? ' oldb' : ' newb';
     if (pending[boxKey(date, boxOf(col, mid))]) cls += ' up'; // still uploading
