@@ -1071,6 +1071,16 @@ test('a machine board written by an old copy of the script is put right, with th
   assert.ok(w.post({ action: 'boardFix', card: cardOf('4444') }).same);
 });
 
+test('web app Machine repairs: office logins list the parts and mark them Received', () => {
+  const { w } = factory();
+  const photo = Buffer.from('jpeg').toString('base64');
+  const r = w.post({ action: 'partAsk', card: cardOf('1111'), machineId: 'm3', photo });
+  assert.equal(w.post({ action: 'officeParts', token: NOBODY }).error, 'not-allowed');
+  assert.equal(w.post({ action: 'officeParts', token: SEE }).parts.length, 1);
+  assert.equal(w.post({ action: 'officePartMark', token: SEE, id: r.id, state: 'received' }).parts[0].state, 'received');
+  assert.equal(w.post({ action: 'officePartMedia', token: SEE, id: r.id, what: 'photo' }).data, photo);
+});
+
 test("the supervisors' My Tasks show in the Production app's Today, and Done there closes them", () => {
   const { w } = factory();
   w.docs['mytasks/me/tasks/taskSSSS11112222'] = { title: 'Check weft stock', note: '', owner: 'w:w3', status: 'open', repeat: null, deletedAt: 0, createdAt: 5, media: [] };

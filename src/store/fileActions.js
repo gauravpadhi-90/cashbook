@@ -67,6 +67,19 @@ export function makeFileStore(backend) {
       if (quiet) return kind === 'voice' && !trial && url ? soon(key, get, true) : undefined;
       return kind === 'video' ? get() : kept(key, get, true);
     },
+    // Part required, for the web app's Machine repairs (script version 50).
+    async officeParts(url) {
+      return call(url, { action: 'officeParts', token: await token() });
+    },
+    async officePartMark(url, id, state) {
+      const no = guardSend();
+      if (no) throw no;
+      return call(url, { action: 'officePartMark', token: await token(), id, state });
+    },
+    async officePartMedia(url, id, what, size, hold) {
+      const get = async () => call(url, { action: 'officePartMedia', token: await token(), id, what }, { icon: iconOf('', what), size: size || 0 });
+      return kept(['officePartMedia', id, what].join('|'), get, hold);
+    },
     async supTaskDone(url, id) {
       return call(url, { action: 'supTaskDone', token: await token(), id });
     },

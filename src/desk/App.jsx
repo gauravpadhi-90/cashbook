@@ -26,6 +26,7 @@ import { ChallanList, BillsPage, PartiesPage, PnlYear, salesPanel } from './Sale
 import { GridPage, PowerPage, BeamPage } from './Work.jsx';
 import { SalaryPage, CashBookPage, BankPage } from './Money.jsx';
 import { RepairsPage } from './Repairs.jsx';
+import { ReadyLight } from '../app/ReadyLight.jsx';
 import { usePnlInput, storedView } from '../pnl/data.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -72,7 +73,9 @@ export const MENU = [
     items: [
       { id: 'sheet', icon: '📒', label: 'Daily sheet', page: 'production', tab: 'sheet', need: (a) => a.can('sal_sheet') },
       { id: 'meter', icon: '🔌', label: 'Meter reading', page: 'production', tab: 'meter', need: (a) => a.can('sal_sheet') },
-      { id: 'beams', icon: '🪢', label: 'Beam pessing', page: 'production', tab: 'beams', need: (a) => a.can('sal_beam') },
+      // A login with the pay tick gets the Salary app's Beams: pessing and Beam pasrami, and ₹ Pasrami
+      // payments in its ⋯ menu (owner, 31 Dec 2026); others the Production one (pessing only).
+      { id: 'beams', icon: '🪢', label: 'Beam pessing / pasrami', page: (a) => (a.can('sal_pay') ? 'salary' : 'production'), tab: 'beams', need: (a) => a.can('sal_beam') },
       { id: 'designs', icon: '🎨', label: 'Designs', page: 'production', tab: 'designs', need: (a) => a.can('sal_design') },
       { id: 'challan', icon: '🚚', label: 'Challan entry', page: (a) => (a.can('sal_bill') ? 'salary' : 'production'), tab: 'challan', need: (a) => a.can('sal_challan') || a.can('sal_bill') },
       { id: 'pay', icon: '💰', label: 'Pay salary', page: 'salary', tab: 'pay', need: (a) => a.can('sal_pay') },
@@ -486,6 +489,7 @@ function Main({ user }) {
           )}
           <SearchBox entries={entries} onPick={pick} />
           <div class="tb-right">
+            <ReadyLight />
             <span class="tb-date">📅 {dayShort(today)}</span>
             <span class="tb-user" title={user.email || ''}>
               <span class="avatar">{(first || name || '?').slice(0, 1).toUpperCase()}</span>

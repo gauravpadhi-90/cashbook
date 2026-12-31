@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 49;
+var VERSION = 50;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -127,12 +127,15 @@ var ACTIONS = {
   waRegister: waRegister,
   partAsk: partAsk,
   partMark: partMark,
+  officeParts: officeParts,
+  officePartMark: officePartMark,
+  officePartMedia: officePartMedia,
 };
 
 // These change the repair board or the tickets. Two phones at the same moment would each read the
 // board, change it and save it, and the later save would wipe the earlier change (a Repaired lost,
 // so the worker's approve box went away). They run one at a time.
-var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1, supTaskDone: 1, partAsk: 1, partMark: 1 };
+var ONE_AT_A_TIME = { notify: 1, bdReport: 1, bdRepaired: 1, bdConfirm: 1, bdStart: 1, bdPass: 1, bdWait: 1, bdResume: 1, fault: 1, faultComing: 1, faultReply: 1, shiftCheck: 1, boardFix: 1, supTaskDone: 1, partAsk: 1, partMark: 1, officePartMark: 1 };
 
 function withLock(fn) {
   var lock = LockService.getScriptLock();
@@ -2836,6 +2839,41 @@ function partMark(req) {
     // saved; he sees it on his job card
   }
   return { parts: partsFor(w) };
+}
+
+// Version 50: the parts in the web app's Machine repairs, for a login that may see the day sheets
+// (owner, 31 Dec 2026): every part of the last 30 days, marked Ordered or Received from there too.
+function officeParts(req) {
+  supLogin(req.token);
+  return { parts: partsAll().sort(function (a, b) { return b.at - a.at; }).slice(0, 200).map(partView) };
+}
+
+function officePartMark(req) {
+  supLogin(req.token);
+  var state = String(req.state || '');
+  if (state !== 'ordered' && state !== 'received') throw new Error('bad-state');
+  var list = partsAll();
+  var p = list.filter(function (x) { return x.id === req.id; })[0];
+  if (!p) throw new Error('not-found');
+  if (PART_STATES.indexOf(p.state) < PART_STATES.indexOf(state)) {
+    var now = Date.now();
+    p.state = state;
+    if (state === 'received') p.doneAt = now;
+    p.history = (p.history || []).concat([{ at: now, what: state, by: 'Office' }]);
+    partsSave(list);
+    try {
+      ring([p.workerId], 'note', 'part' + p.id, '🔩 ' + p.machineName + ' · ' + (state === 'received' ? 'Part received' : 'Part ordered'), 'Office', 'repairs');
+    } catch (e) {
+      // saved; he sees it on his job card
+    }
+  }
+  return officeParts(req);
+}
+
+function officePartMedia(req) {
+  supLogin(req.token);
+  if (!RID.test(String(req.id || ''))) throw new Error('bad-id');
+  return partMedia(req, true, null);
 }
 
 // The photo or voice note of a part asked for.
