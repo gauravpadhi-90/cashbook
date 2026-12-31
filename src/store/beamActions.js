@@ -62,7 +62,9 @@ export function makeBeamStore(backend) {
     // beranReports: the open Beam beran requests (from the job card) still waiting for this loom;
     // those sent before now for a beam that gets pessing here are closed with it (the owner's choice,
     // 22 Dec 2026), so the office isn't asked about the old beam after the new one is on.
-    savePassing({ machine, date, passer, items, email, by, report, how, remark, beranReports }) {
+    // cut: { workers } from the Sheet's Beam pessing key: those workers' meters that day were still on
+    // the old beam. finishOld: { beam, workers }: the old beam is marked beran that day too (needs Edit).
+    savePassing({ machine, date, passer, items, email, by, report, how, remark, beranReports, cut, finishOld }) {
       const pasrami = how === 'pasrami';
       const ids = [];
       const writes = [];
@@ -87,6 +89,7 @@ export function makeBeamStore(backend) {
             passerId: passer ? passer.id : '',
             passerName: passer ? passer.name : '',
             ...(pasrami ? { how: 'pasrami', remark: String(remark || '').trim().slice(0, 200) } : {}),
+            ...(cut && Array.isArray(cut.workers) ? { cut: { workers: cut.workers.slice(0, 20).map(String) } } : {}),
             email,
             by,
             at: NOW,
@@ -98,6 +101,9 @@ export function makeBeamStore(backend) {
       }
       if (report) {
         writes.push({ path: S('beamReports', report.id), mode: 'update', data: { state: 'yes', checkedBy: by, checkedAt: NOW, beamIds: ids.map((x) => x.id) } });
+      }
+      if (finishOld && finishOld.beam && !(finishOld.beam.finished && finishOld.beam.finished.date)) {
+        writes.push({ path: S('beams', finishOld.beam.id), mode: 'update', data: { finished: { date, by, at: NOW, reportId: '', sentBy: '', workers: (finishOld.workers || []).slice(0, 20).map(String) } } });
       }
       if (!pasrami) {
         for (const r of oldBeranReports(beranReports, machine.id, items.map((i) => i.slot))) {

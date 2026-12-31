@@ -1,7 +1,8 @@
 import { DesignChangeNote } from './DesignChange.jsx';
 import { readingJump } from '../lib/reading.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { sal } from './store.js';
+import { sal, beamStore } from './store.js';
+import { currentBeams, machineBeams, hasBeams } from '../lib/beams.js';
 import { cellChange } from '../store/salaryActions.js';
 import { monthKey, shiftMonth, monthLabel, monthDays, shortDate, ddmmyyyy } from '../lib/dates.js';
 import {
@@ -138,6 +139,9 @@ export function SheetView({ ctx, mode }) {
   const [readClock, setReadClock] = useState('');
   const [fresh, setFresh] = useState(true); // nothing typed yet: the next number replaces the box
   const [sheet, setSheet] = useState(null);
+  const [beamMeters, setBeamMeters] = useState('');
+  const [beamSlot, setBeamSlot] = useState(0);
+  const [beamBusy, setBeamBusy] = useState(false);
   const [extra, setExtra] = useState({}); // columns added on this phone that have no entries yet
   const [hidden, setHidden] = useState(() => load(HIDE_KEY, {}));
   const [incW, setIncW] = useState('');
@@ -289,6 +293,31 @@ export function SheetView({ ctx, mode }) {
     setFresh(true);
   }
   const close = () => setSel(null);
+
+  // ---- the Beam pessing key (the owner's ask, 31 Dec 2026) ----
+  // On a machine's page, in a worker's box: that box and the boxes before it that day are the last
+  // meters on the old beam; the ones after it go to the new beam. It saves the new beam's pessing (only
+  // its meters asked; the office adds the beam no. and photo later) and marks the old beam beran.
+  const beamsOk = !!(ctx.can && ctx.can('sal_beam', 'add')) && !ctx.beamsRefused && !!machine && hasBeams(machine) && !!data.beams;
+  const canBeamKey = beamsOk && !!selCol && selCol.kind === 'm';
+  const meterCols = cols.filter((c) => c.kind === 'm');
+  // The beam changes marked on this page: date → { old: Set of worker ids }.
+  const changes = useMemo(() => {
+    const out = {};
+    if (!mid) return out;
+    for (const b of data.beams || []) {
+      if (b.machineId !== mid || !b.date) continue;
+      const o = (out[b.date] = out[b.date] || { pess: true, old: null });
+      if (b.cut && Array.isArray(b.cut.workers)) o.old = new Set([...(o.old || []), ...b.cut.workers]);
+    }
+    return out;
+  }, [data.beams, mid]);
+  function openBeam() {
+    if (!canBeamKey || !commit()) return;
+    const i = meterCols.findIndex((c) => c.key === sel.key);
+    setBeamMeters('');
+    setSheet({ type: 'beam', date: sel.date, old: meterCols.slice(0, i + 1).map((c) => c.workerId), next: meterCols.slice(i + 1).map((c) => c.workerId) });
+  }
   function done() {
     if (commit()) close();
   }
@@ -406,7 +435,8 @@ export function SheetView({ ctx, mode }) {
       if (v === 'P' || v === 'H' || v === 'A') mark(v);
       else if (k === 'Backspace' || k === 'Delete') mark(null);
       else used = false;
-    } else if (/^[0-9]$/.test(k) || k === '.' || k === '+') press(k);
+    } else if ((k === 'b' || k === 'B') && canBeamKey) openBeam();
+    else if (/^[0-9]$/.test(k) || k === '.' || k === '+') press(k);
     else if (k === 'Backspace') press('back');
     else if (k === 'Delete') press('clear');
     else used = false;
@@ -618,6 +648,9 @@ export function SheetView({ ctx, mode }) {
     if (col.kind === 'inc') cls += ' inc';
     if (col.kind === 'att' && raw) cls += ' at' + raw;
     if (isSel) cls += ' sel';
+    // The day of a beam change: the old beam's boxes get a light green border, the new beam's dark green.
+    const ch = mid && col.kind === 'm' ? changes[date] : null;
+    if (ch && ch.old) cls += ch.old.has(col.workerId) ? ' oldb' : ' newb';
     if (pending[boxKey(date, boxOf(col, mid))]) cls += ' up'; // still uploading
     return (
       <td key={col.key} class={cls} data-cell={date + '|' + col.key} onClick={() => !future && tapCell(date, col)}>
@@ -707,7 +740,7 @@ export function SheetView({ ctx, mode }) {
       const mk = mid ? marks[date] : null;
       rows.push(
         <tr key={date} data-date={date} class={(future ? 'future' : '') + (date === today ? ' today' : '')}>
-          <td class="dcol">{Number(date.slice(8))}</td>
+          <td class="dcol">{Number(date.slice(8))}{mid && changes[date] ? <small class="pessmark">🧵</small> : null}</td>
           {mid && (
             <td class={'qcol' + (mk ? ' mark' : '') + (mk && !mk.designId ? ' none' : '')} onClick={() => openDesign(date)}>
               {mk ? dname(mk.designId) || (mk.designId ? '?' : tr('No design')) : ''}
@@ -816,6 +849,58 @@ export function SheetView({ ctx, mode }) {
             {tr('Remove the change on {date}', { date: shortDate(date) })}
           </button>
         )}
+      </Sheet>
+    );
+  } else if (sheet && sheet.type === 'beam' && machine) {
+    const slots = machineBeams(machine, data.beamQualities);
+    const cur = currentBeams(data.beams, machine.id);
+    // The beam that comes off: one marked beran waiting for pessing first, else the first slot.
+    const waitSlot = slots.find((x) => cur[x.slot] && cur[x.slot].finished && cur[x.slot].finished.date);
+    const slot = slots.find((x) => x.slot === beamSlot) || waitSlot || slots[0];
+    const old = slot ? cur[slot.slot] : null;
+    const dayCells = (((days[sheet.date] || {}).meters) || {})[machine.id] || {};
+    const sum = (ids) => ids.reduce((n, w) => n + meterValue(dayCells[w]), 0);
+    const nm = (ids) => ids.map((w) => names[w] || '?').join(', ');
+    const save = async () => {
+      const m = Number(beamMeters);
+      if (!slot || !slot.quality) return toast(tr("This machine's beams are not set. Set them in More › Machines."));
+      if (!(m > 0)) return toast(tr('Type the meters of the new beam.'));
+      setBeamBusy(true);
+      try {
+        const { done: saved } = beamStore.savePassing({
+          machine, date: sheet.date, passer: null,
+          items: [{ slot: slot.slot, quality: { id: slot.qualityId, ...slot.quality }, meters: m, beamNo: '', colour: '' }],
+          email: ctx.access.email, by: name, beranReports: data.beamReports,
+          cut: { workers: sheet.old },
+          finishOld: old && ctx.can('sal_beam', 'edit') ? { beam: old, workers: sheet.old } : null,
+        });
+        await saved;
+        setSheet(null);
+        setBeamBusy(false);
+        toast(tr('Beam pessing saved: {loom}, {date}.', { loom: machine.name, date: shortDate(sheet.date) }));
+      } catch (e) {
+        setBeamBusy(false);
+        toast(errorText(e));
+      }
+    };
+    sheetEl = (
+      <Sheet title={'🧵 ' + tr('Beam pessing') + ' · ' + machine.name + ' · ' + shortDate(sheet.date)} onClose={() => setSheet(null)}>
+        <div class="pessplit">
+          <div class="oldb"><b>{tr('Old beam')}</b><span>{nm(sheet.old) || '–'}</span><span>{m2(sum(sheet.old)) || 0} m</span></div>
+          <div class="newb"><b>{tr('New beam')}</b><span>{sheet.next.length ? nm(sheet.next) : tr('From the next day')}</span></div>
+        </div>
+        {slots.length > 1 && (
+          <div class="chips" style="margin:10px 0;flex-wrap:wrap">
+            {slots.map((x) => (
+              <button key={x.slot} class={slot && slot.slot === x.slot ? 'on' : ''} onClick={() => setBeamSlot(x.slot)}>{x.name}</button>
+            ))}
+          </div>
+        )}
+        <label class="f">{tr('New beam meters')}
+          <input type="number" inputMode="decimal" min="0" value={beamMeters} style="font-size:26px;height:54px;text-align:center" onInput={(e) => setBeamMeters(e.target.value)} />
+        </label>
+        <p class="small muted">{tr('The office adds the beam no. and photo later, in Beams.')}</p>
+        <button class="btn" disabled={beamBusy} onClick={save}>{tr('Save beam pessing')}</button>
       </Sheet>
     );
   } else if (sheet && sheet.type === 'col' && mid) {
@@ -992,7 +1077,8 @@ export function SheetView({ ctx, mode }) {
             <button onClick={() => press('0')}>0</button>
             <button class="go" onClick={() => move('down')}>{tr('Next')} ↓</button>
             <button class="sm" onClick={done}>{tr('Done')}</button>
-            <button class="go wide" onClick={() => move('right')}>
+            {canBeamKey && <button class="sm beamk" onClick={openBeam}>🧵 {tr('Beam pessing')}</button>}
+            <button class={'go ' + (canBeamKey ? 'half' : 'wide')} onClick={() => move('right')}>
               {!last ? tr('Next worker') + ' →' : np ? tr('Next machine') + ' · ' + pageName(np) + ' →' : tr('Done') + ' ✓'}
             </button>
           </div>

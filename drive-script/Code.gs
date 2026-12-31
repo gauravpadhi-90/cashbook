@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 52;
+var VERSION = 53;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -1052,6 +1052,12 @@ function beamLeft(beam, days, today) {
       sum += m;
       ran += 1;
     }
+  }
+  // A beam change marked on the Sheet's keypad: these workers' meters that day were on the old beam.
+  if (beam.cut && beam.cut.workers && beam.cut.workers.length) {
+    var cutCells = ((days[beam.date] || {}).meters || {})[beam.machineId] || {};
+    beam.cut.workers.forEach(function (w) { woven -= meterValue(cutCells[w]); });
+    woven = Math.max(0, woven);
   }
   woven = Math.round(woven * 100) / 100;
   var total = Math.round(Number(beam.meters) || 0);

@@ -251,8 +251,9 @@ service cloud.firestore {
     // A passing: one record per beam, saved by the login itself, at the server's time.
     function validBeam(d) {
       return d.keys().hasOnly(['machineId', 'machineName', 'slot', 'qualityId', 'qualityName', 'ends', 'pattern',
-          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo', 'how', 'remark'])
+          'colour', 'beamNo', 'meters', 'date', 'passerId', 'passerName', 'email', 'by', 'at', 'photo', 'how', 'remark', 'cut'])
         && (!('how' in d) || d.how in ['pessing', 'pasrami'])
+        && (!('cut' in d) || (d.cut is map && d.cut.keys().hasOnly(['workers']) && d.cut.workers is list && d.cut.workers.size() <= 20))
         && (!('remark' in d) || (d.remark is string && d.remark.size() <= 200))
         && d.machineId is string && d.slot is int && d.slot >= 1 && d.slot <= 9
         && d.ends is int && d.meters is number && d.date is string && d.date.size() == 10

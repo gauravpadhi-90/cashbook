@@ -18,7 +18,7 @@
 //   Pasrami is left out of the monthly pessing pay and of the P&L's per-beam charges; the P&L
 //   counts each pasrami payment's paid amount on its date.
 import { meterValue, sortByName } from './salary.js';
-import { monthKey } from './dates.js';
+import { monthKey, addDays } from './dates.js';
 import { toPaise } from './ledger.js';
 
 export const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -133,13 +133,36 @@ export function metersOn(days, machineId, from, to) {
   return Math.round(m * 100) / 100;
 }
 
+// One loom's meters on one day from some of its workers only.
+function workersOn(days, machineId, date, workers) {
+  const cells = ((((days || {})[date] || {}).meters) || {})[machineId] || {};
+  let m = 0;
+  for (const w of workers || []) m += meterValue(cells[w]);
+  return m;
+}
+
+// The meters a beam wove, from the day it was put on up to `to`. A beam change marked on the Sheet's
+// keypad (31 Dec 2026) splits that day: beam.cut.workers are the workers whose meters were still on
+// the old beam (left out of this one), and the old beam's finished.workers the same list (the only
+// meters it gets that day).
+export function beamMeters(days, beam, to) {
+  let m;
+  const fin = beam.finished && beam.finished.date && (!to || beam.finished.date <= to) ? beam.finished : null;
+  if (fin && Array.isArray(fin.workers) && fin.date >= beam.date) {
+    m = (fin.date > beam.date ? metersOn(days, beam.machineId, beam.date, addDays(fin.date, -1)) : 0) + workersOn(days, beam.machineId, fin.date, fin.workers);
+  } else m = metersOn(days, beam.machineId, beam.date, to);
+  const cut = beam.cut && Array.isArray(beam.cut.workers) ? beam.cut.workers : null;
+  if (cut && (!to || beam.date <= to)) m -= workersOn(days, beam.machineId, beam.date, cut);
+  return Math.round(Math.max(0, m) * 100) / 100;
+}
+
 // Where a beam stands: running (meters woven since it was passed) or finished.
 export function beamStatus(beam, days, today) {
   if (!beam) return { state: 'none' };
   if (beam.finished && beam.finished.date) {
-    return { state: 'finished', on: beam.finished.date, meters: metersOn(days, beam.machineId, beam.date, beam.finished.date) };
+    return { state: 'finished', on: beam.finished.date, meters: beamMeters(days, beam, beam.finished.date) };
   }
-  return { state: 'running', meters: metersOn(days, beam.machineId, beam.date, today) };
+  return { state: 'running', meters: beamMeters(days, beam, today) };
 }
 
 // How a beam was put on the loom: joined to the old beam (pessing) or started fresh (pasrami).

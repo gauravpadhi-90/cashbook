@@ -13,7 +13,7 @@
 // - usable: every beam weaves about 15% less cloth than its beam meters (the shortage), so the
 //   forecast counts 85% of the beam: a 1000 m beam is 850 m. The beam's typed meters stay as typed.
 import { addDays } from './dates.js';
-import { currentBeams, metersOn, machineBeams } from './beams.js';
+import { currentBeams, beamMeters, machineBeams } from './beams.js';
 import { loomMeters, usualMeters, lastTypedDay } from './today.js';
 import { sortByName } from './salary.js';
 
@@ -37,7 +37,7 @@ export function untypedDays(days, machineId, from, today) {
 }
 
 export function beamLeft({ beam, days, today }) {
-  const woven = metersOn(days, beam.machineId, beam.date, today);
+  const woven = beamMeters(days, beam, today);
   const total = Math.round(Number(beam.meters) || 0);
   let perDay = usualMeters(days, beam.machineId, addDays(today, 1));
   if (!perDay) {

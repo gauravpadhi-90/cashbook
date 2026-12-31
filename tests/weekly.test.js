@@ -169,3 +169,17 @@ test('report sheets for Excel', async () => {
   assert.deepEqual(f[0].rows[3], ['M1', 'Gada beam', '7', 800, 500, 300, 50, 6, '16 Dec', 'soon']);
   for (const sheets of [ps, u, s, f]) assert.ok(buildXlsx(sheets).length > 500);
 });
+
+test('beam change on the Sheet keypad: that day splits between the old and the new beam', async () => {
+  const { beamMeters, beamStatus } = await import('../src/lib/beams.js');
+  const days = {
+    '2026-12-01': { meters: { m1: { w1: 40, w2: 40 } } },
+    '2026-12-02': { meters: { m1: { w1: 30, w2: 25 } } }, // w1 on the old beam, w2 on the new
+    '2026-12-03': { meters: { m1: { w1: 40, w2: 40 } } },
+  };
+  const old = { machineId: 'm1', date: '2026-12-01', meters: 500, finished: { date: '2026-12-02', workers: ['w1'] } };
+  const fresh = { machineId: 'm1', date: '2026-12-02', meters: 1000, cut: { workers: ['w1'] } };
+  assert.equal(beamStatus(old, days, '2026-12-03').meters, 110); // 80 + 30
+  assert.equal(beamMeters(days, fresh, '2026-12-03'), 105); // 25 + 80
+  assert.equal(beamLeft({ beam: fresh, days, today: '2026-12-03' }).woven, 105);
+});
