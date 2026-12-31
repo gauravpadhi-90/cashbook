@@ -5,7 +5,7 @@
 // week by day. Each part shows only when this login may see it; a click opens the full screen.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { addDays, dayShort, shortDate, monthKey, monthLabel } from '../lib/dates.js';
-import { stopIcon, STOP_WORDS, lastCompleteDay, lateDays, sheetState, SHEET_LAG } from '../lib/today.js';
+import { stopIcon, STOP_WORDS, lastCompleteDay, lastTypedDay, lateDays, sheetState, SHEET_LAG } from '../lib/today.js';
 import { fmtInt, openReports } from '../lib/beams.js';
 import { beamForecast } from '../lib/forecast.js';
 import { weekOf, production, change, unbilledAgeing } from '../lib/weekly.js';
@@ -111,7 +111,10 @@ function useBoxSize(ref, fallback) {
 }
 
 // The month's meters added up day by day, against last month's (days 1 to 31 along the bottom).
-export function MonthChart({ cur, last, label }) {
+// solid: the last day (index) whose sheet is complete; the days after it, typed but with some loom
+// still missing, are drawn dotted (the owner's ask, 31 Dec 2026: the line stopped at the 15th though
+// the rest of the month was typed).
+export function MonthChart({ cur, last, label, solid }) {
   const box = useRef(null);
   const { w: W, h: H } = useBoxSize(box, { w: 640, h: 220 });
   const L = 46;
@@ -141,7 +144,13 @@ export function MonthChart({ cur, last, label }) {
         <text key={d} x={x(d - 1)} y={H - 5} class="xlab">{d}</text>
       ))}
       {last.running.length > 0 && <path d={path(last.running)} class="ln last" />}
-      {cur.running.length > 0 && <path d={path(cur.running)} class="ln now" />}
+      {cur.running.length > 0 && (solid == null || solid >= end) && <path d={path(cur.running)} class="ln now" />}
+      {cur.running.length > 0 && solid != null && solid < end && (
+        <>
+          {solid >= 0 && <path d={path(cur.running.slice(0, solid + 1))} class="ln now" />}
+          <path d={cur.running.map((v, i) => (i < Math.max(solid, 0) ? '' : (i === Math.max(solid, 0) ? 'M' : 'L') + x(i).toFixed(1) + ' ' + y(v).toFixed(1))).join(' ')} class="ln now part" />
+        </>
+      )}
       {end >= 0 && <circle cx={x(end)} cy={y(cur.running[end])} r="5" class="dot" />}
     </svg>
   );
@@ -178,6 +187,10 @@ export function HomeView({ ctx }) {
   const lastEnd = addDays(month + '-01', -1);
   const lastMonth = monthKey(lastEnd);
   const cur = useMemo(() => monthMeters(seesSheet ? data.days : {}, month, upTo), [data, upTo]);
+  // The graph runs on to the newest typed day (as the P&L does); after the last complete day, dotted.
+  const typedAny = useMemo(() => (seesSheet ? lastTypedDay(data.days, today) : ''), [data, today]);
+  const chartTo = typedAny && typedAny > upTo ? typedAny : upTo;
+  const curChart = useMemo(() => monthMeters(seesSheet ? data.days : {}, month, chartTo), [data, chartTo]);
   const last = useMemo(() => monthMeters(seesSheet ? data.days : {}, lastMonth, lastEnd), [data, today]);
 
   const unbilled = useMemo(() => (seesBill ? unbilledAgeing(data.challans, today) : null), [data, today]);
@@ -397,11 +410,12 @@ export function HomeView({ ctx }) {
             <span class="small muted">{(pace ? 'At this pace about ' + fmtInt(pace) + ' m · ' : '') + monthLabel(lastMonth) + ' made ' + fmtInt(last.total) + ' m'}</span>
           </div>
           <div class="chartbox">
-            <MonthChart cur={cur} last={last} label={'Meters woven in ' + monthLabel(month) + ' against ' + monthLabel(lastMonth)} />
+            <MonthChart cur={curChart} last={last} solid={cur.running.length - 1} label={'Meters woven in ' + monthLabel(month) + ' against ' + monthLabel(lastMonth)} />
           </div>
           <div class="pkey">
             <span><i class="now" />{monthLabel(month)}, added up day by day</span>
             <span><i class="last" />{monthLabel(lastMonth)}</span>
+            {curChart.running.length > cur.running.length && <span><i class="part" />Dotted: typed, some looms still missing</span>}
           </div>
         </section>
       )}

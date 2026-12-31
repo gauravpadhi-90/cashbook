@@ -182,6 +182,7 @@ i.k.none { border-color: #bbb; border-style: dashed; }
 .mchart .ln { fill: none; stroke-width: 3; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .mchart .ln.now { stroke: var(--primary); }
 .mchart .ln.last { stroke: #c9bcc1; stroke-dasharray: 6 5; }
+.mchart .ln.now.part { stroke-dasharray: 1 7; stroke-width: 4; opacity: .75; }
 .mchart .dot { fill: var(--primary); stroke: #fff; stroke-width: 2; }
 .pkey { display: flex; gap: 16px; font-size: 12.5px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
 .pkey i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
@@ -198,6 +199,7 @@ i.now.future { background: transparent; }
 .wb-cols i.now.pending, .pkey i.pending { background: transparent; border: 2px dashed #c9bcc1; box-sizing: border-box; }
 .wb-cols i.now.pending { border-bottom: 0; }
 i.last { background: #d9cbd0; }
+i.part { background: transparent; border-top: 3px dotted var(--primary); height: 0 !important; align-self: center; }
 
 /* The older Home tiles, still used by the reports. */
 .dtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
