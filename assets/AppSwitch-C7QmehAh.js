@@ -1,0 +1,1 @@
+import{a as e}from"./preact-CbtKqETD.js";import"./OneTap-C6crOgYe.js";import"./desk-B2fnloFJ.js";function t({access:t,here:n,local:r}){let[i,a]=e(!1);return null}export{t};

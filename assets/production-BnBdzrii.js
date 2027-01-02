@@ -1,0 +1,1 @@
+import"./OneTap-C6crOgYe.js";import{c as e,t}from"./preact-CbtKqETD.js";/* empty css               */import{t as n}from"./App-GSEmQPOw.js";e(t(n,{production:!0}),document.getElementById(`app`)),`serviceWorker`in navigator&&navigator.serviceWorker.register(`/cashbook/sw.js`).catch(()=>{});
