@@ -51,8 +51,9 @@ export function makeStore(backend) {
     },
 
     // draft: { date, type, amount, category, note }; photo: data URL or null.
-    addEntry(unit, draft, by, photo = null) {
-      const id = backend.newId();
+    // id: given when the caller needs it at once (a bill saved with the entry).
+    newId: () => backend.newId(),
+    addEntry(unit, draft, by, photo = null, id = backend.newId()) {
       const data = { ...draft, by, createdAt: Date.now(), addedAt: NOW };
       if (photo) data.photo = true;
       return backend
@@ -141,13 +142,12 @@ export function makeStore(backend) {
     watchSupCash(unit, cb) {
       return backend.watchCol(P(unit, 'supCash'), cb);
     },
-    addSupSpend(unit, draft, by) {
-      const id = backend.newId();
+    addSupSpend(unit, draft, by, id = backend.newId()) {
       const data = { date: draft.date, amount: Number(draft.amount), category: String(draft.category || '').trim().slice(0, 40), note: String(draft.note || '').trim().slice(0, 200), deleted: false, by, addedAt: NOW };
       return backend.commit([
         { path: P(unit, 'supCash', id), mode: 'set', data },
         log(unit, { action: 'sup-spend', after: data.date + ' · ₹' + data.amount + ' · ' + data.category + (data.note ? ' · ' + data.note : ''), by }),
-      ]);
+      ]).then(() => id);
     },
     binSupSpend(unit, spend, by) {
       return backend.commit([

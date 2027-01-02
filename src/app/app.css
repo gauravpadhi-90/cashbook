@@ -406,3 +406,15 @@ div.f input[type='date'] { display: block; width: 100%; padding: 12px; border: 1
 @keyframes dlmove { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 @media (prefers-reduced-motion: reduce) { .dlbar .dlfill.dlwait { animation: none; width: 100%; opacity: .5; } }
 .dlbar.dlbad { background: #b91c1c; }
+
+/* Soft copies of bills: on an expense, in the forms and in Report › Bills. */
+.billbox { margin: 4px 0 12px; }
+.billbox .h3 { font-size: 15px; margin: 10px 0 6px; }
+.billline { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.billline .grow { flex: 1; min-width: 0; }
+.billline .btn, .billbtns .btn, .billbox .askbox .btn { width: auto; }
+.billbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.billjoin { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 15px; }
+.billjoin input { width: 22px; height: 22px; flex: none; }
+.rowcard { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; font-size: 16px; font-weight: 600; color: var(--ink); }
+.rowcard .grow { flex: 1; }

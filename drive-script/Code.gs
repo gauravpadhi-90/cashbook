@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 55;
+var VERSION = 56;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -50,6 +50,9 @@ var PATHS = {
   designAudio: /^salary\/jacquard\/designFiles\/[A-Za-z0-9]{8,40}$/,
   designPhoto: /^salary\/jacquard\/designLib\/[A-Za-z0-9]{8,40}$/,
   designJob: /^salary\/jacquard\/designJobs\/[A-Za-z0-9]{8,40}$/,
+  // Soft copies of bills (version 56): of cash expenses, and of bank payments.
+  bill: /^books\/(jacquard|viscose)\/bills\/[A-Za-z0-9]{8,40}$/,
+  bankBill: /^bank\/(jacquard|viscose)\/bills\/[A-Za-z0-9]{8,40}$/,
 };
 
 var ACTIONS = {
@@ -239,7 +242,7 @@ function fileRef(doc, kind) {
   if (kind === 'breakdownVideo') return (doc && doc.video) || {};
   // A design version keeps its saree file in "file"; a design the woven saree's photo, a loom's
   // design job the photo of the loaded design, in "photo".
-  if (kind === 'designFile') return (doc && doc.file) || {};
+  if (kind === 'designFile' || kind === 'bill' || kind === 'bankBill') return (doc && doc.file) || {};
   if (kind === 'designPhoto' || kind === 'designJob') return (doc && doc.photo) || {};
   return (doc && (kind === 'beam' || kind === 'challan' || kind === 'report' || kind === 'breakdown' || kind === 'fault' ? doc.photo : doc.drive)) || {};
 }

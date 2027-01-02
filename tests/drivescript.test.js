@@ -54,6 +54,7 @@ function world(source) {
     if (path.startsWith('salary/jacquard/beams/') || path === 'salary/jacquard/beamReports') return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('salary/jacquard/challans/')) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('salary/jacquard/days/')) return ['sup@example.com', 'see@example.com'].includes(email);
+    if (/^(books|bank)\/(jacquard|viscose)\/bills\//.test(path)) return ['sup@example.com', 'see@example.com'].includes(email);
     if (path.startsWith('bank/personal/')) return false;
     if (path === 'mytasks/me' || path.startsWith('mytasks/me/')) return email === 'me@example.com';
     if (/^salary\/jacquard\/design(Lib|Files|Jobs)\//.test(path)) return ['sup@example.com', 'see@example.com'].includes(email);
@@ -450,6 +451,31 @@ test('keeping a challan photo: like a beam card photo, in Challans › month', (
   assert.equal(w.filesById[r.id].trashed, true);
   // An old script (before version 4) doesn't know challans: the app says to update it.
   assert.match(fileErrorText({ code: 'bad-path' }), /Update the script/);
+});
+
+test('keeping a bill: of a cash expense or a bank payment, in Bills › firm › month', () => {
+  for (const [kind, path] of [['bill', 'books/jacquard/bills/billAAAA1111'], ['bankBill', 'bank/viscose/bills/billBBBB2222']]) {
+    const w = world();
+    const data = Buffer.from('bill pdf').toString('base64');
+    const put = (token, extra = {}) => w.post({ action: 'put', token, kind, path, folders: ['Bills', 'Tashi Creation', '2027-01'], name: '2027-01-03 Oil 3300.pdf', mime: 'application/pdf', data, ...extra });
+    assert.equal(put(SUP).error, 'not-found');
+    w.docs[path] = { for: 'c:e1', email: 'sup@example.com', file: { state: 'waiting', email: 'sup@example.com' } };
+    assert.equal(put(SUP).error, 'not-allowed'); // not marked sending
+    w.docs[path].file = { state: 'sending', email: 'sup@example.com', at: new Date() };
+    assert.equal(put(SEE).error, 'not-allowed');
+    assert.equal(put(SUP, { path: path.replace(/jacquard|viscose/, 'personal') }).error, 'bad-path');
+    const r = put(SUP);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(w.filesById[r.id].folder.name, '2027-01');
+    assert.equal(w.root.kids[0].kids[0].name, 'Bills');
+    w.docs[path].file = { state: 'kept', id: r.id, email: 'sup@example.com' };
+    const g = w.post({ action: 'get', token: SEE, kind, path, id: r.id });
+    assert.equal(Buffer.from(g.data, 'base64').toString(), 'bill pdf');
+    assert.equal(w.post({ action: 'get', token: NOBODY, kind, path, id: r.id }).error, 'not-allowed');
+    assert.equal(w.post({ action: 'bin', token: SUP, kind, path, id: r.id }).error, 'in-use');
+    delete w.docs[path];
+    assert.equal(w.post({ action: 'bin', token: SUP, kind, path, id: r.id }).binned, true);
+  }
 });
 
 test('phone notifications: register with the Beams tick, one notification per new report', () => {

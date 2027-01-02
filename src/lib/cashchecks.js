@@ -12,6 +12,8 @@ export const OTHER_CAT = /^\s*others?(\s+income)?\s*$/i;
 // Cash-outs that have no shop bill: bank, transfers, pay and upad, a count's short or extra.
 const NO_BILL_CAT = /bank|deposit|withdraw|transfer|salary|wage|upad|advance|cash short|cash extra|supervisor/i; // cash handed to the supervisor has no bill
 
+export const noBillCategory = (category) => NO_BILL_CAT.test(category || '');
+
 export const DEFAULT_BILL_LIMIT = 2000;
 export const TWIN_MINUTES = 15;
 

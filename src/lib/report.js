@@ -33,7 +33,7 @@ export function reportSheets(report, unitName, monthName) {
       e.type === 'out' ? r(toPaise(e.amount)) : null,
       e.by || '',
       e.editedBy || '',
-      e.photo ? 'Yes' : '',
+      e.photo || e.hasBill ? 'Yes' : '',
     ]),
   ];
   const daily = [

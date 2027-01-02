@@ -87,6 +87,11 @@ export function Report({ ctx }) {
         <button disabled={!canNext} onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
       </div>
 
+      <button class="card rowcard" onClick={() => ctx.goTab('bills')}>
+        <span class="grow">🧾 Bills for expenses</span>
+        <span>›</span>
+      </button>
+
       {r.empty ? (
         <div class="card empty">No days of this month are in the cashbook.</div>
       ) : (

@@ -123,7 +123,7 @@ export function EntryRow({ e, onOpen, showDate }) {
         <div class="cat">
           {e.transferId ? '⇄ ' : ''}
           {e.category}
-          {e.photo ? ' 📎' : ''}
+          {e.photo || e.hasBill ? ' 📎' : ''}
         </div>
         {e.note && <div class="small muted">{e.note}</div>}
         <div class="meta">

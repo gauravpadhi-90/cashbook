@@ -164,8 +164,8 @@ function ChecksCard({ ctx }) {
   const ok = n > 0 && n !== limit;
   return (
     <div class="card">
-      <h2>Bill photo</h2>
-      <p class="small muted" style="margin-top:-4px">A cash out over this amount with no bill photo asks once for one. Salary, advance, bank and transfers don't.</p>
+      <h2>Bills</h2>
+      <p class="small muted" style="margin-top:-4px">An expense over this amount asks once for its bill: add it, or save it as "No bill". Smaller ones are never asked about. Salary, advance and transfers don't ask.</p>
       <div class="row" style="gap:8px;align-items:flex-end">
         <label class="f grow" style="margin:0">Over (₹)
           <input type="number" inputMode="numeric" min="1" value={val} onInput={(e) => setVal(e.target.value)} />

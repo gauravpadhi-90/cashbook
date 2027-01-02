@@ -50,6 +50,14 @@ export function describeLog(item) {
     }
     case 'settings':
       return who + ' set the opening cash to ' + rupees(toPaise(item.after.openingBalance)) + ' from ' + shortDate(item.after.startDate);
+    case 'bill-add':
+      return who + ' added a bill' + (item.what ? ': ' + item.what : '');
+    case 'bill-none':
+      return who + ' marked "No bill"' + (item.what ? ': ' + item.what : '');
+    case 'bill-join':
+      return who + ' put a waiting bill on its payment' + (item.what ? ': ' + item.what : '');
+    case 'bill-remove':
+      return who + ' took away ' + (item.none ? 'a "No bill" mark' : 'a bill') + (item.what ? ': ' + item.what : '');
     case 'lock':
       return who + ' locked ' + monthLabel(item.month) + ': only the owner can change its entries now';
     case 'unlock':

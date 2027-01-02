@@ -4,7 +4,10 @@ import { MAX_FILE, queueBankFile, flushBankFiles, waitingBankIds, getBankFile, b
 import { fileErrorText } from '../lib/files.js';
 import { onWaitingChange } from '../lib/waiting.js';
 import { todayIST } from '../lib/dates.js';
-import { makeBankStore, GROUPS, GROUP_NAMES, KINDS } from '../store/bankActions.js';
+import { GROUPS, GROUP_NAMES, KINDS } from '../store/bankActions.js';
+import { bank } from './bankStore.js';
+import { BillBox } from './Bills.jsx';
+import { bankFor, bankNeedsBill, BILLS_FROM } from '../lib/bills.js';
 import { readSheets, sniff } from '../lib/sheetread.js';
 import { readGrids, findInfo, pdfToGrid, pdfText, withIds, rowView, allCats, CAT_WORDS, normText, matchName, chainBreaks } from '../lib/statement.js';
 import { matchCash } from '../lib/bankmatch.js';
@@ -19,7 +22,7 @@ import './bank.css';
 // card bills (Excel, CSV or PDF, also with a password). Each row gets a party (named once,
 // remembered after) and a category, and can be changed later.
 
-export const bank = makeBankStore(backend);
+export { bank };
 
 // The Google Drive script's link (statement files are kept in the other Gmail's Drive).
 function useDriveUrl() {
@@ -491,6 +494,12 @@ function RowSheet({ ctx, group, acct, g, row, view, cash, monthRows, onClose }) 
           {cash ? '✓ In the cash book on ' + prettyDate(cash.date) + ' (' + cash.category + ')' : '⚠️ No matching ' + (isIn ? 'Bank deposit' : 'Bank withdrawal') + ' entry in the cash book.'}
         </p>
       )}
+
+      {!isIn && group !== 'personal' && row.date >= BILLS_FROM && bankNeedsBill(view.cat, g.cats) && (group === ctx.unit ? (
+        <BillBox ctx={ctx} x={{ key: bankFor(acct, row.id), where: 'bank', date: row.date, amount: row.dr, what: view.party || view.cat || 'Bank payment', note: view.party && view.cat ? view.cat : row.text || '' }} />
+      ) : (
+        <p class="small muted">To add its bill, switch to {GROUP_NAMES[group]} at the top first.</p>
+      ))}
 
       <h3 class="h3">Party</h3>
       <div class="partyline">

@@ -9,7 +9,10 @@ import {
   salaryKind, madeBySalary, topCategories, recentTwin, isLocked, monthOf, billLimit, wantsBillPhoto, wantsNote,
 } from '../lib/cashchecks.js';
 import { compressPhoto } from '../lib/photo.js';
+import { cashFor, waitingFor, cashNeedsBill, BILLS_FROM } from '../lib/bills.js';
 import { Sheet, PhotoViewer, run, errorText } from './ui.jsx';
+import { BillBox, BillPick } from './Bills.jsx';
+import { billStore, saveBill } from './billFiles.js';
 import { salaryStore, openPay } from './salaryLink.js';
 
 const MADE_BY = {
@@ -45,6 +48,11 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
   const [note, setNote] = useState(editing ? entry.note || '' : '');
   const [when, setWhen] = useState(editing ? entry.date : date);
   const [photo, setPhoto] = useState({ data: null, changed: false, loading: !!(editing && entry.photo) });
+  // The bill picked for a new cash out (a photo or PDF, kept in Google Drive), a waiting bill it pays,
+  // and the words for "No bill".
+  const [picked, setPicked] = useState(null);
+  const [joined, setJoined] = useState('');
+  const [why, setWhy] = useState('');
   const [viewer, setViewer] = useState(false);
   const [sure, setSure] = useState(false);
   const [otherStart, setOtherStart] = useState(undefined); // undefined: not read yet; null: not set up; '': unknown
@@ -136,7 +144,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
   useEffect(() => {
     setAsk(null);
     setOkd([]);
-  }, [kind, direction, amount, category, note, when, photo.data, workerId, reason]);
+  }, [kind, direction, amount, category, note, when, photo.data, picked, joined, workerId, reason]);
 
   function pickCategory(v) {
     if (v === '__new') {
@@ -176,7 +184,16 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
   );
   const transferCategory = type === 'out' ? 'Transfer to ' + UNITS[other].name : 'Transfer from ' + UNITS[other].name;
 
+  // Bills as files are for cash outs that can have one, from January 2027, once Firebase has their
+  // rules; until then (and for cash in and transfers) the small photo is kept with the entry as before.
+  const billable = !!(ctx.bills && ctx.bills.ok) && kind === 'out' && !sup && when >= BILLS_FROM && cashNeedsBill({ type: 'out', category: category || 'x' });
+  const later = useMemo(() => (billable && !editing && !picked ? waitingFor(ctx.bills.books, { amount: paise, date: when }) : []), [billable, editing, picked, ctx.bills, paise, when]);
+  const joinBill = later.find((b) => b.id === joined) || null;
+
   function reset() {
+    setPicked(null);
+    setJoined('');
+    setWhy('');
     setAmount('');
     setNote('');
     setWorkerId('');
@@ -195,8 +212,8 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
     if (isCounted(days, when)) qs.push(['counted', dayShort(when) + "'s cash was already counted. This entry will make the count stop matching. Save anyway?"]);
     const twin = recentTwin(entries, { date: when, type, amount: amt, category: kind === 'transfer' ? transferCategory : category.trim(), transfer: kind === 'transfer' }, Date.now());
     if (twin) qs.push(['twin', 'Already saved at ' + timeIST(twin.createdAt) + (twin.by ? ' by ' + twin.by : '') + ': ' + rupees(toPaise(twin.amount)) + ' · ' + (twin.category || '') + '. Save it again?']);
-    if (wantsBillPhoto({ type, category: category.trim(), amount: amt, transfer: kind === 'transfer', hasPhoto: !!photo.data, limit: billLimit(data.checks) })) {
-      qs.push(['photo', 'No bill photo for ' + rupees(toPaise(amt)) + '. Add one with 📷 below, or save without it?']);
+    if (wantsBillPhoto({ type, category: category.trim(), amount: amt, transfer: kind === 'transfer', hasPhoto: !!photo.data || (billable && !!(picked || joinBill)), limit: billLimit(data.checks) })) {
+      qs.push(['photo', billable ? 'No bill for ' + rupees(toPaise(amt)) + '. Add it with 📷, or save it as "No bill" with a few words on what it was for.' : 'No bill photo for ' + rupees(toPaise(amt)) + '. Add one with 📷 below, or save without it?']);
     }
     return qs;
   }
@@ -222,14 +239,17 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
 
     // Questions: the first not answered yet is shown; "Yes, save" answers it and goes on.
     const answered = new Set(okd);
+    if (ask && ask.key === 'photo' && billable && !why.trim()) return toast('Write what it was for.');
     if (ask) answered.add(ask.key);
     const next = questions(amt).find(([k]) => !answered.has(k));
     if (next) {
       setOkd([...answered]);
+      if (next[0] === 'photo') setWhy(note.trim() || category.trim());
       setAsk({ key: next[0], text: next[1], another });
       return undefined;
     }
 
+    const newId = store.newId();
     let p;
     let okText;
     if (mayUpad) {
@@ -242,7 +262,14 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
     } else {
       p = editing
         ? store.updateEntry(unit, entry, draft, name, photo.changed ? photo.data : undefined, reason.trim())
-        : store.addEntry(unit, draft, name, photo.data || null);
+        : store.addEntry(unit, draft, name, photo.data || null, newId);
+      if (!editing && billable) {
+        const who = { by: name, email: ctx.access.email, what: draft.category + ' · ' + rupees(paise) + ' · ' + shortDate(when) };
+        const key = cashFor(newId);
+        if (picked) run(saveBill(ctx, { unit, bill: { for: key, date: when, amount: paise, what: draft.category }, picked }), toast);
+        else if (joinBill) run(billStore.join(unit, joinBill, key, who), toast);
+        else if (answered.has('photo')) run(billStore.addNone('books', unit, { key, why }, who), toast);
+      }
     }
     run(p, toast, okText);
     if (another) reset();
@@ -414,7 +441,17 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
           <input value={reason} onInput={(e) => setReason(e.target.value)} maxLength={200} placeholder="For example: typed ₹50 instead of ₹500" />
         </label>
       )}
-      <div class="photo-row">
+      {!editing && billable && !photo.data && <BillPick picked={picked} setPicked={setPicked} toast={toast} />}
+      {!editing && later.map((b) => (
+        <label class="billjoin" key={b.id}>
+          <input type="checkbox" checked={joined === b.id} onChange={(e) => setJoined(e.target.checked ? b.id : '')} />
+          <span>This pays the waiting bill from {b.supplier || 'a supplier'}{b.date ? ' of ' + shortDate(b.date) : ''}</span>
+        </label>
+      ))}
+      {editing && ctx.bills && ctx.bills.ok && entry.date >= BILLS_FROM && cashNeedsBill(entry) && (
+        <BillBox ctx={ctx} x={{ key: cashFor(entry.id), where: 'books', date: entry.date, amount: toPaise(entry.amount), what: entry.category, note: entry.note, photo: !!entry.photo }} />
+      )}
+      {(!billable || photo.data || (editing && entry.photo)) && <div class="photo-row">
         {photo.loading ? (
           <span class="small muted">Loading photo…</span>
         ) : photo.data ? (
@@ -426,7 +463,7 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
           <button class="btn small alt" onClick={() => fileRef.current && fileRef.current.click()}>📷 Add bill photo</button>
         )}
         <input ref={fileRef} type="file" accept="image/*" style="display:none" onChange={pickPhoto} />
-      </div>
+      </div>}
 
       {editing && (
         <p class="small muted">
@@ -438,7 +475,12 @@ export function EntryForm({ ctx, entry, date, onClose, inline, preset }) {
       {ask && !readOnly ? (
         <div class="askbox">
           <p>{ask.text}</p>
-          <button class="btn" disabled={photo.loading} onClick={() => save(ask.another)}>Yes, save</button>
+          {billable && ask.key === 'photo' && (
+            <label class="f">What was it for?
+              <input value={why} maxLength={200} onInput={(e) => setWhy(e.target.value)} />
+            </label>
+          )}
+          <button class="btn" disabled={photo.loading || (billable && ask.key === 'photo' && !why.trim())} onClick={() => save(ask.another)}>{billable && ask.key === 'photo' ? 'Save as "No bill"' : 'Yes, save'}</button>
           <button class="btn alt" style="margin-top:8px" onClick={() => setAsk(null)}>Go back</button>
         </div>
       ) : (

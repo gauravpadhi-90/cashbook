@@ -2,23 +2,21 @@
 // out with the category "Given to supervisor": it leaves the cash in hand but is not an expense.
 // What he spends from it is typed here from his notebook; only those spends count in the P&L.
 // His balance: given − spent. Old cash outs become "Given to supervisor" only when ticked here.
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { store } from '../store/index.js';
 import { rupees, toPaise, supCash, isSupGive, SUP_GIVE } from '../lib/ledger.js';
 import { categoryLists, activeNames } from '../lib/categories.js';
-import { madeBySalary, isLocked } from '../lib/cashchecks.js';
+import { madeBySalary, isLocked, wantsBillPhoto, billLimit } from '../lib/cashchecks.js';
+import { supFor, BILLS_FROM } from '../lib/bills.js';
 import { addDays, shortDate } from '../lib/dates.js';
 import { Sheet, run, errorText } from './ui.jsx';
 import { EntryForm } from './EntryForm.jsx';
+import { useSupSpends } from './supSpends.js';
+import { BillBox, BillPick } from './Bills.jsx';
+import { billStore, saveBill } from './billFiles.js';
 
 // What the cash book doesn't need here: money that only moves, and pay made in the Salary app.
 const NOT_SPEND = /bank|deposit|transfer|party|salary|wage|upad|advance/i;
-
-export function useSupSpends(unit, on = true) {
-  const [st, setSt] = useState({ ready: false, items: [] });
-  useEffect(() => (on ? store.watchSupCash(unit, (s) => setSt({ ready: true, items: s.error ? [] : s.items, error: s.error })) : undefined), [unit, on]);
-  return st;
-}
 
 // The line on the Book page: what the supervisor should still have. Tap to open his cash book.
 export function SupCashCard({ ctx }) {
@@ -105,6 +103,9 @@ export function SupCashView({ ctx }) {
         <Sheet title="🧾 What he spent" onClose={() => setOpen(null)}>
           <p style="margin-top:0"><b>{rupees(open.amount)}</b> · {open.spend.category}</p>
           <p class="small muted">{shortDate(open.date)}{open.spend.note ? ' · ' + open.spend.note : ''}{open.spend.by ? ' · typed by ' + open.spend.by : ''}</p>
+          {open.date >= BILLS_FROM && (
+            <BillBox ctx={ctx} x={{ key: supFor(open.id), where: 'books', date: open.date, amount: open.amount, what: open.spend.category, note: open.spend.note }} />
+          )}
           {ctx.can('delete') && (
             <button
               class="btn danger"
@@ -130,15 +131,29 @@ function SpendForm({ ctx, onClose }) {
   const [category, setCategory] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState(null);
+  const [asked, setAsked] = useState(false); // a bigger spend with no bill: Save is tapped twice
+  const withBills = ctx.bills.ok && date >= BILLS_FROM;
   const cats = useMemo(() => activeNames(categoryLists(data.categories, data.entries), 'out').filter((c) => !NOT_SPEND.test(c) && c.toLowerCase() !== SUP_GIVE.toLowerCase()), [data.categories, data.entries]);
 
   async function save() {
     if (!(Number(amount) > 0)) return toast('Type the amount he spent.');
     if (!category) return toast('Choose what he spent it on.');
     if (!date || date > today) return toast('Choose a date that is not in the future.');
+    const wants = withBills && wantsBillPhoto({ type: 'out', category, amount: Number(amount), hasPhoto: !!picked, limit: billLimit(data.checks) });
+    if (wants && !note.trim()) return toast('No bill added. Write in Note what it was for, or add the bill.');
+    if (wants && !asked) {
+      setAsked(true);
+      return toast('No bill added. Tap Save again to save it as "No bill".');
+    }
     setBusy(true);
     try {
-      await store.addSupSpend(unit, { date, amount: Math.round(Number(amount) * 100) / 100, category, note }, name);
+      const id = store.newId();
+      const saved = store.addSupSpend(unit, { date, amount: Math.round(Number(amount) * 100) / 100, category, note }, name, id);
+      const who = { by: name, email: ctx.access.email, what: category + ' · ' + rupees(toPaise(amount)) };
+      if (withBills && picked) run(saveBill(ctx, { unit, bill: { for: supFor(id), date, amount: toPaise(amount), what: category }, picked }), toast);
+      else if (wants) run(billStore.addNone('books', unit, { key: supFor(id), why: note }, who), toast);
+      await saved;
       toast('Saved: ' + rupees(toPaise(amount)) + ' · ' + category);
       onClose();
     } catch (e) {
@@ -167,7 +182,8 @@ function SpendForm({ ctx, onClose }) {
           <input value={note} maxLength={200} onInput={(e) => setNote(e.target.value)} />
         </label>
       </div>
-      <button class="btn" disabled={busy} onClick={save}>Save</button>
+      {withBills && <BillPick picked={picked} setPicked={(p) => { setPicked(p); setAsked(false); }} toast={toast} />}
+      <button class="btn" disabled={busy} onClick={save}>{asked && !picked ? 'Save as "No bill"' : 'Save'}</button>
     </Sheet>
   );
 }

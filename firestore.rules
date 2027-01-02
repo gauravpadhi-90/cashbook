@@ -129,6 +129,31 @@ service cloud.firestore {
     function binOnly() {
       return changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'restoredBy', 'restoredAt']);
     }
+    // A bill on an expense: a file in Google Drive, or "No bill" with a word on why. Saved by the login
+    // itself at the server's time; later only its file's state, and the expense a waiting bill is
+    // joined to, change.
+    function validBill(d) {
+      return d.keys().hasOnly(['for', 'none', 'why', 'supplier', 'no', 'date', 'amount', 'name', 'file', 'by', 'email', 'at'])
+        && d.get('for', null) is string && d.get('for', '').size() <= 120
+        && d.get('none', false) is bool
+        && d.get('why', '') is string && d.get('why', '').size() <= 200
+        && d.get('supplier', '') is string && d.get('supplier', '').size() <= 80
+        && d.get('no', '') is string && d.get('no', '').size() <= 40
+        && d.get('date', '') is string && d.get('date', '').size() <= 10
+        && d.get('amount', 0) is number && d.get('amount', 0) >= 0
+        && d.get('name', '') is string && d.get('name', '').size() <= 120
+        && (d.get('none', false) ? (!('file' in d) && d.get('for', '').size() > 2) : (d.get('file', null) is map && d.file.get('email', '') == myEmail()))
+        && d.email == myEmail() && d.at == request.time;
+    }
+    function billChange() {
+      return changed().hasOnly(['file', 'for', 'joinedBy', 'joinedAt'])
+        && (!changed().hasAny(['file']) || (request.resource.data.file is map && request.resource.data.file.get('email', '') == myEmail()))
+        && (!changed().hasAny(['for']) || (resource.data.get('for', '') == '' && request.resource.data.get('for', null) is string && request.resource.data.get('for', '').size() <= 120));
+    }
+    // A login takes away the bills it added itself; others' need Delete.
+    function billRemove(area) {
+      return can(area, 'delete') || (can(area, 'add') && resource.data.get('email', '') == myEmail());
+    }
     match /books/{unit} {
       allow read: if readBook(unit);
       allow create: if okUnit(unit) && can(cash(unit), 'add')
@@ -186,6 +211,14 @@ service cloud.firestore {
           && request.resource.data.data.size() < 900000;
         allow delete: if okUnit(unit) && can(cash(unit), 'edit');
       }
+      // Soft copies of bills: of cash expenses and the supervisor's spending, and bills waiting for
+      // their payment (for: ''). The file is in Google Drive.
+      match /bills/{bill} {
+        allow read: if okUnit(unit) && can(cash(unit), 'see');
+        allow create: if okUnit(unit) && can(cash(unit), 'add') && validBill(request.resource.data);
+        allow update: if okUnit(unit) && (can(cash(unit), 'add') || can(cash(unit), 'edit')) && billChange();
+        allow delete: if okUnit(unit) && billRemove(cash(unit));
+      }
     }
 
     // ---- Bank passbook (Cashbook › Bank) ----
@@ -217,6 +250,13 @@ service cloud.firestore {
         allow update: if bankCan(group, 'add') && changed().hasOnly(['drive'])
           && request.resource.data.drive.email == myEmail();
         allow delete: if bankCan(group, 'delete');
+      }
+      // Soft copies of the bills of bank and card payments (the business accounts only).
+      match /bills/{bill} {
+        allow read: if group in ['jacquard', 'viscose'] && bankCan(group, 'see');
+        allow create: if group in ['jacquard', 'viscose'] && bankCan(group, 'add') && validBill(request.resource.data);
+        allow update: if group in ['jacquard', 'viscose'] && (bankCan(group, 'add') || bankCan(group, 'edit')) && billChange();
+        allow delete: if group in ['jacquard', 'viscose'] && billRemove('bank_' + group);
       }
       match /log/{item} {
         allow read: if readBank(group);

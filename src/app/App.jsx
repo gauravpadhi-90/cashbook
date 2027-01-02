@@ -9,6 +9,7 @@ import { Close } from './Close.jsx';
 import { Habit } from './Habit.jsx';
 import { SupCashView } from './SupCash.jsx';
 import { Report } from './Report.jsx';
+import { BillsView, useBills } from './Bills.jsx';
 import { More, Setup } from './More.jsx';
 import { Bank } from './Bank.jsx';
 import { useAccess } from './useAccess.js';
@@ -82,6 +83,8 @@ const TABS = [
 const HABIT = { id: 'habit', book: true, under: 'close' };
 // The supervisor's cash book opens from the Book page.
 const SUP = { id: 'sup', book: true, under: 'book' };
+// The month's bills open from Report (and from the web app's menu).
+const BILLS = { id: 'bills', book: true, under: 'report' };
 
 // A login the master hasn't ticked anything in the cashbook for.
 function NothingHere() {
@@ -113,8 +116,14 @@ function Books({ user, access, units }) {
   // several people, asks each phone who is using it.
   const [phoneName, setPhoneName] = useState(storedName());
   const name = access.person || phoneName;
-  const data = useUnitData(unit, seesBook);
+  const book = useUnitData(unit, seesBook);
   const today = useToday();
+  const bills = useBills(unit, { book: seesBook, bankToo: access.can('bank_' + unit), access, name, today });
+  // An entry with a bill shows the same 📎 as one with an older photo.
+  const data = useMemo(() => {
+    const has = new Set(bills.books.filter((b) => !b.none && b.for.startsWith('c:')).map((b) => b.for.slice(2)));
+    return has.size ? { ...book, entries: book.entries.map((e) => (has.has(e.id) ? { ...e, hasBill: true } : e)) } : book;
+  }, [book, bills.books]);
   const [toastEl, toast] = useToast();
 
   // Theme follows the unit; remember the unit for next time.
@@ -161,13 +170,13 @@ function Books({ user, access, units }) {
   const settings = data.settings;
   const needsCount = data.ready && settings && !isCounted(data.days, today) && access.can('cash_' + unit, 'add');
   const can = (right = 'see', area = 'cash_' + unit) => access.can(area, right);
-  const ctx = { unit, data, today, toast, name, setName: pickName, user, access, can, goTab: setTab };
+  const ctx = { unit, data, today, toast, name, setName: pickName, user, access, can, goTab: setTab, bills, drive: bills.drive };
   // The bank tab shows when any bank account (or, for the master, the personal ones) can be seen.
   const seesBank = access.master || access.can('bank_jacquard') || access.can('bank_viscose');
   const tabs = TABS.filter((t) => (t.book ? seesBook : t.id === 'bank' ? seesBank : true));
-  const pages = seesBook ? tabs.concat(HABIT, SUP) : tabs;
+  const pages = seesBook ? tabs.concat(HABIT, SUP, BILLS) : tabs;
   const current = pages.some((t) => t.id === tab) ? tab : tabs[0].id;
-  const lit = current === 'habit' ? HABIT.under : current === 'sup' ? SUP.under : current;
+  const lit = current === 'habit' ? HABIT.under : current === 'sup' ? SUP.under : current === 'bills' ? BILLS.under : current;
 
   let body;
   if (data.error) body = <NoAccess code={data.error} />;
@@ -178,6 +187,7 @@ function Books({ user, access, units }) {
   else if (current === 'close') body = <Close ctx={ctx} />;
   else if (current === 'habit') body = <Habit ctx={ctx} />;
   else if (current === 'sup') body = <SupCashView ctx={ctx} />;
+  else if (current === 'bills') body = <BillsView key={unit} ctx={ctx} />;
   else if (current === 'report') body = <Report ctx={ctx} />;
   else body = <More ctx={ctx} />;
 

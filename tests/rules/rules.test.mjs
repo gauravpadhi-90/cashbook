@@ -192,6 +192,51 @@ test('bank: ticks per group; uploads need Add, undoing one needs Delete; persona
   await assertFails(setDoc(doc(as('look@test.app'), 'bank/viscose'), { names: { x: 'y' } }, { merge: true }));
 });
 
+test('bills: added by the login itself, a waiting bill joined once, others’ removed with Delete; bank bills by the bank ticks', async () => {
+  const H = 'help@test.app';
+  const bill = (x = {}) => ({ for: 'c:e1', name: 'bill.pdf', file: { state: 'waiting', email: H }, by: 'x', email: H, at: serverTimestamp(), ...x });
+  const none = (x = {}) => ({ for: 'c:e1', none: true, why: 'Tea stall', by: 'x', email: H, at: serverTimestamp(), ...x });
+  await give(H, { cash_jacquard: ['see', 'add'] });
+  const db = as(H);
+  const at = (id, where = 'books/jacquard') => doc(db, where + '/bills/' + id);
+  await assertSucceeds(setDoc(at('b1'), bill()));
+  await assertSucceeds(setDoc(at('b2'), bill({ for: '', supplier: 'Shop', no: '12', date: '2027-01-02', amount: 3300 })));
+  await assertSucceeds(setDoc(at('b3'), none()));
+  await assertFails(setDoc(at('b4'), none({ for: '' }))); // "No bill" is always of an expense
+  await assertFails(setDoc(at('b4'), none({ file: { state: 'kept', email: H } })));
+  await assertFails(setDoc(at('b4'), bill({ email: 'other@test.app' })));
+  await assertFails(setDoc(at('b4'), bill({ file: { state: 'waiting', email: 'other@test.app' } })));
+  await assertFails(setDoc(at('b4'), bill({ extra: 1 })));
+  await assertFails(setDoc(at('b4', 'books/viscose'), bill()));
+  await assertFails(setDoc(at('b4', 'bank/jacquard'), bill({ for: 'b:a1:r1' })));
+  await assertSucceeds(updateDoc(at('b1'), { file: { state: 'sending', email: H, at: serverTimestamp() } }));
+  await assertFails(updateDoc(at('b1'), { file: { state: 'kept', id: 'f', email: 'other@test.app' } }));
+  await assertFails(updateDoc(at('b1'), { amount: 5 }));
+  await assertFails(updateDoc(at('b1'), { for: 'c:e2' })); // it has its expense already
+  await assertSucceeds(updateDoc(at('b2'), { for: 'c:e2', joinedBy: 'x', joinedAt: serverTimestamp() }));
+  await seed((s) => setDoc(doc(s, 'books/jacquard/bills/o1'), { for: 'c:e1', email: 'other@test.app', file: { state: 'kept', id: 'f' } }));
+  await assertSucceeds(getDocs(collection(db, 'books/jacquard/bills')));
+  await assertFails(deleteDoc(at('o1')));
+  await assertSucceeds(deleteDoc(at('b1')));
+  await give(H, { cash_jacquard: ['see', 'delete'] });
+  await assertSucceeds(deleteDoc(doc(as(H), 'books/jacquard/bills/o1')));
+  // A login that may only see
+  await give('look@test.app', { cash_jacquard: ['see'] });
+  const look = as('look@test.app');
+  await assertSucceeds(getDoc(doc(look, 'books/jacquard/bills/b2')));
+  await assertFails(setDoc(doc(look, 'books/jacquard/bills/b9'), none({ email: 'look@test.app' })));
+  await assertFails(deleteDoc(doc(look, 'books/jacquard/bills/b2')));
+  await assertFails(getDoc(doc(nobody(), 'books/jacquard/bills/b2')));
+  // Bank payments: the bank ticks; the personal accounts have no bills
+  await give(H, { bank_viscose: ['see', 'add'] });
+  const b = as(H);
+  await assertSucceeds(setDoc(doc(b, 'bank/viscose/bills/b1'), bill({ for: 'b:a1:r1' })));
+  await assertFails(setDoc(doc(b, 'bank/jacquard/bills/b1'), bill({ for: 'b:a1:r1' })));
+  await assertFails(getDoc(doc(b, 'books/viscose/bills/b1')));
+  await assertSucceeds(deleteDoc(doc(b, 'bank/viscose/bills/b1')));
+  await assertFails(setDoc(doc(as(ME), 'bank/personal/bills/b1'), bill({ email: ME, file: { state: 'waiting', email: ME } })));
+});
+
 test('P&L: seeing it reads what it is worked out from; changing needs its ticks', async () => {
   await give('pnl@test.app', { pnl: ['see'] });
   const p = as('pnl@test.app');

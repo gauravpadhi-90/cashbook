@@ -109,6 +109,7 @@ export const MENU = [
       { id: 'cashbook', icon: '📒', label: 'Cash book', view: 'cashbook', need: seesCash },
       { id: 'banks', icon: '🏦', label: 'Bank', view: 'banks', need: seesBank },
       { id: 'creport', icon: '📊', label: 'Cash report', page: 'cash', tab: 'report', need: seesCash },
+      { id: 'billcopies', icon: '🧾', label: 'Bills for expenses', page: 'cash', tab: 'bills', need: seesCash },
       { id: 'habit', icon: '🔥', label: 'Habit', page: 'cash', tab: 'habit', need: seesCash },
     ],
   },

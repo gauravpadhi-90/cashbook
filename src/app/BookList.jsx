@@ -154,7 +154,7 @@ export function BookList({ ctx, menus, viewMenu, addBtn, onEdit, onSearch }) {
               <tr key={e.id} class="hold" {...hold(e)}>
                 <td>{ddmm(e.date)}</td>
                 <td>
-                  <div class="part">{e.transferId ? '⇄ ' : ''}{e.category}{e.photo ? ' 📎' : ''}</div>
+                  <div class="part">{e.transferId ? '⇄ ' : ''}{e.category}{e.photo || e.hasBill ? ' 📎' : ''}</div>
                   {e.note && <div class="sub">{e.note}</div>}
                   <div class="sub">{timeIST(e.addedAt || e.createdAt)}{e.by ? ' · ' + e.by : ''}{e.editedAt ? ' · edited' : ''}</div>
                 </td>
