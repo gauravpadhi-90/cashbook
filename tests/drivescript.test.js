@@ -318,7 +318,7 @@ function world(source) {
         getProperties: () => ({ ...props }),
       }),
     },
-    LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, waitLock: () => {}, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, waitLock: () => {}, releaseLock: () => {} }), getUserLock: () => ({ tryLock: () => !state.userLocked, releaseLock: () => {} }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => (cache[k] = v) }) },
     ContentService: { createTextOutput: (text) => ({ text, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'other@gmail.com' }) },
@@ -1889,6 +1889,65 @@ test('evening reminders (cash count, beams, Monday bank statements) and the Satu
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.sent, 1);
   assert.equal(r.lines[0], 'Meters 10–16 Dec: 245 m (week before 210 m, ▲17%)');
+});
+
+test('timers: a new version of the script makes every timer again, once, with the same times', () => {
+  const w = world();
+  const want = Number(CODE.match(/var VERSION = (\d+);/)[1]);
+  const old = (fn, more) => w.triggers.push({ fn, getHandlerFunction: () => fn, oldVersion: true, ...more });
+  old('ringDue', { minutes: 15 });
+  old('eveningCheck', { hour: 20 });
+  old('weeklyBackup', { hour: 2 });
+  old('waDaily', { hour: 20 });
+  old('someoneElse');
+  w.props.alert = JSON.stringify({ on: true, hour: 20 });
+  w.props.timersVer = String(want - 1);
+
+  // Another request holds the lock: nothing changes, and the old timers stay.
+  w.state.userLocked = true;
+  assert.equal(w.post({ action: 'ping', token: SUP }).ok, true);
+  assert.equal(w.triggers.filter((t) => t.oldVersion).length, 5);
+  w.state.userLocked = false;
+
+  const r = w.post({ action: 'ping', token: SUP });
+  assert.equal(r.timer.made, false);
+  assert.equal(r.timer.error, undefined);
+  assert.deepEqual(w.triggers.filter((t) => t.oldVersion).map((t) => t.fn), ['someoneElse']);
+  const now = Object.fromEntries(w.triggers.filter((t) => !t.oldVersion).map((t) => [t.fn, t]));
+  assert.equal(w.triggers.length, 5);
+  assert.equal(now.ringDue.minutes, 15);
+  assert.equal(now.eveningCheck.hour, 20);
+  assert.equal(now.weeklyBackup.weekDay, 'SUNDAY');
+  assert.equal(now.waDaily.hour, 20);
+  assert.equal(w.props.timersVer, String(want));
+
+  // Once only.
+  const was = w.triggers.slice();
+  w.post({ action: 'ping', token: SUP });
+  assert.deepEqual(w.triggers, was);
+
+  // A timer that was off stays off; only the 15-minute one is always there.
+  const w2 = world();
+  w2.post({ action: 'ping', token: SUP });
+  assert.deepEqual(w2.triggers.map((t) => t.fn), ['ringDue']);
+});
+
+test('timers: Google refusing a new timer leaves the old one, says so, and is tried again', () => {
+  const w = world();
+  w.triggers.push({ fn: 'ringDue', getHandlerFunction: () => 'ringDue', oldVersion: true });
+  const make = w.ctx.ScriptApp.newTrigger;
+  w.ctx.ScriptApp.newTrigger = () => {
+    throw new Error('too many triggers');
+  };
+  const r = w.post({ action: 'ping', token: SUP });
+  assert.equal(r.ok, true);
+  assert.match(r.timer.error, /too many triggers/);
+  assert.equal(w.triggers.length, 1);
+  w.ctx.ScriptApp.newTrigger = make;
+  const again = w.post({ action: 'ping', token: SUP });
+  assert.equal(again.timer.error, undefined);
+  assert.equal(w.triggers.length, 1);
+  assert.equal(w.triggers[0].oldVersion, undefined);
 });
 
 test('weekly backup: every record of every app, one file in Drive, the newest 8 kept; the master only', () => {

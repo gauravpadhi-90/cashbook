@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 54;
+var VERSION = 55;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -268,6 +268,7 @@ function ping(req) {
     timer.made = !had;
     var props = PropertiesService.getScriptProperties();
     timer.lastRun = Number(props.getProperty('ringTick')) || 0;
+    if (props.getProperty('timersError')) timer.error = props.getProperty('timersError');
     timer.biramError = props.getProperty('biramError') || '';
     timer.repairError = props.getProperty('repairError') || '';
     timer.oldCopyAt = Number(props.getProperty('oldCopyAt')) || 0;
@@ -1836,7 +1837,47 @@ function ring(workerIds, kind, id, title, body, page, byLang) {
   return sent;
 }
 
+// Google runs a timer with the version of the script that made it, also after an update (2 Jan 2027:
+// version 54 was in place, and the timer still ran 49). So the first request a new version gets makes
+// every timer again, with the same times. A new one is made before its old one goes, so a problem part
+// way never leaves the factory without it. The user's lock, as some callers already hold the script's.
+function freshTimers() {
+  var props = PropertiesService.getScriptProperties();
+  var done = function () { return props.getProperty('timersVer') === String(VERSION); };
+  if (done()) return false;
+  var lock = LockService.getUserLock();
+  if (!lock.tryLock(10000)) return false; // another request is making them
+  try {
+    if (done()) return false;
+    var make = {};
+    make[RING_FN] = function (t) { return t.everyMinutes(15); };
+    make[ALERT_FN] = function (t) { return t.everyDays(1).atHour(Number(alertSettings().hour) || 19).inTimezone('Asia/Kolkata'); };
+    make[BACKUP_FN] = function (t) { return t.onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(2).inTimezone('Asia/Kolkata'); };
+    make[WA_DAILY_FN] = function (t) { return t.everyDays(1).atHour(20).inTimezone('Asia/Kolkata'); };
+    var old = {};
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      var fn = t.getHandlerFunction();
+      if (make[fn]) (old[fn] = old[fn] || []).push(t);
+    });
+    Object.keys(old).forEach(function (fn) {
+      make[fn](ScriptApp.newTrigger(fn).timeBased()).create();
+      old[fn].forEach(function (t) { ScriptApp.deleteTrigger(t); });
+    });
+    props.setProperty('timersVer', String(VERSION));
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function ensureRingTimer() {
+  var props = PropertiesService.getScriptProperties();
+  try {
+    freshTimers();
+    props.deleteProperty('timersError');
+  } catch (e) {
+    props.setProperty('timersError', String((e && e.message) || e).slice(0, 200)); // tried again at the next request; Check it works shows it
+  }
   var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === RING_FN; });
   if (!has) ScriptApp.newTrigger(RING_FN).timeBased().everyMinutes(15).create();
 }
