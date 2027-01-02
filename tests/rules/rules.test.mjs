@@ -615,6 +615,23 @@ test('design library: the Designs tick; files after their record; jobs only sent
   await assertSucceeds(getDoc(doc(as(VIEW), 'salary/jacquard/machines/m1')));
 });
 
+test('financial assistant: only the master login opens it', async () => {
+  await assertSucceeds(setDoc(doc(as(ME), 'finance/me'), { changedAt: 1 }));
+  await assertSucceeds(setDoc(doc(as(ME), 'finance/me/due/d1'), { title: 'GSTR-1' }));
+  await assertSucceeds(getDocs(collection(as(ME), 'finance/me/due')));
+  await assertSucceeds(deleteDoc(doc(as(ME), 'finance/me/due/d1')));
+  await seed((db) => setDoc(doc(db, 'finance/me/due/d2'), { title: 'x' }));
+  await give('helper@test.app', { cash_jacquard: ALL, pnl: ALL });
+  for (const db of [as(SUP), as(SHARED), as('helper@test.app'), nobody()]) {
+    await assertFails(getDoc(doc(db, 'finance/me')));
+    await assertFails(getDoc(doc(db, 'finance/me/due/d2')));
+    await assertFails(getDocs(collection(db, 'finance/me/due')));
+    await assertFails(setDoc(doc(db, 'finance/me/due/d3'), { title: 'x' }));
+    await assertFails(deleteDoc(doc(db, 'finance/me/due/d2')));
+  }
+  await assertFails(getDoc(doc(as(ME), 'finance/other')));
+});
+
 test('my tasks: only the master login reads or writes it', async () => {
   const OTHER = 'all@test.app';
   await give(OTHER, { sal_design: ALL, sal_bill: ALL });

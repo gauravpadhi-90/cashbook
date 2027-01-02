@@ -665,5 +665,13 @@ service cloud.firestore {
     match /mytasks/{uid}/{rest=**} {
       allow read, write: if inTeam() && request.auth.uid == uid;
     }
+    // Financial assistant, the master's own app for tax dates and money (its own repo): only the
+    // master login opens it. Claude's saves reach it through the Google script.
+    match /finance/me {
+      allow read, write: if isMe();
+    }
+    match /finance/me/{rest=**} {
+      allow read, write: if isMe();
+    }
   }
 }

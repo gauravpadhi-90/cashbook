@@ -43,6 +43,8 @@ const fromFields = (f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [
 
 function world(source) {
   const docs = {}; // path -> data
+  // When a record last changed: here, a mark of what it holds.
+  const stampOf = (k) => 'v' + createHash('sha256').update(JSON.stringify(docs[k])).digest('hex').slice(0, 12);
   // Who may read what (like the rules): sup and see read beams and reports; nobody reads nothing;
   // only the master lists the logins.
   const canRead = (email, path) => {
@@ -112,6 +114,33 @@ function world(source) {
     if (url === 'https://firestore.googleapis.com/v1/projects/demo-cashbook/databases/(default)/documents:listCollectionIds') {
       assert.equal((opts.headers || {}).Authorization, 'Bearer oauth-token');
       return resp(200, JSON.stringify({ collectionIds: childLists('') }));
+    }
+    // Several records read, or saved all together, as the script's own token (the Financial assistant).
+    const FS = 'https://firestore.googleapis.com/v1/projects/demo-cashbook/databases/(default)/documents';
+    const NAME = 'projects/demo-cashbook/databases/(default)/documents/';
+    if (url === FS + ':batchGet') {
+      assert.equal((opts.headers || {}).Authorization, 'Bearer oauth-token');
+      return resp(200, JSON.stringify(JSON.parse(opts.payload).documents.map((name) => {
+        const k = name.slice(NAME.length);
+        return k in docs ? { found: { name, fields: fsFields(docs[k]), updateTime: stampOf(k) } } : { missing: name };
+      })));
+    }
+    if (url === FS + ':commit') {
+      assert.equal((opts.headers || {}).Authorization, 'Bearer oauth-token');
+      if (state.beforeCommit) state.beforeCommit();
+      const writes = JSON.parse(opts.payload).writes;
+      for (const x of writes) {
+        const k = (x.delete || x.update.name).slice(NAME.length);
+        const c = x.currentDocument;
+        if (c && c.exists === false && k in docs) return resp(409, '{"error":{"status":"ALREADY_EXISTS"}}');
+        if (c && c.updateTime && c.updateTime !== (k in docs ? stampOf(k) : '')) return resp(400, '{"error":{"status":"FAILED_PRECONDITION"}}');
+      }
+      for (const x of writes) {
+        const k = (x.delete || x.update.name).slice(NAME.length);
+        if (x.delete) delete docs[k];
+        else docs[k] = x.updateMask ? { ...(docs[k] || {}), ...fromFields(x.update.fields) } : fromFields(x.update.fields);
+      }
+      return resp(200, '{}');
     }
     const m = url.match(/^https:\/\/firestore\.googleapis\.com\/v1\/projects\/([^/]+)\/databases\/\(default\)\/documents\/([^?]+)/);
     assert.ok(m, 'unexpected url ' + url);
@@ -215,7 +244,12 @@ function world(source) {
           getSize: () => blob.bytes.length,
           setDescription: (d) => (file.desc = d),
           getDescription: () => file.desc,
-          getBlob: () => blob,
+          getBlob: () => file.blob,
+          setContent: (text) => {
+            file.blob = ctx.Utilities.newBlob(text, blob.mime, blob.name);
+            return file;
+          },
+          isTrashed: () => file.trashed,
           setTrashed: (t) => (file.trashed = t),
           owner: 'other@gmail.com',
           getOwner: () => ({ getEmail: () => file.owner }),
@@ -313,6 +347,14 @@ function world(source) {
   vm.runInContext(source || scriptText(CODE, { project: 'demo-cashbook', app: SITE }), ctx);
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
   return { docs, post, sent, props, filesById, root, site, state, scriptCalls, rules, ctx, triggers };
+}
+
+// A fixed India time for the script's clock.
+function atIndia(w, ymd, hhmm) {
+  const t = Date.parse(ymd + 'T' + hhmm + ':00+05:30');
+  w.ctx.NOW = t;
+  vm.runInContext('Date.now = function () { return NOW; };', w.ctx);
+  return t;
 }
 
 const BEAM = 'salary/jacquard/beams/beamAAAA1111';
@@ -651,7 +693,9 @@ test('the trial copy pretends the same: an old script, Update script, rules and 
 
 test('evening check: problems only, to the master phones, at the hour the master picks', () => {
   const w = world();
-  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  // A Wednesday: on Saturdays the weekly message goes too (it has its own test).
+  const today = '2026-12-23';
+  atIndia(w, today, '19:05');
   const back = (n) => new Date(Date.parse(today + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10);
   // Phones: the master's and the supervisor's.
   w.props['p:a'] = JSON.stringify({ fcm: 'master-phone-token-123456', email: 'me@example.com', name: 'Gaurav' });
@@ -1407,6 +1451,155 @@ test('my tasks inbox: a file from this Gmail adds one task, once; nothing is cha
   w.ctx.ringDue();
   assert.equal(w.docs[t1.k].title, 'Edited by Gaurav');
   assert.equal(Object.keys(w.docs).filter((k) => k.startsWith('mytasks/me/tasks/')).length, 2);
+});
+
+// ---- Financial assistant ----
+
+function finWorld() {
+  const w = world();
+  const tashi = w.root.createFolder('Tashi files');
+  const inbox = tashi.createFolder('Financial assistant inbox');
+  const put = (name, body) => inbox.createFile(w.ctx.Utilities.newBlob(typeof body === 'string' ? body : JSON.stringify(body), 'application/json', name));
+  const copy = () => {
+    const f = Object.values(w.filesById).find((x) => x.blob.name === 'Financial assistant copy.json' && !x.trashed);
+    return f ? JSON.parse(f.blob.getDataAsString()) : null;
+  };
+  return { w, inbox, put, copy };
+}
+
+test('financial assistant: a file is saved whole, keeps what was ticked, and Claude gets a fresh copy', () => {
+  const { w, inbox, put, copy } = finWorld();
+  w.docs['finance/me/due/d1'] = { title: 'GSTR-1', date: '2027-01-11', st: { t: 'done', g: 'open' } };
+  w.docs['finance/me/work/w1'] = { title: 'Old', group: 'doing' };
+  const f = put('1.json', {
+    ops: [
+      { op: 'merge', path: 'due/d1', data: { note: 'New note', st: { g: 'na' } } },
+      { op: 'merge', path: 'days/2027-01-02', data: { date: '2027-01-02', entries: { e1: { text: 'One', kind: 'done' } } } },
+      { op: 'merge', path: 'days/2027-01-02', data: { entries: { e2: { text: 'Two', amount: 1.5, list: ['a', 2] } } } },
+      { op: 'add', path: 'asks/a1', data: { title: 'Ask', done: false } },
+      { op: 'delete', path: 'work/w1' },
+      { op: 'delete', path: 'work/never' },
+    ],
+  });
+  w.ctx.ringDue();
+  assert.equal(w.props.finError, undefined);
+  assert.deepEqual(w.docs['finance/me/due/d1'], { title: 'GSTR-1', date: '2027-01-11', note: 'New note', st: { t: 'done', g: 'na' } });
+  assert.deepEqual(w.docs['finance/me/days/2027-01-02'].entries, { e1: { text: 'One', kind: 'done' }, e2: { text: 'Two', amount: 1.5, list: ['a', 2] } });
+  assert.ok(!('finance/me/work/w1' in w.docs));
+  assert.equal(f.folder.name, 'Added');
+  assert.ok(w.docs['finance/me'].changedAt > 0);
+  assert.deepEqual(Object.keys(copy().docs).sort(), ['asks/a1', 'days/2027-01-02', 'due/d1']);
+  assert.equal(copy().docs['due/d1'].st.t, 'done');
+  // Nothing new: the copy is left alone. He ticks in the app: the same file gets the change.
+  const before = Object.values(w.filesById).find((x) => x.blob.name === 'Financial assistant copy.json');
+  const same = before.blob;
+  w.ctx.ringDue();
+  assert.equal(before.blob, same);
+  w.docs['finance/me/asks/a1'].done = true;
+  w.docs['finance/me'].changedAt += 5;
+  w.ctx.ringDue();
+  assert.equal(copy().docs['asks/a1'].done, true);
+  assert.equal(Object.values(w.filesById).filter((x) => x.blob.name === 'Financial assistant copy.json').length, 1);
+  // add never changes what is there; a field can be taken out; set replaces.
+  put('2.json', { ops: [{ op: 'add', path: 'asks/a1', data: { title: 'Again', done: false } }, { op: 'merge', path: 'due/d1', data: { note: { __delete__: true } } }, { op: 'set', path: 'goals/g1', data: { title: 'G' } }] });
+  w.ctx.ringDue();
+  assert.equal(w.docs['finance/me/asks/a1'].title, 'Ask');
+  assert.ok(!('note' in w.docs['finance/me/due/d1']));
+  assert.deepEqual(w.docs['finance/me/goals/g1'], { title: 'G' });
+  assert.equal([...Object.values(w.filesById)].filter((x) => x.folder === inbox).length, 0);
+});
+
+test('financial assistant: files that reach elsewhere, are broken or are a stranger\'s are never saved', () => {
+  const { w, inbox, put, copy } = finWorld();
+  w.docs['finance/me'] = { changedAt: 7 };
+  const keep = JSON.stringify(w.docs);
+  const bad = [
+    put('a.json', 'not json'),
+    put('b.json', { ops: [] }),
+    put('c.json', { ops: [{ op: 'set', path: 'asks/ok1', data: { title: 'x' } }, { op: 'set', path: '../mytasks/me', data: {} }] }),
+    put('d.json', { ops: [{ op: 'set', path: 'plan/alerts', data: {} }] }),
+    put('e.json', { ops: [{ op: 'set', path: 'asks/a/b/c', data: {} }] }),
+    put('f.json', { ops: [{ op: 'pay', path: 'asks/a1', data: {} }] }),
+    put('g.json', { ops: [{ op: 'merge', path: 'asks/a1' }] }),
+    put('h.json', { ops: [{ op: 'set', path: 'constructor/a1', data: {} }] }),
+  ];
+  const theirs = put('i.json', { ops: [{ op: 'set', path: 'asks/a1', data: { title: 'stranger' } }] });
+  theirs.owner = 'stranger@gmail.com';
+  w.ctx.ringDue();
+  assert.equal(JSON.stringify(w.docs['finance/me']), '{"changedAt":7}');
+  assert.equal(Object.keys(w.docs).filter((k) => k.startsWith('finance/')).length, Object.keys(JSON.parse(keep)).length);
+  assert.ok(bad.every((f) => f.folder.name === 'Not added' && !f.trashed));
+  assert.equal(theirs.folder, inbox);
+  assert.equal(copy().notAdded.length, 5);
+  assert.match(copy().notAdded[4].why, /bad path/);
+});
+
+test('financial assistant: a tick made at the same moment is not lost; the file is tried again', () => {
+  const { w, inbox, put } = finWorld();
+  w.docs['finance/me/asks/a1'] = { title: 'Ask', done: false };
+  const f = put('1.json', { ops: [{ op: 'merge', path: 'asks/a1', data: { note: 'n' } }, { op: 'set', path: 'asks/a2', data: { title: 'B' } }] });
+  w.state.beforeCommit = () => {
+    w.docs['finance/me/asks/a1'].done = true;
+    w.state.beforeCommit = null;
+  };
+  w.ctx.ringDue();
+  assert.match(w.props.finError, /firebase-400/);
+  assert.equal(f.folder, inbox);
+  assert.ok(!('finance/me/asks/a2' in w.docs)); // all or nothing
+  w.ctx.ringDue();
+  assert.equal(w.props.finError, undefined);
+  assert.deepEqual(w.docs['finance/me/asks/a1'], { title: 'Ask', done: true, note: 'n' });
+  assert.equal(f.folder.name, 'Added');
+  // One that Firebase keeps refusing is put aside in the end, so later files are not held up.
+  const g = put('2.json', { ops: [{ op: 'merge', path: 'asks/a1', data: { x: 1 } }] });
+  let n = 0;
+  w.state.beforeCommit = () => (w.docs['finance/me/asks/a1'].n = ++n);
+  for (let i = 0; i < 8; i++) w.ctx.ringDue();
+  assert.equal(g.folder.name, 'Not added');
+  w.state.beforeCommit = null;
+  const h = put('3.json', { ops: [{ op: 'merge', path: 'asks/a1', data: { x: 2 } }] });
+  w.ctx.ringDue();
+  assert.equal(h.folder.name, 'Added');
+  assert.equal(w.docs['finance/me/asks/a1'].x, 2);
+  assert.deepEqual(Object.keys(w.props).filter((k) => k.startsWith('fin:try:')), []);
+});
+
+test('financial assistant alerts: once a day from 10 AM, open dates only, master only', () => {
+  const { w } = finWorld();
+  const fin = () => w.sent.filter((x) => /^fin-/.test(x.body.message.data.tag));
+  w.docs['finance/me/due/a'] = { title: 'Professional tax', date: '2027-01-15', st: { t: 'open', g: 'done' } };
+  w.docs['finance/me/due/b'] = { title: 'Welfare fund', date: '2027-01-15', st: { t: 'open', g: 'open' } };
+  w.docs['finance/me/due/c'] = { title: 'Ticked', date: '2027-01-15', st: { t: 'done', g: 'na' } };
+  w.docs['finance/me/due/d'] = { title: 'GSTR-1', date: '2027-01-15', bell: false, st: { t: 'open', g: 'open' } };
+  w.docs['finance/me/due/e'] = { title: 'Later', date: '2027-01-20', st: { t: 'open' } };
+  w.docs['finance/me/mistakes/m'] = { title: 'Bill 1', kind: 'fix', by: '2027-01-14', done: false };
+  w.docs['finance/me/mistakes/n'] = { title: 'Bill 2', kind: 'check', by: '2027-01-14', done: false };
+  assert.equal(w.post({ action: 'finPhoneOn', token: SUP, fcm: 'x'.repeat(40) }).error, 'not-master');
+  assert.equal(w.post({ action: 'finAlertTest', token: SUP }).error, 'not-master');
+  assert.equal(w.post({ action: 'finAlertTest', token: MASTER }).sent, 0);
+  atIndia(w, '2027-01-14', '10:05');
+  w.ctx.ringDue();
+  assert.equal(fin().length, 0); // no phone turned on yet
+  const P = 'phone' + 'x'.repeat(40);
+  assert.equal(w.post({ action: 'finPhoneOn', token: MASTER, fcm: P }).registered, true);
+  atIndia(w, '2027-01-14', '09:50');
+  w.ctx.ringDue();
+  assert.equal(fin().length, 0);
+  atIndia(w, '2027-01-14', '10:05');
+  w.ctx.ringDue();
+  w.ctx.ringDue();
+  assert.deepEqual(fin().map((x) => [x.body.message.token, x.body.message.data.title, x.body.message.data.body]), [
+    [P, 'Today: Fix in Vyapar: Bill 1', 'Open the app to see it and tick it.'],
+    [P, 'Tomorrow: 2 things due', 'Professional tax, Welfare fund'],
+  ]);
+  atIndia(w, '2027-01-16', '11:00');
+  w.ctx.ringDue();
+  assert.equal(fin().length, 2);
+  // My Tasks phones are another list, and the test goes only to this app's phones.
+  w.post({ action: 'taskPhoneOn', token: MASTER, fcm: 'mt' + 'a'.repeat(40) });
+  assert.equal(w.post({ action: 'finAlertTest', token: MASTER }).sent, 1);
+  assert.equal(w.post({ action: 'finPhoneOff', token: MASTER, fcm: P }).removed, true);
+  assert.equal(w.post({ action: 'finAlertTest', token: MASTER }).sent, 0);
 });
 
 const TASKS_OF = (pin) => 'salary/jacquard/cards/' + sha('cashbook-tasks:' + cardOf(pin));

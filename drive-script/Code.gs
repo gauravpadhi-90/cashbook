@@ -14,7 +14,7 @@
 
 var PROJECT = '%%PROJECT%%';
 var APP = '%%APP%%';
-var VERSION = 53;
+var VERSION = 54;
 var ROOT = 'Tashi files';
 var MAX_BYTES = 10 * 1024 * 1024;
 // A full saree design file (BMP or EP) can be bigger than a photo.
@@ -104,6 +104,9 @@ var ACTIONS = {
   taskPhoneOn: taskPhoneOn,
   taskPhoneOff: taskPhoneOff,
   taskAlertTest: taskAlertTest,
+  finPhoneOn: finPhoneOn,
+  finPhoneOff: finPhoneOff,
+  finAlertTest: finAlertTest,
   staffList: staffList,
   staffSync: staffSync,
   staffChase: staffChase,
@@ -3241,6 +3244,13 @@ function ringDue() {
   } catch (e) {
     props.setProperty('inboxError', String((e && e.message) || e).slice(0, 200));
   }
+  // The Financial assistant: Claude's saves, the copy Claude reads, and the date alerts.
+  try {
+    finTick(now, props);
+    props.deleteProperty('finError');
+  } catch (e) {
+    props.setProperty('finError', String((e && e.message) || e).slice(0, 200));
+  }
   try {
     taskAlerts(now, props);
     props.deleteProperty('taskError');
@@ -3621,6 +3631,280 @@ function taskInbox(now) {
     f.moveTo(done || (done = folderFor(TASK_INBOX.concat(['Added']))));
   });
   return n;
+}
+
+// ---- Financial assistant (version 54) ----
+// The master's own app for tax dates and money (its own repo and address). Its list lives under
+// finance/me in this Firebase project; the safety rules let only the master login open it.
+//
+// Claude Duet saves there by putting a small file in "Tashi files/Financial assistant inbox" in this
+// Gmail's Drive, as in the My Tasks inbox: only files this Gmail owns are read, each is saved whole
+// or not at all, and it then moves to "Added" (or "Not added"). File: {"ops": [{"op": "merge",
+// "path": "due/abc", "data": {...}}]}. op is add (only if it is not there yet), merge (changes only
+// the fields given), set (the whole record) or delete. In a merge a field given as
+// {"__delete__": true} is taken out. Paths outside the app's own lists are refused.
+//
+// After a change, by Claude or in the app, the whole list is kept as one file in "Tashi files/
+// Financial assistant", so Claude can read what was ticked. From 10 AM the phones turned on in the
+// app are told once a day about open dates of today and tomorrow.
+
+var FIN_ROOT = 'finance/me';
+var FIN_LISTS = { asks: 1, due: 1, goals: 1, rules: 1, work: 1, checks: 1, mistakes: 1, firms: 1, limits: 1, days: 1 };
+var FIN_INBOX = ['Financial assistant inbox'];
+var FIN_FOLDER = ['Financial assistant'];
+var FIN_COPY = 'Financial assistant copy.json';
+var FIN_ID = /^[A-Za-z0-9_-]{1,60}$/;
+var FIN_FILE_BYTES = 500 * 1024;
+var FIN_FILE_OPS = 300;
+var FIN_PER_RUN = 10;
+var FIN_TRIES = 8;
+var FIN_PHONE = 'fin:p:';
+
+function isMap(v) {
+  return Object.prototype.toString.call(v) === '[object Object]';
+}
+
+function isDrop(v) {
+  return isMap(v) && v.__delete__ === true && Object.keys(v).length === 1;
+}
+
+// The changes a file asks for, checked. Throws the reason it can't be read.
+function finOps(raw) {
+  var ops = raw && raw.ops;
+  if (Object.prototype.toString.call(ops) !== '[object Array]' || !ops.length) throw new Error('no ops');
+  if (ops.length > FIN_FILE_OPS) throw new Error('too many ops');
+  return ops.map(function (o) {
+    var at = String((o && o.path) || '').split('/');
+    if (at.length !== 2 || !FIN_LISTS.hasOwnProperty(at[0]) || !FIN_ID.test(at[1])) throw new Error('bad path: ' + String((o && o.path) || '').slice(0, 60));
+    var op = String(o.op || '');
+    if (op !== 'delete' && op !== 'add' && op !== 'merge' && op !== 'set') throw new Error('bad op: ' + op.slice(0, 20));
+    if (op !== 'delete' && !isMap(o.data)) throw new Error('no data: ' + at.join('/'));
+    return { op: op, path: at.join('/'), data: o.data };
+  });
+}
+
+// b's fields over a's, map by map; a field given as {"__delete__": true} goes.
+function finMerge(a, b) {
+  var out = {};
+  var k;
+  for (k in a) out[k] = a[k];
+  for (k in b) {
+    if (isDrop(b[k])) delete out[k];
+    else if (isMap(b[k])) out[k] = finMerge(isMap(out[k]) ? out[k] : {}, b[k]);
+    else out[k] = b[k];
+  }
+  return out;
+}
+
+// Saves one file's changes in one go: all or none. Records changed on the phone since they were
+// read make Firebase refuse it ('firebase-409' or 'firebase-400'), and the next run tries again.
+function finApply(ops, now) {
+  var base = docUrl('').replace(/\/$/, '');
+  var root = base.slice(base.indexOf('projects/')) + '/' + FIN_ROOT;
+  var paths = [];
+  ops.forEach(function (o) {
+    if (paths.indexOf(o.path) < 0) paths.push(o.path);
+  });
+  var got = {};
+  fsCall(base + ':batchGet', 'post', { documents: paths.map(function (p) { return root + '/' + p; }) }).forEach(function (x) {
+    if (x.found) got[x.found.name.slice(root.length + 1)] = { data: decodeFields(x.found.fields || {}), time: x.found.updateTime };
+  });
+  var next = {};
+  paths.forEach(function (p) {
+    next[p] = got[p] ? got[p].data : null;
+  });
+  ops.forEach(function (o) {
+    if (o.op === 'delete') next[o.path] = null;
+    else if (o.op === 'set') next[o.path] = finMerge({}, o.data);
+    else if (o.op === 'merge') next[o.path] = finMerge(next[o.path] || {}, o.data);
+    else if (!next[o.path]) next[o.path] = finMerge({}, o.data);
+  });
+  var writes = [];
+  paths.forEach(function (p) {
+    var same = got[p] ? { updateTime: got[p].time } : { exists: false };
+    if (next[p]) writes.push({ update: { name: root + '/' + p, fields: encodeFields(next[p]) }, currentDocument: same });
+    else if (got[p]) writes.push({ delete: root + '/' + p, currentDocument: same });
+  });
+  writes.push({ update: { name: root, fields: encodeFields({ changedAt: now }) }, updateMask: { fieldPaths: ['changedAt'] } });
+  fsCall(base + ':commit', 'post', { writes: writes });
+}
+
+// The last files that could not be added, with why.
+function finBad(props) {
+  try {
+    return JSON.parse(props.getProperty('finBad') || '[]') || [];
+  } catch (x) {
+    return [];
+  }
+}
+
+function finInbox(now, props) {
+  var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (!me) return 0;
+  var mine = [];
+  var files = folderFor(FIN_INBOX).getFiles();
+  while (files.hasNext() && mine.length < FIN_PER_RUN) {
+    var f = files.next();
+    var owner = '';
+    try {
+      owner = String(f.getOwner().getEmail() || '').toLowerCase();
+    } catch (x) {
+      owner = '';
+    }
+    if (owner === me) mine.push(f); // someone else's file is never read
+  }
+  // In the order of their names, so a name that starts with the time keeps its turn.
+  mine.sort(function (a, b) { return a.getName() < b.getName() ? -1 : a.getName() > b.getName() ? 1 : 0; });
+  var n = 0;
+  mine.forEach(function (f) {
+    var ops = null;
+    var why = '';
+    try {
+      if (f.getSize() > FIN_FILE_BYTES) throw new Error('too big');
+      ops = finOps(JSON.parse(f.getBlob().getDataAsString()));
+    } catch (x) {
+      why = String((x && x.message) || x).slice(0, 120);
+    }
+    if (ops) {
+      // A save Firebase refuses stays for the next run; after FIN_TRIES it is put aside.
+      var key = 'fin:try:' + f.getId();
+      try {
+        finApply(ops, now);
+        props.deleteProperty(key);
+      } catch (x) {
+        var tries = (Number(props.getProperty(key)) || 0) + 1;
+        if (tries < FIN_TRIES) {
+          props.setProperty(key, String(tries));
+          throw x;
+        }
+        props.deleteProperty(key);
+        ops = null;
+        why = String((x && x.message) || x).slice(0, 120);
+      }
+    }
+    if (!ops) {
+      var bad = finBad(props);
+      bad.push({ name: String(f.getName()).slice(0, 80), why: why, at: now });
+      props.setProperty('finBad', JSON.stringify(bad.slice(-5)));
+      props.deleteProperty('finCopied'); // the copy says what was not added
+      f.moveTo(folderFor(FIN_INBOX.concat(['Not added'])));
+      return;
+    }
+    f.moveTo(folderFor(FIN_INBOX.concat(['Added'])));
+    n += 1;
+  });
+  return n;
+}
+
+// The whole list as one file, made again only when something changed.
+function finCopy(now, props) {
+  var root = ownRead(FIN_ROOT);
+  if (!root || !root.changedAt) return false;
+  if (props.getProperty('finCopied') === String(root.changedAt)) return false;
+  var docs = {};
+  var count = 0;
+  Object.keys(FIN_LISTS).forEach(function (list) {
+    rawList(FIN_ROOT + '/' + list).forEach(function (d) {
+      if (!d.fields) return;
+      docs[d.path.slice(FIN_ROOT.length + 1)] = decodeFields(d.fields);
+      count += 1;
+    });
+  });
+  var text = JSON.stringify({ app: 'Financial assistant', at: new Date(now).toISOString(), changedAt: root.changedAt, count: count, notAdded: finBad(props), docs: docs });
+  var file = null;
+  try {
+    file = DriveApp.getFileById(props.getProperty('finCopyId') || '');
+    if (file.isTrashed()) file = null;
+  } catch (x) {
+    file = null;
+  }
+  if (file) file.setContent(text);
+  else {
+    file = folderFor(FIN_FOLDER).createFile(Utilities.newBlob(text, 'application/json', FIN_COPY));
+    props.setProperty('finCopyId', file.getId());
+  }
+  props.setProperty('finCopied', String(root.changedAt));
+  return true;
+}
+
+// Only the master's login, and only for its own phone.
+function finPhoneOn(req) {
+  checkMaster(req.token);
+  var fcm = String(req.fcm || '');
+  if (fcm.length < 20 || fcm.length > 500) throw new Error('bad-token');
+  PropertiesService.getScriptProperties().setProperty(FIN_PHONE + shortHash(fcm), JSON.stringify({ fcm: fcm, at: Date.now() }));
+  ensureRingTimer();
+  return { registered: true };
+}
+
+function finPhoneOff(req) {
+  checkMaster(req.token);
+  PropertiesService.getScriptProperties().deleteProperty(FIN_PHONE + shortHash(String(req.fcm || '')));
+  return { removed: true };
+}
+
+function finPhones() {
+  var all = PropertiesService.getScriptProperties().getProperties();
+  var out = [];
+  for (var k in all) {
+    if (k.indexOf(FIN_PHONE) !== 0) continue;
+    try {
+      var v = JSON.parse(all[k]);
+      if (v && v.fcm) out.push({ key: k, fcm: v.fcm });
+    } catch (x) {}
+  }
+  return out;
+}
+
+function finAlertTest(req) {
+  checkMaster(req.token);
+  var list = finPhones();
+  return { sent: list.length ? sendTask(list, 'Financial assistant', 'Alerts work. Your tax dates will come like this at 10 AM.', 'fin-test', '') : 0 };
+}
+
+// Open dates and open fixes that fall today or tomorrow, told once a day from 10 AM (India). A date
+// kept with bell: false stays quiet: another app already rings for it.
+function finAlerts(now, props) {
+  var ist = new Date(now + IST_OFF);
+  var today = ist.toISOString().slice(0, 10);
+  if (ist.getUTCHours() < 10 || ist.getUTCHours() >= 20 || props.getProperty('finDay') === today) return 0;
+  var list = finPhones();
+  if (!list.length) return 0;
+  var tomorrow = new Date(now + IST_OFF + 24 * HOUR).toISOString().slice(0, 10);
+  var on = {};
+  on[today] = [];
+  on[tomorrow] = [];
+  rawList(FIN_ROOT + '/due').forEach(function (r) {
+    var d = decodeFields(r.fields || {});
+    var st = d.st || {};
+    var left = Object.keys(st).some(function (k) { return st[k] === 'open'; });
+    if (left && d.bell !== false && on[d.date]) on[d.date].push(String(d.title || ''));
+  });
+  rawList(FIN_ROOT + '/mistakes').forEach(function (r) {
+    var d = decodeFields(r.fields || {});
+    if (d.kind === 'fix' && !d.done && d.bell !== false && on[d.by]) on[d.by].push('Fix in Vyapar: ' + String(d.title || ''));
+  });
+  var n = 0;
+  [['Today', today], ['Tomorrow', tomorrow]].forEach(function (x) {
+    var items = on[x[1]].filter(function (t) { return t; });
+    if (!items.length) return;
+    var title = items.length === 1 ? x[0] + ': ' + items[0] : x[0] + ': ' + items.length + ' things due';
+    n += sendTask(list, title, items.length === 1 ? 'Open the app to see it and tick it.' : items.join(', '), 'fin-' + x[0].toLowerCase() + '-' + x[1], '');
+  });
+  props.setProperty('finDay', today);
+  return n;
+}
+
+function finTick(now, props) {
+  var err = null;
+  [finInbox, finCopy, finAlerts].forEach(function (fn) {
+    try {
+      fn(now, props);
+    } catch (e) {
+      err = err || e; // one part's problem never stops the others
+    }
+  });
+  if (err) throw err;
 }
 
 // ---- My Tasks: tasks given to factory staff and to family ----
